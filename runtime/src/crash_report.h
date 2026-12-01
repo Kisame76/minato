@@ -123,10 +123,43 @@ void note_heap_window(const std::uint64_t *base, const std::uint64_t *size);
 /// it.
 void heap_window(std::uint64_t &base, std::uint64_t &size);
 
+/// The returns of ours that a guest could take for an address later (base-from on the fault-site line): values from
+/// return_kept_low up to 4 GiB, which no descriptor, error code, 0 or address is. Kept in a ring of the last
+/// return_ring_size with the function and the host thread; anything else costs one compare.
+inline constexpr std::uint64_t return_kept_low = 0x1000;
+inline constexpr std::uint64_t return_kept_high = std::uint64_t{1} << 32;
+inline constexpr std::size_t return_ring_size = 4096;
+/// Set in a function's number when the value is a size the syscall told in its struct (fstat's st_size), not its
+/// return.
+inline constexpr std::uint32_t return_st_size = 0x8000'0000u;
+
+/// Keeps `value` as `function`'s return (a Linux syscall's number or one of the runtime's private ones) when it lies
+/// in [return_kept_low, return_kept_high). Lock-free, any thread.
+void record_return(std::uint32_t function, std::uint64_t value);
+inline void note_return(std::uint32_t function, std::uint64_t value) {
+    if (value - return_kept_low < return_kept_high - return_kept_low) record_return(function, value);
+}
+
+/// The newest kept return equal to `value`: its function, how many returns were kept after it, and whether the
+/// calling thread got it; and how often the ring has wrapped (a "none" from a wrapped ring may have lost the value). No
+/// lock, no allocation: a signal handler may call it.
+struct ReturnOrigin {
+    bool found = false;
+    std::uint32_t function = 0;
+    std::uint64_t age = 0;
+    bool same_thread = false;
+    std::uint64_t wrapped = 0;
+};
+ReturnOrigin find_return(std::uint64_t value);
+
+/// Empties the ring (tests).
+void reset_returns();
+
 /// The fault-site line, ONE write() to `fd`, for a guest SIGSEGV or SIGBUS whose pc lies in a converted library:
 ///   "E/apkrt: fault-site SIGSEGV lib other pc +0x4df6c lr +0x4de10 far 0x1087b x18 0x0 gx18 0x7000 slot11 zero x9,x18
 ///    far-in x8 rewritten-words 0 form load byte register-offset base x18=0x0 index x8=0x1087b base-is null
-///    heap-window 0x200000000 va=3072 vahole=512 regs x0=0x.. x1=0x.. ... x30=0x.. sp=0x..\n"
+///    base-from syscall 62 age 3 thread same (ring wrapped 0) heap-window 0x200000000 va=3072 vahole=512 regs
+///    x0=0x.. ... sp=0x..\n"
 /// The library is named by library_role only; pc's and lr's offsets are guest vaddrs of that library (lr in another
 /// library: "lr <role> +0x<offset>", in none: "lr 0x<address>"); far and x18 as values, x18 the CPU's register, which
 /// converted code does not keep the guest's x18 in; "gx18" the guest's x18 as the signal path resolves it, with where
@@ -143,12 +176,15 @@ void heap_window(std::uint64_t &base, std::uint64_t &size);
 /// on Android is the object's address; "heap-window" gives the base, "-" without ART), "pid", "tid" (pid + 1 up to the
 /// last tid handed out), "fd" (an open descriptor), "jni-global" and "jni-weak" (below 4 GiB with ART's kind bits 2 or
 /// 3), "jni-local" (an address with kind bit 1); every class that matches, "none" for none, "null" for 0, "-" without a
-/// base. "va=" and "vahole=": the address space held and the largest range still free in it when the line was written,
-/// in MiB as on the mem line (0 when not sampled). "regs" closes the line: x0..x30 and sp, values only. x18 = 0 as the
-/// base with gx18 not 0 is a missed x18 site (the load used the CPU's register where the guest's held a value); gx18 0
-/// too is a guest's own x18 of 0; a rewritten word on the page of a load that read a wrong value points at data in
-/// .text that the converter took for code. pc's module comes from the lock-free registry (resolve_registered); no
-/// allocation, no lock: async-signal-safe. Nothing is written for a pc in no registered module.
+/// base. "base-from" names the function of ours whose return the base's value is (find_return): "syscall <number>" (and
+/// "st_size" for a size it told in its struct), "age <returns kept since>", "thread same|other"; "none" when no kept
+/// return equals it; then "(ring wrapped <n>)"; "-" without a base. "va=" and "vahole=": the address space held and the
+/// largest range still free in it when the line was written, in MiB as on the mem line (0 when not sampled). "regs"
+/// closes the line: x0..x30 and sp, values only. x18 = 0 as the base with gx18 not 0 is a missed x18 site (the load
+/// used the CPU's register where the guest's held a value); gx18 0 too is a guest's own x18 of 0; a rewritten word on
+/// the page of a load that read a wrong value points at data in .text that the converter took for code. pc's module
+/// comes from the lock-free registry (resolve_registered); no allocation, no lock: async-signal-safe. Nothing is
+/// written for a pc in no registered module.
 void write_fault_site_line(int fd, const FaultSite &site);
 
 }  // namespace apkrt::crash

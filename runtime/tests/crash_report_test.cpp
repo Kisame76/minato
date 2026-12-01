@@ -8,6 +8,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -262,7 +263,7 @@ TEST(a_zeroed_x18_as_the_base_shows_in_the_fault_site_line) {
     CHECK(before_registers(site_line(site)) ==
           "E/apkrt: fault-site SIGSEGV lib IL2CPP pc +0x4df6c lr +0x4de10 far 0x1087b x18 0x0 gx18 0x7000 slot11 zero "
           "x18 far-in x9 rewritten-words 0 form load byte register-offset base x18=0x0 index x9=0x1087b base-is null "
-          "heap-window - va=0 vahole=0");
+          "base-from none (ring wrapped 0) heap-window - va=0 vahole=0");
     apkrt::crash::reset_modules();
 }
 
@@ -276,8 +277,8 @@ TEST(the_fault_site_line_never_names_the_library) {
     const std::string line = site_line(site);
     CHECK(before_registers(line) ==
           "E/apkrt: fault-site SIGBUS lib other pc +0x40 lr IL2CPP +0x500 far 0x8 x18 0x123456000 gx18 0x0 slot11 zero "
-          "x1 far-in - rewritten-words 3 form load double unsigned-offset base x1=0x0 imm 0x8 base-is null "
-          "heap-window - va=0 vahole=0");
+          "x1 far-in - rewritten-words 3 form load double unsigned-offset base x1=0x0 imm 0x8 base-is null base-from "
+          "none (ring wrapped 0) heap-window - va=0 vahole=0");
     CHECK(line.find("MyGame") == std::string::npos);
     apkrt::crash::reset_modules();
 }
@@ -288,10 +289,11 @@ TEST(the_fault_site_line_says_when_it_cannot_read_or_decode_and_skips_a_pc_in_no
     unreadable.instruction_read = false;
     unreadable.rewritten_words = -1;
     CHECK(site_line(unreadable).find("lr 0x0 far 0x10 x18 0x123456000 gx18 0x0 slot11 zero - far-in - rewritten-words "
-                                     "unknown form unreadable base-is - heap-window - va=0 vahole=0 regs ") !=
-          std::string::npos);
+                                     "unknown form unreadable base-is - base-from - heap-window - va=0 vahole=0 "
+                                     "regs ") != std::string::npos);
     const auto branch = site_at(0x100010, 0, 0x10, 0xD63F'0100);  // blr x8: no load or store
-    CHECK(before_registers(site_line(branch)).ends_with(" form none base-is - heap-window - va=0 vahole=0"));
+    CHECK(before_registers(site_line(branch))
+              .ends_with(" form none base-is - base-from - heap-window - va=0 vahole=0"));
     CHECK(site_line(site_at(0x9999, 0, 0, 0x3869'6A48)).empty());  // pc in no registered library: nothing
     apkrt::crash::reset_modules();
 }
@@ -319,14 +321,14 @@ TEST(the_form_gives_the_base_and_index_values_the_offset_and_the_address_space) 
     object.virtual_size = std::uint64_t{3} << 30;
     object.largest_hole = std::uint64_t{512} << 20;
     CHECK(before_registers(site_line(object))
-              .ends_with(" form load double unsigned-offset base x20=0x10000 imm 0x878 base-is none heap-window - "
-                         "va=3072 vahole=512"));
+              .ends_with(" form load double unsigned-offset base x20=0x10000 imm 0x878 base-is none base-from none "
+                         "(ring wrapped 0) heap-window - va=3072 vahole=512"));
     auto indexed = site_at(0x100020, 0, 0x1087b, 0x3869'6A48);  // ldrb w8, [x18, x9]
     indexed.registers[18] = 0;
     indexed.registers[9] = 0x1087b;
     CHECK(before_registers(site_line(indexed))
-              .ends_with(" form load byte register-offset base x18=0x0 index x9=0x1087b base-is null heap-window - "
-                         "va=0 vahole=0"));
+              .ends_with(" form load byte register-offset base x18=0x0 index x9=0x1087b base-is null base-from none "
+                         "(ring wrapped 0) heap-window - va=0 vahole=0"));
     auto scaled = site_at(0x100020, 0, 0x10, 0xF869'DA80);  // ldr x0, [x20, w9, sxtw #3]
     scaled.registers[9] = 0xffff'fffe;
     CHECK(site_line(scaled).find(" base x20=0x123456000 index x9=0xfffffffe sxtw 3 base-is ") != std::string::npos);
@@ -400,6 +402,39 @@ TEST(the_base_value_is_classified_against_the_small_numbers_minato_hands_out) {
     apkrt::crash::reset_modules();
 }
 
+TEST(the_base_value_names_the_function_of_ours_that_returned_it) {
+    // A value one of our functions handed the guest (a syscall's return) that the faulting access read through:
+    // base-from names the function, how many recorded returns came after it and whether this thread got it. Only values
+    // from 0x1000 up to 4 GiB are kept (no descriptor, no error, no address), in a ring of the last 4096, whose wraps
+    // the line counts: "none" from a ring that wrapped may have lost the value. A size a syscall tells in its struct
+    // (fstat's st_size) is kept as that syscall's "st_size".
+    register_two();
+    apkrt::crash::reset_returns();
+    auto site = site_at(0x300040, 0, 0x10878, 0xF942'0680);  // ldr x0, [x20, #0x408]
+    site.registers[20] = 0x10470;
+    const auto base_from = [&] {
+        const std::string line = before_registers(site_line(site));
+        const auto at = line.find(" base-from ");
+        return at == std::string::npos ? line : line.substr(at + 11, line.find(" heap-window ") - at - 11);
+    };
+    CHECK(base_from() == "none (ring wrapped 0)");
+    apkrt::crash::note_return(62, 0x10470);  // lseek's new offset
+    apkrt::crash::note_return(63, 0x2000);   // a later read's count
+    CHECK(base_from() == "syscall 62 age 1 thread same (ring wrapped 0)");
+    std::thread([] { apkrt::crash::note_return(56, 0x10470); }).join();
+    CHECK(base_from() == "syscall 56 age 0 thread other (ring wrapped 0)");  // the newest of the two
+    apkrt::crash::note_return(64, 7);                        // a descriptor-sized value: not kept
+    apkrt::crash::note_return(222, 0x7f00'0000'0000);        // an address: not kept
+    apkrt::crash::note_return(57, static_cast<std::uint64_t>(-9));  // an error: not kept
+    CHECK(base_from() == "syscall 56 age 0 thread other (ring wrapped 0)");
+    apkrt::crash::note_return(80 | apkrt::crash::return_st_size, 0x10470);  // fstat's st_size, not its return
+    CHECK(base_from() == "syscall 80 st_size age 0 thread same (ring wrapped 0)");
+    for (std::size_t count = 0; count < apkrt::crash::return_ring_size; ++count) apkrt::crash::note_return(63, 0x2000);
+    CHECK(base_from() == "none (ring wrapped 1)");  // pushed out of the ring, which says it wrapped
+    apkrt::crash::reset_returns();
+    apkrt::crash::reset_modules();
+}
+
 TEST(the_heap_window_is_read_through_the_variables_the_loader_found) {
     // dl.cpp finds ART's gHeapWindowBase and gHeapWindowSize when the library that defines them loads and hands their
     // addresses over; the fault path reads them with no lock. Before that, or without ART: 0 and 0.
@@ -427,16 +462,16 @@ TEST(pairs_and_negative_offsets_decode_in_the_form) {
     register_two();
     auto pair = site_at(0x100020, 0, 0x10, 0xA941'0640);  // ldp x0, x1, [x18, #16]
     CHECK(before_registers(site_line(pair))
-              .ends_with(" form load pair-double pair-offset base x18=0x123456000 imm 0x10 base-is none heap-window - "
-                         "va=0 vahole=0"));
+              .ends_with(" form load pair-double pair-offset base x18=0x123456000 imm 0x10 base-is none base-from none "
+                         "(ring wrapped 0) heap-window - va=0 vahole=0"));
     auto unscaled = site_at(0x100020, 0, 0xff8, 0xF85F'8040);  // ldur x0, [x2, #-8]
     CHECK(before_registers(site_line(unscaled))
-              .ends_with(" form load double unscaled base x2=0x123456000 imm -0x8 base-is none heap-window - va=0 "
-                         "vahole=0"));
+              .ends_with(" form load double unscaled base x2=0x123456000 imm -0x8 base-is none base-from none "
+                         "(ring wrapped 0) heap-window - va=0 vahole=0"));
     auto stack = site_at(0x100020, 0, 0x8, 0xF940'07E0);  // ldr x0, [sp, #8]
     CHECK(before_registers(site_line(stack))
-              .ends_with(" form load double unsigned-offset base sp=0x0 imm 0x8 base-is null heap-window - va=0 "
-                         "vahole=0"));
+              .ends_with(" form load double unsigned-offset base sp=0x0 imm 0x8 base-is null base-from none "
+                         "(ring wrapped 0) heap-window - va=0 vahole=0"));
     apkrt::crash::reset_modules();
 }
 

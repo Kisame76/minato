@@ -7,6 +7,7 @@
 
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <pthread.h>
 #include <unistd.h>
 
 namespace apkrt::crash {
@@ -164,6 +165,64 @@ std::atomic<const std::uint64_t *> heap_window_size_at{nullptr};
 void note_heap_window(const std::uint64_t *base, const std::uint64_t *size) {
     heap_window_size_at.store(size, std::memory_order_release);
     heap_window_base_at.store(base, std::memory_order_release);
+}
+
+namespace {
+
+/// One kept return. `sequence` is the return's number + 1 once the other fields hold it, 0 while they are written.
+struct KeptReturn {
+    std::atomic<std::uint64_t> sequence{0};
+    std::atomic<std::uint64_t> value{0};
+    std::atomic<std::uint64_t> function{0};
+    std::atomic<std::uint64_t> thread{0};
+};
+KeptReturn kept_returns[return_ring_size];
+std::atomic<std::uint64_t> returns_kept{0};
+
+std::uint64_t this_thread() { return reinterpret_cast<std::uint64_t>(::pthread_self()); }
+
+}  // namespace
+
+void record_return(std::uint32_t function, std::uint64_t value) {
+    if (value - return_kept_low >= return_kept_high - return_kept_low) return;
+    const std::uint64_t number = returns_kept.fetch_add(1, std::memory_order_relaxed);
+    KeptReturn &slot = kept_returns[number % return_ring_size];
+    // A seqlock's writer: the 0 is visible before any of the new fields (the fence keeps arm64 from showing a field
+    // first), so a reader that sees a new field sees its sequence change too and drops the entry (find_return).
+    slot.sequence.store(0, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    slot.value.store(value, std::memory_order_relaxed);
+    slot.function.store(function, std::memory_order_relaxed);
+    slot.thread.store(this_thread(), std::memory_order_relaxed);
+    slot.sequence.store(number + 1, std::memory_order_release);
+}
+
+ReturnOrigin find_return(std::uint64_t value) {
+    ReturnOrigin origin;
+    const std::uint64_t kept = returns_kept.load(std::memory_order_acquire);
+    const std::uint64_t wrapped = kept / return_ring_size;
+    origin.wrapped = wrapped;
+    std::uint64_t newest = 0;
+    for (const KeptReturn &slot : kept_returns) {
+        const std::uint64_t sequence = slot.sequence.load(std::memory_order_acquire);
+        if (sequence <= newest || slot.value.load(std::memory_order_relaxed) != value) continue;
+        const std::uint64_t function = slot.function.load(std::memory_order_relaxed);
+        const std::uint64_t thread = slot.thread.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (slot.sequence.load(std::memory_order_relaxed) != sequence) continue;  // rewritten meanwhile
+        newest = sequence;
+        origin = {.found = true,
+                  .function = static_cast<std::uint32_t>(function),
+                  .age = kept > sequence ? kept - sequence : 0,
+                  .same_thread = thread == this_thread(),
+                  .wrapped = wrapped};
+    }
+    return origin;
+}
+
+void reset_returns() {
+    returns_kept.store(0, std::memory_order_relaxed);
+    for (KeptReturn &slot : kept_returns) slot.sequence.store(0, std::memory_order_relaxed);
 }
 
 void heap_window(std::uint64_t &base, std::uint64_t &size) {
@@ -556,6 +615,25 @@ void write_fault_site_line(int fd, const FaultSite &site) {
     append_form(line, cap, at, site, has_base, base_value);
     append(line, cap, at, " base-is ");
     append_base_class(line, cap, at, site, has_base, base_value);
+    append(line, cap, at, " base-from ");
+    if (!has_base) {
+        append(line, cap, at, "-");
+    } else {
+        const ReturnOrigin origin = find_return(base_value);
+        if (!origin.found) {
+            append(line, cap, at, "none");
+        } else {
+            append(line, cap, at, "syscall ");
+            append_decimal(line, cap, at, origin.function & ~return_st_size);
+            if ((origin.function & return_st_size) != 0) append(line, cap, at, " st_size");
+            append(line, cap, at, " age ");
+            append_decimal(line, cap, at, static_cast<unsigned long>(origin.age));
+            append(line, cap, at, origin.same_thread ? " thread same" : " thread other");
+        }
+        append(line, cap, at, " (ring wrapped ");
+        append_decimal(line, cap, at, static_cast<unsigned long>(origin.wrapped));
+        append(line, cap, at, ")");
+    }
     append(line, cap, at, " heap-window ");
     if (site.heap_window_base != 0) {
         append(line, cap, at, "0x");

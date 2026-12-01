@@ -3,13 +3,43 @@
 // SIGSEGV handler, as an engine's crash reporter installs one (libfault-site.h).
 #include "libfault-site.h"
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 __attribute__((noinline)) unsigned char fault_site_read(const unsigned char *base, unsigned long index) {
     return base[index];
+}
+
+// A number one of the runtime's functions returned (lseek's new offset, 0x10470), used as the address of a record
+// whose 64-bit field at +0x408 it reads, as an app's start did: the fault-site line's base-from names the function.
+// The load is written out, so that its base register holds the number and its offset is 0x408.
+__attribute__((noinline)) double fault_site_read_returned(void) {
+    const int fd = open("fault-site-returned", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return -1.0;
+    unlink("fault-site-returned");
+    const off_t at = lseek(fd, 0x10470, SEEK_SET);
+    double field;
+    __asm__ volatile("ldr %d0, [%1, #0x408]" : "=w"(field) : "r"(at) : "memory");
+    close(fd);
+    return field;
+}
+
+// The same read through a size the runtime told in a struct, not as a return: fstat's st_size of a file of 0x10470
+// bytes. base-from names fstat's st_size.
+__attribute__((noinline)) double fault_site_read_sized(void) {
+    const int fd = open("fault-site-sized", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return -1.0;
+    unlink("fault-site-sized");
+    struct stat status;
+    if (ftruncate(fd, 0x10470) != 0 || fstat(fd, &status) != 0) return -1.0;
+    double field;
+    __asm__ volatile("ldr %d0, [%1, #0x408]" : "=w"(field) : "r"(status.st_size) : "memory");
+    close(fd);
+    return field;
 }
 
 static struct sigaction engine_old;

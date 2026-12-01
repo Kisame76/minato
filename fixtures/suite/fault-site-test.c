@@ -7,7 +7,9 @@
 // second library installs over it and that calls it, and restores the old action and raises SIGSEGV (139), "recover"
 // moves past the load, after which the program prints "recovered" and calls abort() (134), "crash" faults itself (139).
 // "gx18" sets the guest's x18 to a table's base and reads through a NULL base in another register (139): the fault-site
-// line's x18 (the hardware's) and gx18 (the guest's) differ.
+// line's x18 (the hardware's) and gx18 (the guest's) differ. "returned" reads a 64-bit field at +0x408 of a record
+// whose address is a number lseek returned (0x10470): SIGSEGV at 0x10878 (139), and the line's base-from names lseek.
+// "sized" does the same through fstat's st_size of a file of 0x10470 bytes: base-from names fstat's st_size.
 // runtime/tests/fault_site_run.py checks the runtime's fault-site line for each. Built with FAULT_SITE_MODE
 // (fault-site-test-<mode>) it runs that mode without an argument, for runners that start a program without one
 // (fixtures/tests.txt, the iPhone's fixture runner).
@@ -21,6 +23,8 @@
 unsigned char fault_site_read(const unsigned char *base, unsigned long index);
 unsigned char fault_site_read_x18(unsigned long index);
 unsigned char fault_site_read_gx18(const unsigned char *base, unsigned long index);
+double fault_site_read_returned(void);
+double fault_site_read_sized(void);
 int fault_site_catch(void);
 
 static const struct {
@@ -36,6 +40,8 @@ static const struct {
     {"recover", FAULT_SITE_RECOVER},
     {"crash", FAULT_SITE_CRASH},
     {"gx18", 0},
+    {"returned", 0},
+    {"sized", 0},
 };
 
 /// Loads the reporter's library, as an app loads a crash-reporting SDK, and installs its handler; 0 or -1.
@@ -58,7 +64,8 @@ int main(int argc, char **argv) {
         if (strcmp(mode, modes[at].mode) == 0) ending = modes[at].ending;
     }
     if (ending < 0) {
-        fprintf(stderr, "usage: fault-site-test null|x18|exception|chained|abort|twice|recover|crash|gx18\n");
+        fprintf(stderr, "usage: fault-site-test "
+                        "null|x18|exception|chained|abort|twice|recover|crash|gx18|returned|sized\n");
         return 2;
     }
     printf("reading %s\n", mode);
@@ -70,6 +77,13 @@ int main(int argc, char **argv) {
     }
     if (strcmp(mode, "x18") == 0) return fault_site_read_x18(index);
     if (strcmp(mode, "gx18") == 0) return fault_site_read_gx18((const unsigned char *)0, index);
+    if (strcmp(mode, "returned") == 0 || strcmp(mode, "sized") == 0) {
+        // Both read through their number and end with SIGSEGV; coming back means the file could not be set up (-1)
+        // or the read did not fault.
+        const double field = strcmp(mode, "returned") == 0 ? fault_site_read_returned() : fault_site_read_sized();
+        printf("%s\n", field < 0.0 ? "setup failed" : "no fault");
+        return 2;
+    }
     if (ending != 0 && fault_site_install(ending) != 0) {
         printf("no handler\n");
         return 1;

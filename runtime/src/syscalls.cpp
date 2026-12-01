@@ -7,6 +7,7 @@
 #include "APKRuntime/guest_interface.h"
 #include "audio.h"
 #include "channels.h"
+#include "crash_report.h"
 #include "descriptors.h"
 #include "dl.h"
 #include "guest_context.h"
@@ -1146,6 +1147,18 @@ void note_written(const apkrt_syscall_frame &frame, std::size_t written) {
     }
 }
 
+/// fstat and newfstatat tell a size in their struct, not in their return: kept as the syscall's "st_size" too
+/// (crash_report.h's base-from), as code that learns a file's size there may hand it on. st_size lies at 48 in Linux
+/// arm64's struct stat (sys_files.cpp's LinuxStat); the call wrote the struct, so it is mapped.
+void note_stat_size(const apkrt_syscall_frame &frame) {
+    const std::uint64_t number = frame.x[8];
+    if (number != nr::fstat && number != nr::newfstatat) return;
+    constexpr std::uint64_t size_offset = 48;
+    std::uint64_t size = 0;
+    std::memcpy(&size, reinterpret_cast<const void *>(frame.x[number == nr::fstat ? 1 : 2] + size_offset), sizeof size);
+    apkrt::crash::note_return(static_cast<std::uint32_t>(number) | apkrt::crash::return_st_size, size);
+}
+
 }  // namespace
 
 extern "C" void *apkrt_syscall_dispatch(apkrt_syscall_frame *frame) {
@@ -1156,6 +1169,10 @@ extern "C" void *apkrt_syscall_dispatch(apkrt_syscall_frame *frame) {
     frame->x[31] = frame->x[0];
     if (tracing()) trace(*frame, nullptr);
     const long result = dispatch(*frame);
+    // A return the guest could later take for an address (crash_report.h's base-from): one compare, a ring slot for
+    // the few in [4 KiB, 4 GiB).
+    apkrt::crash::note_return(static_cast<std::uint32_t>(frame->x[8]), static_cast<std::uint64_t>(result));
+    if (result == 0) note_stat_size(*frame);
     if (tracing()) trace(*frame, &result);
     if (result == -linux_errno::enoent || result == -linux_errno::eacces || result == -linux_errno::enotdir) {
         // Only an app process (one with a session) shows them in its log, so only it keeps them.
