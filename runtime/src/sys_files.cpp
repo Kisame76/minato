@@ -26,8 +26,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -499,6 +501,15 @@ LinuxStat anonymous_inode() {
     return result;
 }
 
+/// procfs's block size, its super block's (proc_fill_super: 1 KiB), which stat gives every /proc entry.
+constexpr std::int32_t procfs_block_size = 1024;
+/// The kernel's PAGE_SIZE, the size of a sysfs attribute and kernfs's block size: the guest's page, which the loader
+/// gives it as AT_PAGESZ (16 KiB, ADR-0007) and getpagesize gives here, as proc.cpp's smaps does. A 16 KiB Android
+/// kernel reports 16384 where the 4 KiB AVD reports 4096.
+std::int64_t kernel_page_size() {
+    return static_cast<std::int64_t>(::getpagesize());
+}
+
 /// The LinuxStat for a /proc entry proc::stat_entry named: its type and Android's permission bits and link
 /// count, owned as android_owner has /proc (the process). procfs regular files report size 0, as here.
 LinuxStat proc_stat(const proc::StatEntry &entry, std::string_view path) {
@@ -509,11 +520,97 @@ LinuxStat proc_stat(const proc::StatEntry &entry, std::string_view path) {
                                                              : S_IFREG;
     result.mode = type | entry.mode;
     result.nlink = entry.nlink;
-    result.blksize = 4096;
+    result.blksize = procfs_block_size;
     const Owner owner = android_owner(path);
     result.uid = owner.uid;
     result.gid = owner.gid;
     return result;
+}
+
+/// The kernel file system whose file the runtime writes in its place (descriptors.h written_path): procfs for
+/// proc::open's files, sysfs for the files of /sys the VFS mounts (sys_cpu.h). The property area and the linker
+/// configuration lie on tmpfs on Android, whose sizes are their contents', so none.
+enum class KernelFiles { none, procfs, sysfs };
+
+KernelFiles kernel_files_of(std::string_view guest) {
+    if (guest.starts_with("/proc/")) return KernelFiles::procfs;
+    if (guest.starts_with("/sys/")) return KernelFiles::sysfs;
+    return KernelFiles::none;
+}
+
+/// The sizes Linux 6.6 gives such a file, not its content's (the host file's): procfs's inodes have size 0 and no
+/// blocks; kernfs gives a sysfs attribute a page (sysfs_add_file_mode_ns) and a directory 0, without blocks.
+void set_kernel_sizes(LinuxStat &status, KernelFiles files) {
+    if (files == KernelFiles::none) return;
+    status.blocks = 0;
+    if (files == KernelFiles::procfs) {
+        status.size = 0;
+        status.blksize = procfs_block_size;
+        return;
+    }
+    status.size = (status.mode & S_IFMT) == S_IFREG ? kernel_page_size() : 0;
+    status.blksize = static_cast<std::int32_t>(kernel_page_size());
+}
+
+/// The platform paths whose kernel size a session has logged (note_kernel_size), as FNV-1a hashes; 0 is a free slot.
+std::atomic<std::uint64_t> logged_kernel_sizes[32];
+
+/// In a real session (MINATO_LOADER_LOG), one line per platform path the first time fstat gives the kernel's size
+/// instead of the content's: "I/apkrt   : fstat of synthesized /proc/self/maps: size 0 (host 66672)". The path is
+/// one of the runtime's own /proc and /sys files, the process's own directory shown as /proc/self.
+void note_kernel_size(std::string_view guest, std::int64_t size, std::int64_t host) {
+    if (::getenv("MINATO_LOADER_LOG") == nullptr) return;
+    std::string shown(guest);
+    const std::string own = "/proc/" + std::to_string(::getpid()) + "/";
+    if (shown.starts_with(own)) shown = "/proc/self/" + shown.substr(own.size());
+    std::uint64_t hash = 14695981039346656037u;
+    for (const char c : shown) {
+        hash = (hash ^ static_cast<std::uint64_t>(static_cast<unsigned char>(c))) * 1099511628211u;
+    }
+    if (hash == 0) hash = 1;
+    for (auto &slot : logged_kernel_sizes) {
+        std::uint64_t seen = slot.load(std::memory_order_relaxed);
+        if (seen == 0 && slot.compare_exchange_strong(seen, hash, std::memory_order_relaxed)) {
+            char line[320];
+            const int length =
+                std::snprintf(line, sizeof line, "I/apkrt   : fstat of synthesized %s: size %lld (host %lld)\n",
+                              shown.c_str(), static_cast<long long>(size), static_cast<long long>(host));
+            if (length > 0) {
+                const std::size_t count = std::min(static_cast<std::size_t>(length), sizeof line - 1);
+                static_cast<void>(::write(STDERR_FILENO, line, count));
+            }
+            return;
+        }
+        if (seen == hash) return;  // logged before (a lost exchange leaves the winner's hash in `seen`)
+    }
+}
+
+/// lseek with SEEK_END, SEEK_DATA or SEEK_HOLE on such a file, as Linux 6.6 answers it: procfs's seq_files take only
+/// SEEK_SET and SEEK_CUR (seq_lseek, EINVAL), and /proc/<pid>/cmdline, a sysfs attribute and a sysfs directory seek
+/// by generic_file_llseek over their inode's size (0, a page, 0), not the content's. The new position, or -errno.
+long kernel_file_seek(const Description &description, KernelFiles files, std::int64_t offset, int whence) {
+    constexpr int linux_seek_data = 3, linux_seek_hole = 4;
+    const std::string &guest = description.written_path;
+    if (files == KernelFiles::procfs && !guest.ends_with("/cmdline")) return -linux_errno::einval;
+    std::int64_t size = 0;
+    if (files == KernelFiles::sysfs) {
+        struct stat status;
+        if (::fstat(description.host(), &status) != 0) return -to_linux_errno(errno);
+        if (S_ISREG(status.st_mode)) size = kernel_page_size();
+    }
+    switch (whence) {
+        case SEEK_END:
+            if (offset > std::numeric_limits<std::int64_t>::max() - size || offset + size < 0) {
+                return -linux_errno::einval;
+            }
+            return static_cast<long>(offset + size);
+        case linux_seek_data:
+        case linux_seek_hole:
+            // generic_file_llseek_size: an offset at or past the end, or below 0 (compared unsigned), is ENXIO.
+            if (offset < 0 || offset >= size) return -to_linux_errno(ENXIO);
+            return static_cast<long>(whence == linux_seek_data ? offset : size);
+        default: return -linux_errno::einval;
+    }
 }
 
 }  // namespace
@@ -533,6 +630,12 @@ long sys_fstat(int fd, std::uint64_t buffer) {
     if (::fstat(description->host(), &status) != 0) return -to_linux_errno(errno);
     LinuxStat result = to_linux_stat(status, owner_of(*description));
     if (memfd::as_file(*description) != nullptr) result.nlink = 0;  // unlinked, as Linux's memfd is
+    // A /proc or /sys file the runtime wrote has the kernel's sizes, not its content's (fstatat with AT_EMPTY_PATH
+    // comes here too; statx is not implemented, so bionic falls back to newfstatat).
+    if (const KernelFiles files = kernel_files_of(description->written_path); files != KernelFiles::none) {
+        set_kernel_sizes(result, files);
+        note_kernel_size(description->written_path, result.size, status.st_size);
+    }
     *as_pointer<LinuxStat>(buffer) = result;
     return 0;
 }
@@ -956,9 +1059,14 @@ long sys_openat(int directory, std::uint64_t path, int flags, int mode) {
     }
     const long number =
         descriptors::add(fd, (flags & linux_open::cloexec) != 0, (flags & linux_open::nonblock) != 0, writer);
-    if (number >= 0 && is_app_data_folder(host.guest)) {
+    // A file of /sys the runtime wrote (sys_cpu.h) keeps its guest path as proc::open's files do, so fstat and lseek
+    // give sysfs's sizes; set, like hides_runtime_folder, before the number is out.
+    const bool app_data = is_app_data_folder(host.guest);
+    const bool sysfs = kernel_files_of(host.guest) == KernelFiles::sysfs;
+    if (number >= 0 && (app_data || sysfs)) {
         if (const auto description = descriptors::get(static_cast<int>(number))) {
-            description->hides_runtime_folder = true;
+            description->hides_runtime_folder = app_data;
+            if (sysfs) description->written_path = host.guest;
         }
     }
     return number;
@@ -1084,7 +1192,9 @@ long sys_newfstatat(int directory, std::uint64_t path, std::uint64_t buffer, int
                   host_at_flags(flags) | beneath(host, AT_RESOLVE_BENEATH)) != 0) {
         return -to_linux_errno(errno);
     }
-    *as_pointer<LinuxStat>(buffer) = to_linux_stat(status, owner_at(host));
+    LinuxStat result = to_linux_stat(status, owner_at(host));
+    set_kernel_sizes(result, kernel_files_of(host.guest));  // a /sys file the runtime wrote: the kernel's sizes
+    *as_pointer<LinuxStat>(buffer) = result;
     return 0;
 }
 
@@ -1358,6 +1468,16 @@ long sys_lseek(int fd, std::int64_t offset, int whence) {
         case linux_seek_data: host_whence = SEEK_DATA; break;
         case linux_seek_hole: host_whence = SEEK_HOLE; break;
         default: return -linux_errno::einval;
+    }
+    // A /proc or /sys file the runtime wrote seeks its end, data and holes as the kernel's file does, not by the
+    // content the host file holds: the host file only takes the position the kernel would give.
+    if (whence != SEEK_SET && whence != SEEK_CUR) {
+        if (const KernelFiles files = kernel_files_of(description->written_path); files != KernelFiles::none) {
+            const long target = kernel_file_seek(*description, files, offset, whence);
+            if (target < 0) return target;
+            offset = target;
+            host_whence = SEEK_SET;
+        }
     }
     const long result = result_or_error(::lseek(description->host(), offset, host_whence));
     // Keep the asset-work position in step with a seek, so the next stream read's end offset is right (relaxed store).

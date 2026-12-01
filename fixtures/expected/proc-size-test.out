@@ -1,0 +1,14 @@
+/proc/self/maps: fstat=0/0/1024 empty=0/0/1024 stat=0/0/1024 end=EINVAL data=EINVAL hole=EINVAL read=ok
+/proc/self/smaps: fstat=0/0/1024 empty=0/0/1024 stat=0/0/1024 end=EINVAL data=EINVAL hole=EINVAL read=ok
+/proc/self/stat: fstat=0/0/1024 empty=0/0/1024 stat=0/0/1024 end=EINVAL data=EINVAL hole=EINVAL read=ok
+/proc/self/cmdline: fstat=0/0/1024 empty=0/0/1024 stat=0/0/1024 end=0 data=ENXIO hole=ENXIO read=ok
+/proc/meminfo: fstat=0/0/1024 empty=0/0/1024 stat=0/0/1024 end=EINVAL data=EINVAL hole=EINVAL read=ok
+/proc/cpuinfo: fstat=0/0/1024 empty=0/0/1024 stat=0/0/1024 end=EINVAL data=EINVAL hole=EINVAL read=ok
+/sys/devices/system/cpu/possible: fstat=16384/0/16384 empty=16384/0/16384 stat=16384/0/16384 end=16384 data=0 hole=16384 read=ok
+/sys/devices/system/cpu/present: fstat=16384/0/16384 empty=16384/0/16384 stat=16384/0/16384 end=16384 data=0 hole=16384 read=ok
+/sys/devices/system/cpu/online: fstat=16384/0/16384 empty=16384/0/16384 stat=16384/0/16384 end=16384 data=0 hole=16384 read=ok
+/sys/devices/system/cpu/offline: fstat=16384/0/16384 empty=16384/0/16384 stat=16384/0/16384 end=16384 data=0 hole=16384 read=ok
+/sys/devices/system/cpu/kernel_max: fstat=16384/0/16384 empty=16384/0/16384 stat=16384/0/16384 end=16384 data=0 hole=16384 read=ok
+/sys/devices/system/cpu/cpu0/cpu_capacity: fstat=16384/0/16384 empty=16384/0/16384 stat=16384/0/16384 end=16384 data=0 hole=16384 read=ok
+/sys/devices/system/cpu/cpu0/topology/core_id: fstat=16384/0/16384 empty=16384/0/16384 stat=16384/0/16384 end=16384 data=0 hole=16384 read=ok
+/sys/devices/system/cpu: fstat=0/0/16384 empty=0/0/16384 stat=0/0/16384

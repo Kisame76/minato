@@ -165,6 +165,10 @@ sendfile-test system
 proc-links-test system
 # access() and stat()/lstat() on the /proc names the runtime serves and /proc, /proc/self, /proc/self/task.
 proc-access-test system
+# The sizes fstat, fstatat(AT_EMPTY_PATH), stat and lseek give for the /proc and /sys files the runtime writes: procfs
+# reports 0, sysfs a page, as Linux does. The page is the guest's 16 KiB, so the /sys lines differ from the 4 KiB
+# AVD's 4096.
+proc-size-test system
 # libandroid's sensor manager and an event queue without sensors (the Unity test APK probe: Unity's start).
 sensors-test system
 # The property area the runtime gives every program (ADR-0039 decisions 4 and 9): its values are ours, and the
