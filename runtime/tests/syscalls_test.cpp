@@ -2547,6 +2547,41 @@ TEST(the_cpu_folder_is_empty_not_thrown_when_it_cannot_be_made_and_is_read_only_
     static_cast<void>(std::system(("chmod -R u+w '" + scratch.host + "'").c_str()));
 }
 
+TEST(a_leftover_the_sweep_cannot_walk_never_costs_a_process_its_cpu_folder) {
+    // Every run leaves its folder (process::exit ends with _exit), so every start sweeps. When two start at once, one
+    // removes a leftover while the other walks it, and the walk threw ("attempting recursion into .../cpu2: No such
+    // file or directory"): the second process had no /sys/devices/system/cpu at all. A leftover nested deeper than
+    // PATH_MAX fails the walk the same way (ENAMETOOLONG), every time.
+    Scratch scratch;
+    const std::string gone = scratch.host + "/minato-sys-cpu-2147483646";
+    CHECK(::mkdir(gone.c_str(), 0755) == 0);
+    int level = ::open(gone.c_str(), O_RDONLY | O_DIRECTORY);
+    for (int depth = 0; level >= 0 && depth < 120; ++depth) {
+        const int inner =
+            ::mkdirat(level, "nnnnnnnnnn", 0755) == 0 ? ::openat(level, "nnnnnnnnnn", O_RDONLY | O_DIRECTORY) : -1;
+        ::close(level);
+        level = inner;
+    }
+    CHECK(level >= 0);
+    if (level >= 0) ::close(level);
+    CHECK(!apkrt::sys_cpu::make_in(scratch.host).empty());
+    CHECK(::access(gone.c_str(), F_OK) != 0);  // and the leftover is still swept
+    static_cast<void>(std::system(("chmod -R u+w '" + scratch.host + "'").c_str()));
+}
+
+TEST(a_forked_childs_exit_leaves_its_parents_cpu_folder) {
+    // The exit handler that removes the folder is inherited by a forked child: its exit() removed the folder of the
+    // parent, which still runs and reads its /sys through it.
+    const std::string &made = apkrt::sys_cpu::folder();
+    CHECK(!made.empty());
+    std::fflush(nullptr);
+    const pid_t child = ::fork();
+    if (child == 0) std::exit(0);  // exit, not _exit: the exit handlers run
+    int status = 0;
+    CHECK(::waitpid(child, &status, 0) == child);
+    CHECK(::access(made.c_str(), F_OK) == 0);
+}
+
 TEST(linkerconfig_gives_libnativeloader_the_apexes_libraries) {
     // libnativeloader links an app's class loader namespace to an APEX's namespace for the public libraries this file
     // gives it, and to the system's for the rest (ADR-0033 e2b3). linkerconfig writes it on Android 15, the runtime

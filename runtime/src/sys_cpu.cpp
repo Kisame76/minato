@@ -71,27 +71,41 @@ bool write(const fs::path &path, const std::string &contents) {
     return ::chmod(path.c_str(), 0444) == 0;
 }
 
-/// Removes a tree whose folders are read-only (0555).
+/// Visits every entry below `root`. An error ends the walk instead of throwing, as a range-for's operator++ would: a
+/// folder that another process removes meanwhile among them ("attempting recursion into ...: No such file or
+/// directory").
+template <typename Visit>
+void walk(const fs::path &root, fs::directory_options options, Visit visit) {
+    std::error_code error;
+    for (fs::recursive_directory_iterator entry(root, options, error), end; !error && entry != end;
+         entry.increment(error)) {
+        visit(*entry);
+    }
+}
+
+/// Removes a tree whose folders are read-only (0555). Another process's sweep may remove the same tree at the same
+/// time: then the walk ends early and remove_all takes what is left.
 void remove_tree(const fs::path &root) {
     std::error_code ignored;
     ::chmod(root.c_str(), 0755);
-    for (const auto &entry : fs::recursive_directory_iterator(
-             root, fs::directory_options::skip_permission_denied, ignored)) {
+    walk(root, fs::directory_options::skip_permission_denied, [&ignored](const fs::directory_entry &entry) {
         if (entry.is_directory(ignored) && !entry.is_symlink(ignored)) ::chmod(entry.path().c_str(), 0755);
-    }
+    });
     fs::remove_all(root, ignored);
 }
 
-/// The folders of processes that are gone: an exit handler does not run when iOS kills the app or a signal does.
+/// The folders of processes that are gone: the exit handler does not run when the process ends with _exit (every
+/// runtime run does, process::exit), when iOS kills the app or when a signal does. Processes that start at the same
+/// time sweep the same folders; nothing in another's leftover costs this process its own folder.
 void sweep(const fs::path &parent) {
     std::error_code error;
     std::vector<fs::path> stale;
-    for (const auto &entry : fs::directory_iterator(parent, error)) {
-        const std::string name = entry.path().filename().string();
+    for (fs::directory_iterator entry(parent, error), end; !error && entry != end; entry.increment(error)) {
+        const std::string name = entry->path().filename().string();
         if (!name.starts_with(prefix)) continue;
         const long pid = std::strtol(name.c_str() + prefix.size(), nullptr, 10);
         if (pid > 0 && pid != ::getpid() && ::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) {
-            stale.push_back(entry.path());
+            stale.push_back(entry->path());
         }
     }
     for (const auto &folder : stale) remove_tree(folder);
@@ -135,9 +149,9 @@ bool fill(const fs::path &root, const Layout &cores) {
 void seal(const fs::path &root) {
     std::error_code ignored;
     std::vector<fs::path> folders;
-    for (const auto &entry : fs::recursive_directory_iterator(root, ignored)) {
+    walk(root, fs::directory_options::none, [&](const fs::directory_entry &entry) {
         if (entry.is_directory(ignored) && !entry.is_symlink(ignored)) folders.push_back(entry.path());
-    }
+    });
     for (auto at = folders.rbegin(); at != folders.rend(); ++at) ::chmod(at->c_str(), 0555);
     ::chmod(root.c_str(), 0555);
 }
@@ -169,7 +183,12 @@ const std::string &folder() {
         const std::string root = make_in(temporary);
         if (!root.empty()) {
             static const std::string kept = root;  // for the exit handler
-            std::atexit([] { remove_tree(kept); });
+            static const pid_t maker = ::getpid();
+            // A child forked from this process inherits the handler: its exit leaves the folder to the process that
+            // made it, which still reads its /sys through it.
+            std::atexit([] {
+                if (::getpid() == maker) remove_tree(kept);
+            });
         }
         return root;
     }();
