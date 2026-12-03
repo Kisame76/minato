@@ -53,6 +53,7 @@
 #include <string.h>
 #include <time.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <sys/system_properties.h>
 
 #include <sstream>
@@ -102,6 +103,11 @@ static double wall_seconds() {
 
 int main(int argc, char **argv) {
     const double main_time = wall_seconds();
+    // An app process's umask: Android's init starts zygote with 077 (system/core init/service.cpp, Service::Start) and
+    // every app process zygote forks keeps it, so an app's new files are its owner's only. Minato starts app_process
+    // itself, so it sets the umask here, before the VM or the app makes a file; programs that are not an app keep the
+    // umask they were started with, as on Android.
+    umask(077);
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc < 1) {
         return fail("no process name");

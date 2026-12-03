@@ -1,0 +1,3 @@
+I/umask-start-test: umask at the start: 0077
+I/umask-start-test: a new file in the files folder: 0600
+I/umask-start-test: done
