@@ -20,6 +20,10 @@ namespace apkrt::proc {
 /// it, which is where bionic's pthread_getattr_np looks for the main thread's stack.
 void set_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t start);
 
+/// The guest's umask call set `mask`: /proc/self/status's Umask from then on (the host's umask is the guest's, but
+/// Darwin reads it only by setting it).
+void set_umask(std::uint32_t mask);
+
 /// The program's main thread, whose name /proc/self/stat shows. Until the thread names itself, its
 /// name is `program`, the name of the program's file, as Linux's exec sets it.
 void set_main_thread(pthread_t thread, std::string_view program);

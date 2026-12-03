@@ -66,8 +66,9 @@ static void probe(const char *path, int directory) {
 }
 
 int main(void) {
-    static const char *const proc[] = {"/proc/self/maps",  "/proc/self/smaps", "/proc/self/stat",
-                                       "/proc/self/cmdline", "/proc/meminfo",  "/proc/cpuinfo"};
+    static const char *const proc[] = {"/proc/self/maps",    "/proc/self/smaps", "/proc/self/stat",
+                                       "/proc/self/cmdline", "/proc/self/status", "/proc/meminfo",
+                                       "/proc/cpuinfo"};
     for (size_t i = 0; i < sizeof proc / sizeof proc[0]; ++i) probe(proc[i], 0);
     static const char *const sys[] = {"/sys/devices/system/cpu/possible",
                                       "/sys/devices/system/cpu/present",

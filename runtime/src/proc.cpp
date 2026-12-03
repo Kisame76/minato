@@ -1,7 +1,7 @@
 // The files of /proc and /sys that the runtime writes (proc.h, ADR-0033 decision 8), and the property area
 // (properties.h). Each open writes what Linux would show at that moment into an unlinked temporary file of
 // the host and gives the guest that file, so that reads, seeks, fstat and mmap work as on any file. The
-// formats are Linux 6.6's, the kernel of Android 15's emulator: fs/proc/array.c (stat), fs/proc/base.c
+// formats are Linux 6.6's, the kernel of Android 15's emulator: fs/proc/array.c (stat, status), fs/proc/base.c
 // (cmdline), fs/proc/task_mmu.c (maps), drivers/base/cpu.c (possible, online), arch/arm64/kernel/cpuinfo.c
 // (cpuinfo), fs/proc/fd.c and the anonymous inodes (the links of fd/).
 #include "proc.h"
@@ -9,8 +9,10 @@
 #include "descriptors.h"
 #include "dl.h"
 #include "hwcap.h"
+#include "identity.h"
 #include "memfd.h"
 #include "properties.h"
+#include "signals.h"
 #include "syscalls.h"
 #include "threads.h"
 #include "vfs.h"
@@ -30,6 +32,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <cstddef>
@@ -292,6 +295,165 @@ std::string stat_line() {
         ticks_of(usage.ru_utime), ticks_of(usage.ru_stime), std::max(threads, 1L), start_ticks, task.virtual_size,
         task.resident_size / page_size(), program.start_code, program.end_code, stack_start, program.start_data,
         program.end_data, program.start_brk, arguments_begin, arguments_end, environment_begin, environment_end);
+}
+
+// --- /proc/self/status ---------------------------------------------------------------------------------
+
+/// The process's umask, which Linux keeps per process: what the guest's umask set last (set_umask), else the one the
+/// process started with, read by set_main_stack while it has one thread. Darwin reads a umask only by setting one,
+/// and a file another thread creates in between would get the wrong mode.
+std::atomic<std::uint32_t> process_umask{022};
+
+/// What an Android 15 app process shows where the runtime has no value of its own: no capabilities, the app's
+/// seccomp filter, and the emulator kernel's lines, as the emulator's /proc/<pid>/status of an app process
+/// shows them (Android 15, 2026-12-03).
+constexpr std::string_view no_capabilities = "0000000000000000";
+constexpr std::string_view bounding_set = "0000000000000000";
+constexpr int no_new_privs = 0, seccomp_mode = 2, seccomp_filters = 1;
+constexpr std::string_view store_bypass = "vulnerable";
+constexpr std::string_view indirect_branch = "unknown";
+constexpr int thp_enabled = 1;
+constexpr std::uint64_t signal_queue_limit = 9802;  // RLIMIT_SIGPENDING
+constexpr bool hugetlb_line = false;  // CONFIG_HUGETLB_PAGE
+constexpr std::string_view mems_allowed = "1";  // %*pb of MAX_NUMNODES bits
+
+/// task_name's escaping (ESCAPE_SPACE | ESCAPE_SPECIAL, string_escape_mem): \f \n \r \t \v, the backslash, \a, \e
+/// and the double quote as C escapes, \e as "\e".
+std::string escaped_name(std::string_view name) {
+    std::string text;
+    for (const char byte : name) {
+        switch (byte) {
+            case '\f': text += "\\f"; break;
+            case '\n': text += "\\n"; break;
+            case '\r': text += "\\r"; break;
+            case '\t': text += "\\t"; break;
+            case '\v': text += "\\v"; break;
+            case '\\': text += "\\\\"; break;
+            case '\a': text += "\\a"; break;
+            case '\x1b': text += "\\e"; break;
+            case '"': text += "\\\""; break;
+            default: text += byte;
+        }
+    }
+    return text;
+}
+
+/// The `count` low bits of `bits` (count 1 to 64) as printk's %*pb writes a bitmap (bitmap_string): chunks of 32 bits
+/// from the highest, separated by commas, the first as many hex digits as its bits need, the others 8.
+std::string bitmap_hex(std::uint64_t bits, unsigned count) {
+    std::string text;
+    for (unsigned chunk = (count + 31) / 32; chunk-- > 0;) {
+        const unsigned width = chunk == (count - 1) / 32 ? ((count - 1) % 32 + 4) / 4 : 8;
+        if (!text.empty()) text += ',';
+        text += std::format("{:0{}x}", (bits >> (32 * chunk)) & 0xffffffffu, width);
+    }
+    return text;
+}
+
+/// The same bits as %*pbl writes them (bitmap_list_string): ranges "0-5,8", one number for a lone bit.
+std::string bitmap_list(std::uint64_t bits, unsigned count) {
+    std::string text;
+    for (unsigned first = 0; first < count; ++first) {
+        if ((bits >> first & 1) == 0) continue;
+        unsigned last = first;
+        while (last + 1 < count && (bits >> (last + 1) & 1) != 0) ++last;
+        if (!text.empty()) text += ',';
+        text += last == first ? std::format("{}", first) : std::format("{}-{}", first, last);
+        first = last;
+    }
+    return text;
+}
+
+/// A signal set as task_sig's render_sigset_t writes it: 16 hex digits, the highest signal first.
+std::string signal_set(std::uint64_t set) {
+    return std::format("{:016x}", set);
+}
+
+/// Linux 6.6's proc_pid_status (fs/proc/array.c, task_mem in fs/proc/task_mmu.c), for the process as a whole, in its
+/// order and format: the ids as the guest's syscalls give them, the memory from the task's VM figures (Rss* from
+/// Darwin's internal, external and compressed pages, VmSwap from the compressed ones, as zram is Android's swap),
+/// the signals of the thread whose id is the process's, the online CPUs, and an Android app's other lines.
+std::string status() {
+    auto &current = state();
+    std::unique_lock lock(current.mutex);
+    const std::string name = escaped_name(main_thread_name(current));
+    const auto stack_bytes = current.stack_high - current.stack_low;
+    lock.unlock();
+
+    const int pid = ::getpid();
+    // SigPnd is the thread's own pending signals, ShdPnd the process's (signals::pending gives both together; a
+    // signal pending in both shows only as the thread's).
+    long threads = 0;
+    std::uint64_t blocked = 0, own = 0, shared = 0;
+    const auto take_signals = [&](const signals::ThreadSignals &thread_signals) {
+        blocked = thread_signals.mask.load();
+        own = thread_signals.pending.load();
+        shared = signals::pending(thread_signals) & ~own;
+    };
+    bool main_found = false;
+    apkrt::threads::for_each([&](apkrt::threads::GuestThread &thread) {
+        ++threads;
+        if (thread.tid != pid) return;
+        main_found = true;
+        take_signals(thread.signals);
+    });
+    if (!main_found) take_signals(signals::current());
+    std::uint64_t ignored = 0, caught = 0;
+    for (int signal = 1; signal <= signals::signal_count; ++signal) {
+        const auto handler = signals::action(signal).handler;
+        if (handler == 1) ignored |= signals::bit(signal);  // SIG_IGN
+        if (handler > 1) caught |= signals::bit(signal);    // a handler; 0 is SIG_DFL
+    }
+
+    task_vm_info_data_t vm{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    ::task_info(::mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vm), &count);
+    const std::uint64_t size = vm.virtual_size / 1024, anon = vm.internal / 1024, file = vm.external / 1024;
+    const std::uint64_t rss = anon + file, peak_rss = std::max<std::uint64_t>(vm.resident_size_peak / 1024, rss);
+    const auto program = program_ranges();
+    const std::uint64_t code = (program.end_code - program.start_code) / 1024, stack = stack_bytes / 1024;
+    const std::uint64_t data = size > code + stack ? size - code - stack : 0;
+
+    rusage usage{};
+    ::getrusage(RUSAGE_SELF, &usage);
+    int cpus = 1;
+    std::size_t cpus_size = sizeof cpus;
+    if (::sysctlbyname("hw.activecpu", &cpus, &cpus_size, nullptr, 0) != 0 || cpus < 1 || cpus > 64) cpus = 1;
+    const auto cpu_count = static_cast<unsigned>(cpus);
+    const std::uint64_t cpu_bits = cpu_count == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << cpu_count) - 1;
+
+    // TracerPid is 0 also while a debugger is attached to the host process for JIT (StikDebug): it is the runtime's
+    // helper, not the app's debugger, and the same app on Android has none.
+    std::string text = std::format("Name:\t{}\nUmask:\t{:#04o}\nState:\tR (running)\nTgid:\t{}\nNgid:\t0\nPid:\t{}\n"
+                                   "PPid:\t{}\nTracerPid:\t0\n",
+                                   name, process_umask.load(), pid, pid, ::getppid());
+    // Groups is empty with Linux's trailing space, as getgroups gives the guest no groups: both name the app's gids
+    // together or not at all.
+    text += std::format("Uid:\t{0}\t{0}\t{0}\t{0}\nGid:\t{0}\t{0}\t{0}\t{0}\nFDSize:\t{1}\nGroups:\t \n", app_uid,
+                        apkrt::descriptors::capacity());
+    // No NStgid/NSpid/NSpgid/NSsid lines: Linux writes them only with CONFIG_PID_NS, and the Android 15
+    // emulator's kernel is built without it (its app processes show none).
+    text += "Kthread:\t0\n";
+    const std::pair<std::string_view, std::uint64_t> memory_lines[] = {
+        {"VmPeak", size}, {"VmSize", size}, {"VmLck", 0}, {"VmPin", 0}, {"VmHWM", peak_rss}, {"VmRSS", rss},
+        {"RssAnon", anon}, {"RssFile", file}, {"RssShmem", 0}, {"VmData", data}, {"VmStk", stack},
+        {"VmExe", code}, {"VmLib", 0}, {"VmPTE", 0}, {"VmSwap", vm.compressed / 1024}};
+    for (const auto &[key, kilobytes] : memory_lines) text += std::format("{}:\t{:>8} kB\n", key, kilobytes);
+    if (hugetlb_line) text += std::format("HugetlbPages:\t{:>8} kB\n", 0);
+    text += std::format("CoreDumping:\t0\nTHP_enabled:\t{}\nuntag_mask:\t0xffffffffffffff\n", thp_enabled);
+    text += std::format("Threads:\t{}\nSigQ:\t0/{}\nSigPnd:\t{}\nShdPnd:\t{}\nSigBlk:\t{}\nSigIgn:\t{}\nSigCgt:\t{}\n",
+                        std::max(threads, 1L), signal_queue_limit, signal_set(own), signal_set(shared),
+                        signal_set(blocked), signal_set(ignored), signal_set(caught));
+    text += std::format("CapInh:\t{0}\nCapPrm:\t{0}\nCapEff:\t{0}\nCapBnd:\t{1}\nCapAmb:\t{0}\n", no_capabilities,
+                        bounding_set);
+    text += std::format("NoNewPrivs:\t{}\nSeccomp:\t{}\nSeccomp_filters:\t{}\nSpeculation_Store_Bypass:\t{}\n"
+                        "SpeculationIndirectBranch:\t{}\n",
+                        no_new_privs, seccomp_mode, seccomp_filters, store_bypass, indirect_branch);
+    text += std::format("Cpus_allowed:\t{}\nCpus_allowed_list:\t{}\nMems_allowed:\t{}\nMems_allowed_list:\t0\n",
+                        bitmap_hex(cpu_bits, cpu_count), bitmap_list(cpu_bits, cpu_count), mems_allowed);
+    text += std::format("voluntary_ctxt_switches:\t{}\nnonvoluntary_ctxt_switches:\t{}\n", usage.ru_nvcsw,
+                        usage.ru_nivcsw);
+    return text;
 }
 
 // --- /proc/self/cmdline --------------------------------------------------------------------------------
@@ -642,6 +804,10 @@ void set_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t start) 
     current.stack_high = high;
     current.stack_start = start;
     current.start_ticks = clock_gettime_nsec_np(CLOCK_MONOTONIC) / (1'000'000'000 / ticks_per_second);  // F10
+    // The umask the process starts with, read while it has one thread (status, process_umask).
+    const mode_t started_with = ::umask(022);
+    ::umask(started_with);
+    process_umask = static_cast<std::uint32_t>(started_with);
     // argc, argv and envp at the start stack pointer, as the program finds them: where their strings lie.
     current.arguments_begin = current.arguments_end = current.environment_begin = current.environment_end = 0;
     if (start == 0) return;
@@ -649,6 +815,10 @@ void set_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t start) 
     const auto *arguments = reinterpret_cast<const char *const *>(words + 1);
     std::tie(current.arguments_begin, current.arguments_end) = strings_range(arguments);
     std::tie(current.environment_begin, current.environment_end) = strings_range(arguments + words[0] + 1);
+}
+
+void set_umask(std::uint32_t mask) {
+    process_umask = mask & 0777;
 }
 
 void set_main_thread(pthread_t thread, std::string_view program) {
@@ -745,6 +915,7 @@ std::optional<long> open(std::string_view path, int linux_flags) {
         if (*entry == "maps") contents = maps();
         if (*entry == "smaps") contents = smaps();
         if (*entry == "cmdline") contents = cmdline();
+        if (*entry == "status") contents = status();
         name = std::format("/proc/{}/{}", ::getpid(), *entry);  // /proc/self is a link to it
     }
     if (!contents) return std::nullopt;
@@ -820,7 +991,9 @@ std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
         if (path == std::format("/proc/{}", ::getpid())) return directory(9);
         return StatEntry{};  // another /proc path the runtime does not serve
     }
-    if (*entry == "stat" || *entry == "maps" || *entry == "smaps" || *entry == "cmdline") return regular;
+    if (*entry == "stat" || *entry == "maps" || *entry == "smaps" || *entry == "cmdline" || *entry == "status") {
+        return regular;
+    }
     if (*entry == "task") {
         long threads = 0;
         apkrt::threads::for_each([&](apkrt::threads::GuestThread &) { ++threads; });

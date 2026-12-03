@@ -1,0 +1,56 @@
+Name: the thread's name
+Umask: 0027
+State: R (running)
+Tgid: the pid
+Ngid: 0
+Pid: the pid
+PPid: the parent's pid
+TracerPid: 0
+Uid: the id four times
+Gid: the id four times
+FDSize: a number from 64
+Groups: a list with a trailing space
+Kthread: 0
+VmPeak: kB right-aligned in 8
+VmSize: kB right-aligned in 8
+VmLck: kB right-aligned in 8
+VmPin: kB right-aligned in 8
+VmHWM: kB right-aligned in 8
+VmRSS: kB right-aligned in 8
+RssAnon: kB right-aligned in 8
+RssFile: kB right-aligned in 8
+RssShmem: kB right-aligned in 8
+VmData: kB right-aligned in 8
+VmStk: kB right-aligned in 8
+VmExe: kB right-aligned in 8
+VmLib: kB right-aligned in 8
+VmPTE: kB right-aligned in 8
+VmSwap: kB right-aligned in 8
+CoreDumping: 0
+THP_enabled: 1
+untag_mask: 0xffffffffffffff
+Threads: a number
+SigQ: queued/limit
+SigPnd: none
+ShdPnd: none
+SigBlk: sigprocmask's
+SigIgn: with SIGUSR2
+SigCgt: with SIGUSR1
+CapInh: 16 hex digits
+CapPrm: 16 hex digits
+CapEff: 16 hex digits
+CapBnd: 16 hex digits
+CapAmb: 16 hex digits
+NoNewPrivs: a number
+Seccomp: a number
+Seccomp_filters: a number
+Speculation_Store_Bypass: a word
+SpeculationIndirectBranch: a word
+Cpus_allowed: sched_getaffinity's
+Cpus_allowed_list: sched_getaffinity's
+Mems_allowed: a bitmap
+Mems_allowed_list: 0
+voluntary_ctxt_switches: a number
+nonvoluntary_ctxt_switches: a number
+eventfd: mode=0600 type=none nlink=1 blksize=page
+epoll: mode=0600 type=none nlink=1 blksize=page

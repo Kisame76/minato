@@ -169,6 +169,9 @@ proc-access-test system
 # reports 0, sysfs a page, as Linux does. The page is the guest's 16 KiB, so the /sys lines differ from the 4 KiB
 # AVD's 4096.
 proc-size-test system
+# /proc/self/status in Linux 6.6's order and format, each value as itself, what it matches or its shape; then fstat
+# of an eventfd and an epoll (their anonymous inode: mode, link count, and the page as its block size).
+proc-status-test system
 # libandroid's sensor manager and an event queue without sensors (the Unity test APK probe: Unity's start).
 sensors-test system
 # The property area the runtime gives every program (ADR-0039 decisions 4 and 9): its values are ours, and the

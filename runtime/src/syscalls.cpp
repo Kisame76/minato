@@ -933,8 +933,12 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             return sys_utimensat(as_int(x[0]), x[1], x[2], as_int(x[3]));
         case nr::getcwd:
             return sys_getcwd(x[0], x[1]);
-        case nr::umask:
-            return ::umask(static_cast<mode_t>(x[0] & 0777));
+        case nr::umask: {
+            // The host's umask is the guest's; /proc/self/status shows it from proc's copy (proc::set_umask).
+            const mode_t previous = ::umask(static_cast<mode_t>(x[0] & 0777));
+            apkrt::proc::set_umask(static_cast<std::uint32_t>(x[0] & 0777));
+            return previous;
+        }
         case nr::chdir:
             return sys_chdir(x[0]);
         case nr::fchdir:

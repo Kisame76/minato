@@ -489,18 +489,6 @@ LinuxStat to_linux_stat(const struct stat &host, Owner owner) {
     return result;
 }
 
-/// What Linux shows for an eventfd or an epoll: its anonymous inode, one for all of them, which has
-/// no file type, belongs to root and has the size of a page for its blocks.
-LinuxStat anonymous_inode() {
-    LinuxStat result{};
-    result.dev = 14;  // 0:14, where Android 15 has the anonymous inodes' file system
-    result.ino = 1;
-    result.mode = 0600;
-    result.nlink = 1;
-    result.blksize = 4096;
-    return result;
-}
-
 /// procfs's block size, its super block's (proc_fill_super: 1 KiB), which stat gives every /proc entry.
 constexpr std::int32_t procfs_block_size = 1024;
 /// The kernel's PAGE_SIZE, the size of a sysfs attribute and kernfs's block size: the guest's page, which the loader
@@ -508,6 +496,19 @@ constexpr std::int32_t procfs_block_size = 1024;
 /// kernel reports 16384 where the 4 KiB AVD reports 4096.
 std::int64_t kernel_page_size() {
     return static_cast<std::int64_t>(::getpagesize());
+}
+
+/// What Linux shows for an eventfd or an epoll: its anonymous inode, one for all of them, which has no file type and
+/// belongs to root. Its block size is the kernel's page (anon_inodefs is a pseudo file system: pseudo_fs_fill_super
+/// sets s_blocksize to PAGE_SIZE, and the inode takes its i_blkbits), 16384 here where the 4 KiB AVD shows 4096.
+LinuxStat anonymous_inode() {
+    LinuxStat result{};
+    result.dev = 14;  // 0:14, where Android 15 has the anonymous inodes' file system
+    result.ino = 1;
+    result.mode = 0600;
+    result.nlink = 1;
+    result.blksize = static_cast<std::int32_t>(kernel_page_size());
+    return result;
 }
 
 /// The LinuxStat for a /proc entry proc::stat_entry named: its type and Android's permission bits and link

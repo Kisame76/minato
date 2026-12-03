@@ -252,7 +252,8 @@ TEST(an_eventfd_shows_an_anonymous_inode_and_refuses_what_linux_refuses) {
     static_assert(sizeof status == 128);
     CHECK(call(nr_fstat, {unsigned_of(fd), address(&status)}) == 0);
     CHECK(status.mode == 0600 && status.nlink == 1 && status.uid == 0 && status.gid == 0);
-    CHECK(status.size == 0 && status.blksize == 4096 && status.blocks == 0 && status.rdev == 0);
+    // anon_inodefs's block size is the kernel's page: the guest's 16 KiB page here, 4096 on the 4 KiB AVD.
+    CHECK(status.size == 0 && status.blksize == ::getpagesize() && status.blocks == 0 && status.rdev == 0);
     // noop_llseek: the position stays 0, whatever the arguments.
     CHECK(call(nr_lseek, {unsigned_of(fd), 5, seek_set}) == 0);
     CHECK(call(nr_lseek, {unsigned_of(fd), 0, seek_cur}) == 0);

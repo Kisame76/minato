@@ -74,7 +74,8 @@ int main(void) {
     unlink("proc-access-fd");
     // The regular files: they exist, are readable, and are reg/0444 with one link.
     const char *regs[] = {"/proc/cpuinfo",      "/proc/meminfo",     "/proc/self/stat",
-                          "/proc/self/maps",    "/proc/self/smaps",  "/proc/self/cmdline"};
+                          "/proc/self/maps",    "/proc/self/smaps",  "/proc/self/cmdline",
+                          "/proc/self/status"};
     for (unsigned i = 0; i < sizeof regs / sizeof *regs; i++) probe(regs[i], WANT_ACCESS | WANT_LSTAT | WANT_STAT);
     // The directories. /proc's link count is the process count, so it is not shown; /proc/self is a symlink by
     // lstat and the process directory by stat; /proc/self/task counts two plus this one thread.
