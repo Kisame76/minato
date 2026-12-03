@@ -42,8 +42,13 @@ void notify(std::uint32_t mask, const std::optional<Node> &self, const std::opti
             std::string_view name, std::uint32_t cookie = 0);
 
 /// The event of an operation on an open file (read, write, close, ...): on its own watches, and with its name on the
-/// watches of the folder it was opened in when it was opened while a watch existed (descriptors.h notify_*).
+/// watches of the folder it was opened in when it was opened while a watch existed (descriptors.h notify_*). While no
+/// watch on either wants it, it costs a few loads: the description keeps a verdict that holds until a watch is made,
+/// changed or ended anywhere (descriptors.h notify_verdict); the lock, and an fstat, come only then.
 void notify_open_file(std::uint32_t mask, descriptors::Description &file);
+
+/// How many calls of notify_open_file took the lock so far: the tests of its hot path count them.
+std::uint64_t locked_calls();
 
 /// A fresh cookie for a rename's IN_MOVED_FROM and IN_MOVED_TO.
 std::uint32_t next_cookie();

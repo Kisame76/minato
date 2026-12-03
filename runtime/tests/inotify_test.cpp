@@ -3,6 +3,7 @@
 // 6.6 kernel of Android 15). Each call goes through the dispatcher with Linux numbers, as a guest's svc veneer
 // delivers it.
 #include "descriptors.h"
+#include "inotify.h"
 #include "syscall_frame.h"
 #include "vfs.h"
 #include "watches.h"
@@ -394,6 +395,78 @@ TEST(a_blocking_read_waits_for_an_event_and_poll_sees_it) {
     writer.join();
     touch("w/next");
     CHECK(call(nr_ppoll, {address(&watched), 1, address(&now), 0, 8}) == 1 && (watched.revents & POLLIN) != 0);
+    close_guest(fd);
+}
+
+TEST(reads_and_writes_that_no_watch_wants_take_neither_the_lock_nor_an_fstat) {
+    const Scratch scratch;
+    constexpr std::uint64_t nr_pread64 = 67, nr_pwrite64 = 68, o_rdwr = 2;
+    CHECK(call(nr_mkdirat, {at_fdcwd, path("assets"), 0700}) == 0);
+    CHECK(call(nr_mkdirat, {at_fdcwd, path("cache"), 0700}) == 0);
+    touch("assets/early.bin");
+    const auto early = open_guest("assets/early.bin", o_rdwr);  // opened while no watch existed: no origin
+    const auto fd = call(nr_inotify_init1, {in_nonblock});
+    CHECK(add_watch(fd, "cache", in_all_events) == 1);  // a library's watch on a folder of its own
+    const auto late = open_guest("assets/late.bin", o_rdwr | o_creat, 0600);
+    char byte = 'x';
+    const auto before = apkrt::inotify::locked_calls();
+    for (int round = 0; round < 1000; ++round) {
+        for (const auto file : {early, late}) {
+            CHECK(call(nr_pwrite64, {unsigned_of(file), address(&byte), 1, 0}) == 1);
+            CHECK(call(nr_pread64, {unsigned_of(file), address(&byte), 1, 0}) == 1);
+        }
+    }
+    // One locked call for each, its first, which made its verdict (early.bin's with its one fstat).
+    CHECK(apkrt::inotify::locked_calls() - before == 2);
+    // A watch on their folder that wants neither: one locked call each again, for the new verdict.
+    CHECK(add_watch(fd, "assets", in_create | in_delete) == 2);
+    const auto changed = apkrt::inotify::locked_calls();
+    for (int round = 0; round < 1000; ++round) {
+        for (const auto file : {early, late}) CHECK(call(nr_pread64, {unsigned_of(file), address(&byte), 1, 0}) == 1);
+    }
+    CHECK(apkrt::inotify::locked_calls() - changed == 2);
+    const auto lines = lines_of(events_of(fd));
+    CHECK(lines.empty());
+    if (!lines.empty()) show(lines);
+    close_guest(early);
+    close_guest(late);
+    close_guest(fd);
+}
+
+TEST(a_watch_made_changed_or_ended_after_a_files_first_reads_counts_from_its_next_one) {
+    const Scratch scratch;
+    constexpr std::uint64_t nr_pread64 = 67, nr_pwrite64 = 68, o_rdwr = 2;
+    CHECK(call(nr_mkdirat, {at_fdcwd, path("data"), 0700}) == 0);
+    CHECK(call(nr_mkdirat, {at_fdcwd, path("other"), 0700}) == 0);
+    touch("data/g");
+    const auto g = open_guest("data/g", o_rdwr);  // opened while no watch existed: its own watches only
+    const auto fd = call(nr_inotify_init1, {in_nonblock});
+    CHECK(add_watch(fd, "other", in_all_events) == 1);
+    const auto f = open_guest("data/f", o_rdwr | o_creat, 0600);
+    char byte = 'x';
+    const auto write_f = [&] { CHECK(call(nr_pwrite64, {unsigned_of(f), address(&byte), 1, 0}) == 1); };
+    const auto read_f = [&] { CHECK(call(nr_pread64, {unsigned_of(f), address(&byte), 1, 0}) == 1); };
+    write_f();
+    read_f();  // no watch on data: nothing
+    CHECK(add_watch(fd, "data", in_modify) == 2);
+    read_f();   // not wanted
+    write_f();  // 2 MODIFY f
+    CHECK(add_watch(fd, "data", in_access | in_mask_add) == 2);
+    read_f();  // 2 ACCESS f
+    CHECK(call(nr_inotify_rm_watch, {unsigned_of(fd), 2}) == 0);  // 2 IGNORED
+    read_f();
+    write_f();  // nothing
+    CHECK(add_watch(fd, "data/f", in_modify) == 3);
+    write_f();  // 3 MODIFY
+    CHECK(call(nr_pread64, {unsigned_of(g), address(&byte), 1, 0}) == 1);  // nothing yet
+    CHECK(add_watch(fd, "data/g", in_access) == 4);
+    CHECK(call(nr_pread64, {unsigned_of(g), address(&byte), 1, 0}) == 1);  // 4 ACCESS
+    const auto lines = lines_of(events_of(fd));
+    const std::vector<std::string> want = {"2 MODIFY f", "2 ACCESS f", "2 IGNORED", "3 MODIFY", "4 ACCESS"};
+    CHECK(lines == want);
+    if (lines != want) show(lines);
+    close_guest(f);
+    close_guest(g);
     close_guest(fd);
 }
 

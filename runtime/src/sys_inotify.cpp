@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,6 +70,22 @@ std::vector<Instance *> instances;  // guarded by table_mutex; each removes itse
 std::map<std::pair<std::uint64_t, std::uint64_t>, int> open_files;  // guarded by table_mutex
 std::atomic<int> watches_now{0};
 std::atomic<std::uint32_t> cookies{0};
+// The watches' generation, which every change of a watch (made, its mask changed, ended) moves on, under table_mutex:
+// a description's verdict (descriptors.h notify_verdict) holds while the generation is the one it was made for. A
+// verdict keeps the events in its low 12 bits and the generation in the 52 above, so the generation wraps, and an old
+// verdict could hold again, only after 2^52 changes of watches (a century at a million a second), where 32 bits
+// would take an app that adds and removes a watch in a loop an hour.
+constexpr int verdict_event_bits = 12;
+static_assert(in_all_events < (std::uint32_t{1} << verdict_event_bits));
+constexpr std::uint64_t generation_mask = (std::uint64_t{1} << (64 - verdict_event_bits)) - 1;
+std::atomic<std::uint64_t> generation{1};
+std::atomic<std::uint64_t> locked_call_count{0};
+
+/// A watch was made, changed or ended; the caller holds table_mutex. Never 0, which no verdict was made for.
+void watches_changed() {
+    const std::uint64_t next = (generation.load(std::memory_order_relaxed) + 1) & generation_mask;
+    generation.store(next == 0 ? 1 : next, std::memory_order_release);
+}
 
 class Instance final : public Description {
 public:
@@ -79,6 +96,7 @@ public:
     ~Instance() override {
         const std::lock_guard lock(table_mutex);
         watches_now.fetch_sub(static_cast<int>(watches_.size()), std::memory_order_relaxed);
+        if (!watches_.empty()) watches_changed();
         std::erase(instances, this);
         ::close(write_end_);
     }
@@ -92,6 +110,7 @@ public:
             if (watch.node.device != node.device || watch.node.inode != node.inode) continue;
             if (mask & in_mask_create) return -linux_errno::eexist;
             watch.mask = (mask & in_mask_add) ? (watch.mask | kept) : kept;
+            watches_changed();
             return wd;
         }
         if (watches_now.load(std::memory_order_relaxed) >= max_watches) return -linux_errno::enospc;
@@ -103,12 +122,14 @@ public:
         last_wd_ = wd;
         watches_[wd] = {node, kept};
         watches_now.fetch_add(1, std::memory_order_relaxed);
+        watches_changed();
         return wd;
     }
 
     long unwatch(int wd) {
         if (!watches_.erase(wd)) return -linux_errno::einval;
         watches_now.fetch_sub(1, std::memory_order_relaxed);
+        watches_changed();
         queue({wd, in_ignored, 0, {}});
         return 0;
     }
@@ -168,6 +189,18 @@ public:
 
     std::size_t bytes() const { return bytes_; }
     bool any() const { return !events_.empty(); }
+
+    /// The events this instance's watches on `self` or on `folder` want.
+    std::uint32_t wanted(const Node &self, const std::optional<Node> &folder) const {
+        std::uint32_t mask = 0;
+        for (const auto &entry : watches_) {
+            const Node &node = entry.second.node;
+            const bool on_self = node.device == self.device && node.inode == self.inode;
+            const bool on_folder = folder && node.device == folder->device && node.inode == folder->inode;
+            if (on_self || on_folder) mask |= entry.second.mask;
+        }
+        return mask & in_all_events;
+    }
 
 private:
     /// Queues `event`, unless it equals the last one still unread (inotify_merge); at the limit, IN_Q_OVERFLOW instead,
@@ -249,6 +282,20 @@ bool active() {
 
 namespace {
 
+/// Keeps as `file`'s verdict that the watches on its file and folder want `wanted`, for the generation now; the caller
+/// holds table_mutex, under which alone the generation moves, so the verdict is exact for it.
+void remember(Description &file, std::uint32_t wanted) {
+    const std::uint64_t now = generation.load(std::memory_order_relaxed);
+    file.notify_verdict.store(now << verdict_event_bits | (wanted & in_all_events), std::memory_order_release);
+}
+
+/// The events every instance's watches on `self` or `folder` want; the caller holds table_mutex.
+std::uint32_t wanted_locked(const Node &self, const std::optional<Node> &folder) {
+    std::uint32_t mask = 0;
+    for (const Instance *instance : instances) mask |= instance->wanted(self, folder);
+    return mask;
+}
+
 /// notify, for a caller that holds table_mutex.
 void notify_locked(std::uint32_t mask, const std::optional<Node> &self, const std::optional<Node> &parent,
                    std::string_view name, std::uint32_t cookie) {
@@ -270,19 +317,55 @@ void notify(std::uint32_t mask, const std::optional<Node> &self, const std::opti
 
 void notify_open_file(std::uint32_t mask, Description &file) {
     if (!active()) return;
+    // The hot path, every read and write while a watch exists anywhere (a game streaming its assets while a library
+    // watches a folder of its own): the description's verdict still holds and no watch on its file or folder wants
+    // this event, so there is none to raise. A watch made or changed on another thread meanwhile is a race Linux has
+    // as well; one made before this call began has moved the generation on.
+    const std::uint64_t verdict = file.notify_verdict.load(std::memory_order_acquire);
+    if (verdict >> verdict_event_bits == generation.load(std::memory_order_acquire) &&
+        (verdict & mask & in_all_events) == 0) {
+        return;
+    }
     {
         // notify_origin is set under the lock (opened), as the number may already be out.
         const std::lock_guard lock(table_mutex);
+        locked_call_count.fetch_add(1, std::memory_order_relaxed);
         if (const auto *origin = file.notify_origin.get()) {
-            if (origin->quiet) return;
+            if (origin->quiet) {
+                remember(file, 0);
+                return;
+            }
+            const Node self{origin->device, origin->inode, origin->directory};
             std::optional<Node> folder;
             if (origin->has_folder) folder = Node{origin->folder_device, origin->folder_inode, true};
-            notify_locked(mask, Node{origin->device, origin->inode, origin->directory}, folder, origin->name, 0);
+            remember(file, wanted_locked(self, folder));
+            notify_locked(mask, self, folder, origin->name, 0);
+            return;
+        }
+        if (file.notify_node_known) {
+            const Node self{file.notify_node_device, file.notify_node_inode, file.notify_node_directory};
+            remember(file, wanted_locked(self, std::nullopt));
+            notify_locked(mask, self, std::nullopt, {}, 0);
             return;
         }
     }
+    // A file opened while no watch existed: its node, from its one fstat.
     struct stat status;
-    if (::fstat(file.host(), &status) == 0) notify(mask, node_of(status), std::nullopt, {});
+    if (::fstat(file.host(), &status) != 0) return;
+    const Node self = node_of(status);
+    const std::lock_guard lock(table_mutex);
+    if (!file.notify_origin) {  // else opened() came in between, and its origin is the one to use from now on
+        file.notify_node_known = true;
+        file.notify_node_directory = self.directory;
+        file.notify_node_device = self.device;
+        file.notify_node_inode = self.inode;
+        remember(file, wanted_locked(self, std::nullopt));
+    }
+    notify_locked(mask, self, std::nullopt, {}, 0);
+}
+
+std::uint64_t locked_calls() {
+    return locked_call_count.load(std::memory_order_relaxed);
 }
 
 std::uint32_t next_cookie() {
@@ -315,6 +398,7 @@ void opened(Description &file, const Node &self, const std::optional<Node> &pare
     const std::lock_guard lock(table_mutex);
     ++open_files[key_of(self)];
     file.notify_origin = std::move(origin);
+    file.notify_verdict.store(0, std::memory_order_release);  // a verdict without the origin's folder is old
 }
 
 void opened_quietly(Description &file) {
@@ -322,6 +406,7 @@ void opened_quietly(Description &file) {
     origin->quiet = true;
     const std::lock_guard lock(table_mutex);
     file.notify_origin = std::move(origin);
+    file.notify_verdict.store(0, std::memory_order_release);
 }
 
 void closed(Description &file) {

@@ -106,6 +106,15 @@ public:
     /// For a file opened while an inotify watch existed: what inotify keeps of it, set and read under inotify's lock
     /// (inotify::opened). The destructor tells inotify of the last close before the host descriptor goes.
     std::unique_ptr<NotifyOrigin> notify_origin;
+    /// inotify's verdict on this description's reads and writes (sys_inotify.cpp), which it reads without its lock
+    /// while a watch exists: the watch generation it holds for in the high 52 bits, the events that the watches on its
+    /// file and on the folder it was opened in want in the low 12; 0 before the first.
+    std::atomic<std::uint64_t> notify_verdict{0};
+    /// For a file opened while no watch existed (no notify_origin): its node from one fstat, under inotify's lock.
+    bool notify_node_known = false;
+    bool notify_node_directory = false;
+    std::uint64_t notify_node_device = 0;
+    std::uint64_t notify_node_inode = 0;
 
 private:
     std::atomic<bool> nonblocking_;
