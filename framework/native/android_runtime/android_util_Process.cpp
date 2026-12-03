@@ -3,15 +3,19 @@
 // setpriority and getpriority, which keep a nice value per thread (ADR-0033 decision 8, changed 2026-10-08). Their
 // exceptions are the tag's signalExceptionForPriorityError and signalExceptionForError, with the same messages. A set
 // goes as libutils' androidSetThreadPriority at the tag does (Threads.cpp): nothing when getpriority already gives the
-// value, no task profiles; GUARD_THREAD_PRIORITY is 0 at the tag. The rest of AOSP's file (process groups, cgroups,
-// /proc's readers) has no counterpart on Minato yet.
+// value, no task profiles; GUARD_THREAD_PRIORITY is 0 at the tag. setArgV0Native names the process as the tag's
+// android_os_Process_setArgV0 (AndroidRuntime::setArgv0 with setProcName). The rest of AOSP's file (process groups,
+// cgroups, /proc's readers) has no counterpart on Minato yet.
 #include <errno.h>
 #include <jni.h>
 #include <nativehelper/JNIHelp.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <string>
+
 #include "core_jni_helpers.h"
+#include "register_framework_natives.h"
 
 namespace android {
 namespace {
@@ -64,10 +68,29 @@ jint GetThreadPriority(JNIEnv *env, jclass, jint tid) {
     return priority;
 }
 
+// The tag's android_os_Process_setArgV0: NullPointerException for null, nothing for "". The tag converts the UTF-16
+// to UTF-8 with String8; GetStringUTFChars' modified UTF-8 differs only for NUL and characters outside the BMP.
+void SetArgV0(JNIEnv *env, jclass, jstring name) {
+    if (name == nullptr) {
+        jniThrowNullPointerException(env, nullptr);
+        return;
+    }
+    const char *utf = env->GetStringUTFChars(name, nullptr);
+    if (utf == nullptr) {
+        return;  // OutOfMemoryError is pending
+    }
+    const std::string text(utf);
+    env->ReleaseStringUTFChars(name, utf);
+    if (!text.empty()) {
+        set_argv0(text.c_str(), true);
+    }
+}
+
 const JNINativeMethod gProcessMethods[] = {
         {"setThreadPriority", "(II)V", reinterpret_cast<void *>(SetThreadPriority)},
         {"setThreadPriority", "(I)V", reinterpret_cast<void *>(SetCallingThreadPriority)},
         {"getThreadPriority", "(I)I", reinterpret_cast<void *>(GetThreadPriority)},
+        {"setArgV0Native", "(Ljava/lang/String;)V", reinterpret_cast<void *>(SetArgV0)},
 };
 
 }  // namespace

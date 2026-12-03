@@ -1,0 +1,6 @@
+I/process-name-test: Application.getProcessName: io.github.kisame76.minato.test.processname:named
+I/process-name-test: Process.myProcessName: io.github.kisame76.minato.test.processname:named
+I/process-name-test: /proc/self/cmdline: io.github.kisame76.minato.test.processname:named
+I/process-name-test: /proc/self/status Name: ocessname:named
+I/process-name-test: the package's name: false
+I/process-name-test: done

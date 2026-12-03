@@ -5,6 +5,7 @@
  * javac errors on their own. Step c1 adds what UserHandle, HandlerThread, StrictMode and ContextImpl call, step c2c3
  * what Instrumentation calls, and the corpus harness's Displayed line the start times, which apps read too. The
  * The Unity test APK probe's blocker 7 adds the thread priorities, the tag's natives in libandroid_runtime.
+ * setArgV0 and myProcessName name the process as the tag's do (the manifest's android:process).
  */
 package android.os;
 
@@ -220,5 +221,35 @@ public class Process {
         sStartUptimeMillis = uptimeMillis;
         sStartRequestedElapsedRealtime = startRequestedElapsedRealtime;
         sStartRequestedUptimeMillis = startRequestedUptime;
+    }
+
+    /**
+     * The process name set via {@link #setArgV0(String)}.
+     */
+    private static String sArgV0;
+
+    /**
+     * As AOSP's: names the process. ActivityThread's bind calls it with the process name, as handleBindApplication
+     * does; the native, as the tag's, names the calling thread with the name's last 15 characters and writes the name
+     * into app_process's argument block, which /proc/self/cmdline reads.
+     *
+     * {@hide}
+     */
+    public static void setArgV0(String text) {
+        sArgV0 = text;
+        setArgV0Native(text);
+    }
+
+    private static native void setArgV0Native(String text);
+
+    /**
+     * Return the name of this process. By default, the process name is the same as the app's
+     * package name, but this can be changed using {@code android:process}.
+     */
+    public static String myProcessName() {
+        // Note this could be different from the actual process name if someone changes the
+        // process name using native code (using pthread_setname_np()). But sArgV0
+        // is the name that the system thinks this process has.
+        return sArgV0;
     }
 }

@@ -533,6 +533,12 @@ public final class ActivityThread {
         if ("1".equals(System.getenv("MINATO_GAPSCAN"))) {
             scanGaps(packageName, apk);
         }
+        // As handleBindApplication: the process's name, which AMS hands it as the name of the process it started for
+        // the app, the manifest's: the application's android:process (":x" is the package's private "<package>:x"),
+        // else the package; --process names another. Process.setArgV0 gives it to the thread's name, to
+        // /proc/self/cmdline and to Process.myProcessName, and currentProcessName returns it.
+        final String process = processName != null ? processName : pkg.applicationInfo(0).processName;
+        android.os.Process.setArgV0(process);
         // As handleBindApplication before any of the app's code loads: ART's process data folder. ART verifies a dex
         // file that no oat file backs on a thread of its own pool only when the file is under that folder, so that the
         // APK itself is left out, as on Android. With none set every path is under it: the APK's classes were defined
@@ -542,8 +548,7 @@ public final class ActivityThread {
         VMRuntime.setProcessDataDirectory(pkg.applicationInfo(0).dataDir);
         ClassLoader loader = new PathClassLoader(pkg.codePaths(), libraryPath,
                 ClassLoader.getSystemClassLoader());
-        ActivityThread thread = new ActivityThread(packageName, processName != null ? processName : packageName,
-                loader, pkg);
+        ActivityThread thread = new ActivityThread(packageName, process, loader, pkg);
         thread.mAndroidId = androidId;
         sCurrentActivityThread = thread;
         // As handleBindApplication: disk writes are allowed while the Application is made and created, and the policy

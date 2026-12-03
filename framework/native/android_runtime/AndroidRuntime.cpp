@@ -6,7 +6,8 @@
 // register_framework_natives (register_framework_natives.h). That stands in for AOSP's private startReg: it registers
 // the natives of framework.jar's classes in gRegJNI's order, libhwui's graphics classes among them (ADR-0043 test 2),
 // through hwui's jni_runtime.h as AOSP's does; AOSP's also hooks libutils' thread creation into the VM, which
-// nothing of ours uses yet.
+// nothing of ours uses yet. It also keeps app_process's argument block for setArgv0, which AOSP's AppRuntime is made
+// with; ours has no runtime object, so both are plain functions of register_framework_natives.h.
 #include "register_framework_natives.h"
 
 #include <android/graphics/jni_runtime.h>
@@ -15,6 +16,9 @@
 #include <jni.h>
 #include <log/log.h>
 #include <nativehelper/JNIHelp.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 
 // The GLES bindings (ADR-0041 a)): AOSP's core/jni files, which define these outside namespace android, as AOSP's
 // AndroidRuntime.cpp declares them.
@@ -108,10 +112,32 @@ extern int register_android_backup_FileBackupHelperBase(JNIEnv *env);
 
 namespace {
 JavaVM *gJavaVM = nullptr;
+char *gArgBlockStart = nullptr;  // AppRuntime's mArgBlockStart and mArgBlockLength
+size_t gArgBlockLength = 0;
 }  // namespace
 
 JavaVM *AndroidRuntime::getJavaVM() {
     return gJavaVM;
+}
+
+void register_argument_block(char *start, size_t length) {
+    gArgBlockStart = start;
+    gArgBlockLength = length;
+}
+
+// AndroidRuntime::setArgv0(argv0, setProcName) at the tag.
+void set_argv0(const char *name, bool set_proc_name) {
+    if (set_proc_name) {
+        const size_t length = strlen(name);
+        pthread_setname_np(pthread_self(), length < 15 ? name : name + length - 15);
+    }
+    if (gArgBlockStart == nullptr) {
+        return;
+    }
+    memset(gArgBlockStart, 0, gArgBlockLength);
+    strlcpy(gArgBlockStart, name, gArgBlockLength);
+    // bionic's __progname points into argv[0] (the tag's https://issuetracker.google.com/152893281).
+    setprogname(gArgBlockStart);
 }
 
 // As AOSP's: the calling thread's JNIEnv, or null when it is not attached to the VM.

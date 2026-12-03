@@ -4,10 +4,12 @@
 //   app_process64 [--nice-name=<process name>] --package <package> --apk <base.apk> --library-path <lib/arm64>
 //                 --data-dir <data folder> [--application <class>]
 // The process name is --nice-name's, as Android's app_process takes it, else argv[0]. It names the process as
-// AndroidRuntime::setArgv0 does for an app: the argument block is overwritten with the name, so that
-// /proc/self/cmdline, which reads the live block, shows it, and the main thread takes the name's last 15
-// characters, as zygote's SetThreadName does, which also makes them liblog's default tag (base::SetDefaultTag), the
-// tag of a LOG without LOG_TAG, as libandroidfw's. The arguments are copied first, for ActivityThread.main.
+// AndroidRuntime::setArgv0 does for an app, through libandroid_runtime, which keeps the argument block as AOSP's
+// AppRuntime does: the block is overwritten with the name, so that /proc/self/cmdline, which reads the live block,
+// shows it, and the main thread takes the name's last 15 characters, which zygote's SetThreadName also makes liblog's
+// default tag (base::SetDefaultTag), the tag of a LOG without LOG_TAG, as libandroidfw's. The arguments are copied
+// first, for ActivityThread.main. At the bind, ActivityThread names the process again with the manifest's process
+// name (Process.setArgV0), into the same block.
 //
 // As AndroidRuntime::startVm and dalvikvm do, it finds JNI_CreateJavaVM through libnativehelper's JniInvocation
 // (libart.so) and creates the VM on the main thread:
@@ -35,7 +37,7 @@
 // On the main thread right after the VM, as AndroidRuntime::start does, it registers framework.jar's natives with
 // libandroid_runtime.so's register_framework_natives, our stand-in for the private AndroidRuntime::startReg
 // (decision 10); their FindClass goes to the boot class path.
-// Then it calls android.app.ActivityThread.main(String[]) with the arguments after argv[0] and the process name.
+// Then it calls android.app.ActivityThread.main(String[]) with the arguments after argv[0] and --nice-name.
 // Afterwards it goes on as AndroidRuntime::start does: "Shutting down VM", then the main thread's detach, which hands
 // an exception that left main to the thread's uncaught exception handlers, as on Android, whose default ends the
 // process with SIGKILL (ADR-0039, the main thread's uncaught exception).
@@ -73,17 +75,16 @@ std::string property_option(const char *property, const char *prefix, const char
     return std::string(prefix) + value;
 }
 
-// AndroidRuntime::setArgv0(name, true): the thread's name from the name's last 15 characters, which zygote's
-// SetThreadName also makes liblog's default tag, then the whole argument block, from argv[0] to the last argument's
-// NUL, cleared and given the name.
-void set_argv0(int argc, char **argv, const char *name) {
-    size_t length = strlen(name);
-    const char *short_name = length < 15 ? name : name + length - 15;
-    pthread_setname_np(pthread_self(), short_name);
-    __android_log_set_default_tag(short_name);
-    size_t block = static_cast<size_t>(argv[argc - 1] + strlen(argv[argc - 1]) + 1 - argv[0]);
-    memset(argv[0], 0, block);
-    strlcpy(argv[0], name, block);
+// The argument block, from argv[0] to the last argument's NUL, as app_main.cpp's computeArgBlockSize measures it.
+size_t argument_block_size(int argc, char **argv) {
+    return static_cast<size_t>(argv[argc - 1] + strlen(argv[argc - 1]) + 1 - argv[0]);
+}
+
+// What zygote's SetThreadName adds for liblog: the name's last 15 characters as its default tag (base::SetDefaultTag),
+// the tag of a LOG without LOG_TAG, as libandroidfw's.
+void set_default_tag(const char *name) {
+    const size_t length = strlen(name);
+    __android_log_set_default_tag(length < 15 ? name : name + length - 15);
 }
 
 int fail(const char *what) {
@@ -119,7 +120,12 @@ int main(int argc, char **argv) {
         first = 2;
     }
     const std::vector<std::string> driver_arguments(argv + first, argv + argc);
-    set_argv0(argc, argv, process_name.c_str());
+    // As app_main.cpp makes its AppRuntime with the argument block and calls setArgv0(niceName, true): the block goes
+    // to libandroid_runtime, whose set_argv0 names the thread and writes the name into it; Process.setArgV0 does it
+    // again at the bind, with the process name from the manifest (ActivityThread).
+    android::register_argument_block(argv[0], argument_block_size(argc, argv));
+    android::set_argv0(process_name.c_str(), true);
+    set_default_tag(process_name.c_str());
 
     // phone-xhdpi-6144-dalvik-heap.mk at the tag, where the property area has no value.
     std::vector<std::string> strings = {
@@ -189,10 +195,11 @@ int main(int argc, char **argv) {
         env->ExceptionDescribe();
         return fail("no ActivityThread.main(String[])");
     }
-    // The arguments after argv[0] and --nice-name, then the process name for the driver's currentProcessName.
+    // The arguments after argv[0] and --nice-name. The driver takes the process name from the manifest, as AMS hands
+    // handleBindApplication the name it started the process for; the nice name is only the name until then.
     jclass string_class = env->FindClass("java/lang/String");
     const jsize count = static_cast<jsize>(driver_arguments.size());
-    jobjectArray arguments = env->NewObjectArray(count + 2, string_class, nullptr);
+    jobjectArray arguments = env->NewObjectArray(count, string_class, nullptr);
     if (arguments == nullptr) {
         env->ExceptionDescribe();
         return fail("cannot pass the arguments");
@@ -200,8 +207,6 @@ int main(int argc, char **argv) {
     for (jsize i = 0; i < count; i++) {
         env->SetObjectArrayElement(arguments, i, env->NewStringUTF(driver_arguments[i].c_str()));
     }
-    env->SetObjectArrayElement(arguments, count, env->NewStringUTF("--process"));
-    env->SetObjectArrayElement(arguments, count + 1, env->NewStringUTF(process_name.c_str()));
 
     __android_log_print(ANDROID_LOG_INFO, "app_process", "start-times main=%.3f vm=%.3f app=%.3f", main_time, vm_time,
                         wall_seconds());
