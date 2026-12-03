@@ -9,7 +9,7 @@ TracerPid: 0
 Uid: the id four times
 Gid: the id four times
 FDSize: a number from 64
-Groups: a list with a trailing space
+Groups: getgroups' list with a trailing space
 Kthread: 0
 VmPeak: kB right-aligned in 8
 VmSize: kB right-aligned in 8

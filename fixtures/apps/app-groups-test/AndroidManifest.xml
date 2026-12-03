@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The supplementary groups an app process starts with (app-groups-test): in attachBaseContext the Groups line of
+     /proc/self/status, each gid named relative to the app's uid. It holds INTERNET, whose gid is inet. Android 15's log
+     is fixtures/expected/app-groups-test.logcat (tools/android-reference.sh). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.appgroups" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <application android:label="@string/app_name"
+      android:name="io.github.kisame76.minato.test.appgroups.AppGroupsApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

@@ -13,6 +13,7 @@
 #include "memfd.h"
 #include "properties.h"
 #include "signals.h"
+#include "sockets.h"
 #include "syscalls.h"
 #include "threads.h"
 #include "vfs.h"
@@ -494,10 +495,11 @@ std::string status(const std::optional<std::pair<std::int32_t, ThreadView>> &one
     std::string text = std::format("Name:\t{}\nUmask:\t{:#04o}\nState:\t{}\nTgid:\t{}\nNgid:\t0\nPid:\t{}\n"
                                    "PPid:\t{}\nTracerPid:\t0\n",
                                    name, process_umask.load(), state_text, pid, wanted, ::getppid());
-    // Groups is empty with Linux's trailing space, as getgroups gives the guest no groups: both name the app's gids
-    // together or not at all.
-    text += std::format("Uid:\t{0}\t{0}\t{0}\t{0}\nGid:\t{0}\t{0}\t{0}\t{0}\nFDSize:\t{1}\nGroups:\t \n", app_uid,
-                        apkrt::descriptors::capacity());
+    // Groups is the list getgroups gives (app_groups, never empty), each gid followed by one space as Linux writes it.
+    std::string groups;
+    for (const auto gid : app_groups()) groups += std::format("{} ", gid);
+    text += std::format("Uid:\t{0}\t{0}\t{0}\t{0}\nGid:\t{0}\t{0}\t{0}\t{0}\nFDSize:\t{1}\nGroups:\t{2}\n", app_uid,
+                        apkrt::descriptors::capacity(), groups);
     // No NStgid/NSpid/NSpgid/NSsid lines: Linux writes them only with CONFIG_PID_NS, and the Android 15
     // emulator's kernel is built without it (its app processes show none).
     text += "Kthread:\t0\n";
@@ -1202,3 +1204,14 @@ long sysinfo(std::uint64_t address) {
 }
 
 }  // namespace apkrt::proc
+
+namespace apkrt {
+
+std::vector<std::uint32_t> app_groups() {
+    std::vector<std::uint32_t> groups;
+    if (sockets::internet()) groups.push_back(inet_gid);
+    groups.insert(groups.end(), {everybody_gid, app_cache_gid, app_shared_gid});
+    return groups;
+}
+
+}  // namespace apkrt

@@ -236,6 +236,7 @@ constexpr std::uint64_t setpriority = 140;
 constexpr std::uint64_t getpriority = 141;
 constexpr std::uint64_t getresuid = 148;
 constexpr std::uint64_t getresgid = 150;
+constexpr std::uint64_t getgroups = 158;
 constexpr std::uint64_t uname = 160;
 constexpr std::uint64_t getrlimit = 163;
 constexpr std::uint64_t setrlimit = 164;
@@ -764,6 +765,19 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             if (x[0] == 0 || x[1] == 0 || x[2] == 0) return -linux_errno::efault;
             for (int index = 0; index < 3; ++index) *reinterpret_cast<std::uint32_t *>(x[index]) = apkrt::app_uid;
             return 0;
+        // The app's supplementary groups (identity.h), as Linux's getgroups gives them: a size of 0 asks for the
+        // count, and a size below 0 or below the count is EINVAL.
+        case nr::getgroups: {
+            const auto groups = apkrt::app_groups();
+            const auto size = static_cast<std::int32_t>(x[0]);
+            if (size < 0) return -linux_errno::einval;
+            if (size == 0) return static_cast<long>(groups.size());
+            if (static_cast<std::size_t>(size) < groups.size()) return -linux_errno::einval;
+            if (x[1] == 0) return -linux_errno::efault;
+            auto *list = reinterpret_cast<std::uint32_t *>(x[1]);
+            for (std::size_t index = 0; index < groups.size(); ++index) list[index] = groups[index];
+            return static_cast<long>(groups.size());
+        }
 
         case nr::mmap:
             return sys_mmap(x[0], x[1], as_int(x[2]), as_int(x[3]), as_int(x[4]), x[5]);

@@ -2666,6 +2666,33 @@ TEST(proc_self_stat_reads_as_linux_writes_it) {
     CHECK(read_guest_file("/proc/1/stat") == "error 2");  // other processes are not there
 }
 
+// Android's ProcessList gives an app process inet (3003) while it holds INTERNET, the user's everybody gid (9997) and
+// the app's cache (20100) and shared (50100) gids. getgroups gives them as Linux does (a size of 0 asks for the count,
+// a smaller one is EINVAL), and /proc/self/status's Groups line names the same list.
+TEST(the_program_has_the_groups_android_gives_an_app) {
+    constexpr std::uint64_t nr_getgroups = 158;
+    const auto groups_line = [] {
+        const std::string text = read_guest_file("/proc/self/status");
+        const auto begin = text.find("\nGroups:\t");
+        if (begin == std::string::npos) return std::string("none");
+        const auto start = begin + 9;
+        return text.substr(start, text.find('\n', start) - start);
+    };
+    std::uint32_t list[8] = {};
+    CHECK(call(nr_getgroups, {0, 0}) == 4);
+    CHECK(call(nr_getgroups, {3, address(&list[0])}) == -einval);
+    CHECK(call(nr_getgroups, {~0ull, address(&list[0])}) == -einval);  // -1 as the int it is
+    CHECK(call(nr_getgroups, {8, 0}) == -efault);
+    CHECK(call(nr_getgroups, {8, address(&list[0])}) == 4);
+    CHECK(list[0] == 3003 && list[1] == 9997 && list[2] == 20100 && list[3] == 50100 && list[4] == 0);
+    CHECK(groups_line() == "3003 9997 20100 50100 ");
+    apkrt::sockets::set_internet(false);  // an app without INTERNET has no inet
+    CHECK(call(nr_getgroups, {8, address(&list[0])}) == 3);
+    CHECK(list[0] == 9997 && list[1] == 20100 && list[2] == 50100);
+    CHECK(groups_line() == "9997 20100 50100 ");
+    apkrt::sockets::set_internet(true);
+}
+
 // ADR-0039 decision 3: /proc/self/cmdline reads the arguments where the program's start put them, as they are
 // now, as Linux 6.6's get_mm_cmdline does. So app_process can rename the process as AndroidRuntime::setArgv0
 // does, over the whole block; and a program that writes past the arguments' last NUL into the environment

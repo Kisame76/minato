@@ -1,10 +1,10 @@
 // /proc/self/status as Linux 6.6 writes it (fs/proc/array.c proc_pid_status), printed the same way on Android and on
 // Minato (proc.cpp): every key in the kernel's order, each with its value where the value is the same for a shell
-// program and an app, else what it must match (the process's own ids, umask, signal masks and CPUs) or the shape it
-// must have (a kB count right-aligned in 8, 16 hex digits). ART reads VmSize there, android.os.Process reads Uid, PPid
-// and Tgid, Debug.getRss the Rss lines, and debugger checks TracerPid. Then the anonymous inode of an eventfd and an
-// epoll: fstat's mode, link count and block size, which is the kernel's page (anon_inodefs), shown as "page" when it is
-// the page size the process is told, so the line is the same on the 4 KiB AVD and the runtime's 16 KiB.
+// program and an app, else what it must match (the process's own ids and groups, umask, signal masks and CPUs) or the
+// shape it must have (a kB count right-aligned in 8, 16 hex digits). ART reads VmSize there, android.os.Process reads
+// Uid, PPid and Tgid, Debug.getRss the Rss lines, and debugger checks TracerPid. Then the anonymous inode of an eventfd
+// and an epoll: fstat's mode, link count and block size, which is the kernel's page (anon_inodefs), shown as "page"
+// when it is the page size the process is told, so the line is the same on the 4 KiB AVD and the runtime's 16 KiB.
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <fcntl.h>
@@ -122,8 +122,16 @@ static const char *judge(const char *key, const char *value, char *buffer, size_
     }
     if (strcmp(key, "FDSize") == 0) return is_number(value) && atoi(value) >= 64 ? "a number from 64" : "?";
     if (strcmp(key, "Groups") == 0) {
-        const size_t length = strlen(value);
-        return length > 0 && value[length - 1] == ' ' ? "a list with a trailing space" : "?";
+        // getgroups' list, each gid followed by one space; one space alone when there is none.
+        gid_t groups[64];
+        const int count = getgroups(64, groups);
+        if (count < 0) return "getgroups failed";
+        size_t used = 0;
+        snprintf(buffer, size, " ");
+        for (int index = 0; index < count && used < size; ++index) {
+            used += (size_t)snprintf(buffer + used, size - used, "%u ", (unsigned)groups[index]);
+        }
+        return strcmp(value, buffer) == 0 ? "getgroups' list with a trailing space" : "?";
     }
     if (strncmp(key, "Vm", 2) == 0 || strncmp(key, "Rss", 3) == 0 || strcmp(key, "HugetlbPages") == 0) {
         return is_kilobytes(value) ? "kB right-aligned in 8" : "?";
