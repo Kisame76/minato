@@ -19,8 +19,12 @@ public struct DebugKey: @unchecked Sendable {
     }
 
     /// The key in `folder` (key.der, PKCS#1, and certificate.der), made first when the folder does
-    /// not exist. Refuses a key that does not belong to its certificate.
+    /// not exist or is empty. Refuses a key that does not belong to its certificate.
     public static func load(from folder: URL) throws -> DebugKey {
+        // An empty folder counts as none: macOS's cleanup of $TMPDIR deletes old files and can leave
+        // their folder behind. rmdir removes the folder only while it is empty, so a key that another
+        // build has just moved in stays.
+        _ = rmdir(folder.path)
         if !FileManager.default.fileExists(atPath: folder.path) {
             try make(in: folder)
         }

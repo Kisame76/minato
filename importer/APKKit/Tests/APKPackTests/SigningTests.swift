@@ -138,6 +138,18 @@ struct SigningTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["certificate.der", "key.der"])
     }
 
+    @Test func makesTheDebugKeyInAFolderThatWasEmptied() throws {
+        // macOS's cleanup of $TMPDIR deletes old files and can leave their folder behind, empty.
+        let folder = URL.temporaryDirectory.appending(path: "make-apk-key-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+
+        let made = try DebugKey.load(from: folder)
+
+        #expect(try DebugKey.load(from: folder).certificate == made.certificate)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["certificate.der", "key.der"])
+    }
+
     @Test func refusesAKeyThatDoesNotBelongToItsCertificate() throws {
         let first = URL.temporaryDirectory.appending(path: "make-apk-key-\(UUID().uuidString)", directoryHint: .isDirectory)
         let second = URL.temporaryDirectory.appending(path: "make-apk-key-\(UUID().uuidString)", directoryHint: .isDirectory)
