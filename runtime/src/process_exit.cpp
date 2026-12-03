@@ -586,6 +586,24 @@ void forget_output() {
     line_states[0] = line_states[1] = LineState();
 }
 
+std::size_t last_output_line(char *out, std::size_t cap) {
+    if (cap == 0) return 0;
+    out[0] = '\0';
+    if (!output_mutex.try_lock()) return 0;
+    const std::size_t oldest = output_total - std::min(output_total, output_size);
+    std::size_t end = output_total;
+    while (end > oldest && output[(end - 1) % output_size] == '\n') --end;
+    std::size_t start = end;
+    while (start > oldest && output[(start - 1) % output_size] != '\n') --start;
+    std::size_t length = 0;
+    for (std::size_t index = start; index < end && length + 1 < cap; ++index) {
+        out[length++] = output[index % output_size];
+    }
+    output_mutex.unlock();
+    out[length] = '\0';
+    return length;
+}
+
 void forget_failed_paths() {
     const std::lock_guard lock(failed_paths_mutex);
     failed_path_count = 0;

@@ -10,11 +10,14 @@
 // line's x18 (the hardware's) and gx18 (the guest's) differ. "returned" reads a 64-bit field at +0x408 of a record
 // whose address is a number lseek returned (0x10470): SIGSEGV at 0x10878 (139), and the line's base-from names lseek.
 // "sized" does the same through fstat's st_size of a file of 0x10470 bytes: base-from names fstat's st_size.
+// "message" writes a line to stderr, sets bionic's abort message and calls abort() (134), as an engine's
+// std::terminate or a library's assert does: the runtime's abort-site line quotes both.
 // runtime/tests/fault_site_run.py checks the runtime's fault-site line for each. Built with FAULT_SITE_MODE
 // (fault-site-test-<mode>) it runs that mode without an argument, for runners that start a program without one
 // (fixtures/tests.txt, the iPhone's fixture runner).
 #include "libfault-site.h"
 
+#include <android/set_abort_message.h>
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +45,7 @@ static const struct {
     {"gx18", 0},
     {"returned", 0},
     {"sized", 0},
+    {"message", 0},
 };
 
 /// Loads the reporter's library, as an app loads a crash-reporting SDK, and installs its handler; 0 or -1.
@@ -65,7 +69,7 @@ int main(int argc, char **argv) {
     }
     if (ending < 0) {
         fprintf(stderr, "usage: fault-site-test "
-                        "null|x18|exception|chained|abort|twice|recover|crash|gx18|returned|sized\n");
+                        "null|x18|exception|chained|abort|twice|recover|crash|gx18|returned|sized|message\n");
         return 2;
     }
     printf("reading %s\n", mode);
@@ -83,6 +87,11 @@ int main(int argc, char **argv) {
         const double field = strcmp(mode, "returned") == 0 ? fault_site_read_returned() : fault_site_read_sized();
         printf("%s\n", field < 0.0 ? "setup failed" : "no fault");
         return 2;
+    }
+    if (strcmp(mode, "message") == 0) {
+        fprintf(stderr, "fault-site-test: giving up in /data/local/tmp/fault-site-state\n");
+        android_set_abort_message("fault-site-test: \"state\" broken at /data/local/tmp/fault-site-state");
+        abort();
     }
     if (ending != 0 && fault_site_install(ending) != 0) {
         printf("no handler\n");

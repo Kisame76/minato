@@ -22,7 +22,6 @@ android.app.time.UnixEpochTime <- android.os.SystemClock  # gap: SystemClock.cur
 android.app.timedetector.ITimeDetectorService <- android.os.SystemClock  # gap: SystemClock.currentNetworkTimeClock (API 33)
 android.app.timedetector.ITimeDetectorService$Stub <- android.os.SystemClock  # gap: SystemClock.currentNetworkTimeClock (API 33)
 android.content.pm.IPackageManager <- android.content.pm.PackageManager  # stays: PackageManager's hidden static helpers, which ApplicationPackageManager does not use (b3.5a)
-android.app.PackageDeleteObserver <- android.content.pm.PackageManager  # stays: deleting packages, which ApplicationPackageManager never starts (b3.5a)
 com.android.internal.pm.parsing.PackageInfoCommonUtils <- android.content.pm.PackageManager  # stays: ApplicationPackageManager overrides getPackageArchiveInfo, as decision 7 rejects AOSP's parser (b3.5a)
 com.android.internal.pm.parsing.PackageParser2 <- android.content.pm.PackageManager  # stays: ApplicationPackageManager overrides getPackageArchiveInfo, as decision 7 rejects AOSP's parser (b3.5a)
 com.android.internal.pm.parsing.PackageParser2$Callback <- android.content.pm.PackageManager  # stays: ApplicationPackageManager overrides getPackageArchiveInfo, as decision 7 rejects AOSP's parser (b3.5a)
@@ -68,7 +67,6 @@ android.view.contentcapture.ContentCaptureEvent <- android.view.contentcapture.C
 android.view.contentcapture.ContentCaptureHelper <- android.view.contentcapture.ContentCaptureManager  # stays: content capture is off, as no Context gives a ContentCaptureManager (c2c1 decision 2)
 android.view.contentcapture.IContentCaptureManager <- android.view.contentcapture.ContentCaptureManager  # stays: content capture is off, as no Context gives a ContentCaptureManager (c2c1 decision 2)
 android.view.contentcapture.IContentCaptureManager$Stub <- android.view.contentcapture.ContentCaptureManager  # stays: content capture is off, as no Context gives a ContentCaptureManager (c2c1 decision 2)
-android.view.contentcapture.IDataShareWriteAdapter$Stub <- android.view.contentcapture.ContentCaptureManager  # stays: content capture is off, as no Context gives a ContentCaptureManager (c2c1 decision 2)
 android.view.contentcapture.MainContentCaptureSession <- android.view.contentcapture.ContentCaptureManager  # stays: content capture is off, as no Context gives a ContentCaptureManager (c2c1 decision 2)
 android.view.contentcapture.MainContentCaptureSessionV2 <- android.view.contentcapture.ContentCaptureManager  # stays: content capture is off, as no Context gives a ContentCaptureManager (c2c1 decision 2)
 
@@ -91,7 +89,6 @@ android.app.ExitTransitionCoordinator <- android.app.ActivityTransitionState  # 
 android.app.ExitTransitionCoordinator$ActivityExitTransitionCallbacks <- android.app.ActivityTransitionState  # stays: scene transitions, which only an activity started with a scene transition's options runs, compile-only (step c2c3's decision 5)
 android.app.FullscreenRequestHandler <- android.app.Activity  # gap: Activity.requestFullscreenMode (API 34), which leaves a freeform window, and Minato's windows are always fullscreen
 android.app.IAppTask <- android.app.Instrumentation  # stays: app tasks (ActivityManager.AppTask), which no Context's ActivityManager gives on Minato
-android.app.TaskInfo <- android.app.ActivityManager  # stays: ActivityManager's task lists, which no Context's ActivityManager gives on Minato (ADR-0045's local services)
 android.app.UiAutomation <- android.app.Instrumentation  # stays: UI automation of an instrumentation test, and no test instrumentation runs on Minato
 android.os.PerformanceCollector <- android.app.Instrumentation  # stays: an instrumentation test's performance snapshots, and no test instrumentation runs on Minato
 android.view.RemoteAnimationTarget <- android.window.BackMotionEvent  # stays: BackMotionEvent's parcel constructor
@@ -190,7 +187,6 @@ android.webkit.WebViewUpdateManager <- android.webkit.WebView  # stays: getCurre
 android.media.IAudioService <- android.hardware.Camera  # stays: the shutter sound's check after an OP_PLAY_AUDIO change, which the patched Camera never watches
 android.media.IAudioService$Stub <- android.hardware.Camera  # stays: the shutter sound's check after an OP_PLAY_AUDIO change, which the patched Camera never watches
 com.android.internal.app.IAppOpsService <- android.hardware.Camera  # stays: the app ops binder, which the patched constructor no longer asks for
-com.android.internal.app.IAppOpsCallback$Stub <- android.hardware.Camera  # stays: the app ops watch's wrapper, which the patched constructor no longer makes
 
 # Telephony's SMS and MMS helpers.
 android.telephony.SmsMessage <- android.provider.Telephony  # gap: Sms.Intents.getMessagesFromIntent decodes the PDUs of a received SMS, and Minato has no SMS

@@ -658,4 +658,108 @@ void write_fault_site_line(int fd, const FaultSite &site) {
     static_cast<void>(::write(fd, line, at));
 }
 
+namespace {
+
+std::atomic<std::uint64_t> abort_message_mapping{0};
+
+// bionic's magic_abort_msg_t (libc/bionic/android_set_abort_message.cpp): two magic words, the mapping's size (the
+// header's 24 bytes and the text with its terminator), then the text.
+constexpr std::uint64_t abort_magic1 = 0xb18e40886ac388f0ULL;
+constexpr std::uint64_t abort_magic2 = 0xc6dfba755a1de0b5ULL;
+constexpr std::size_t abort_header = 24;
+constexpr std::size_t masked_limit = 160;
+
+/// Reads `size` bytes at `address` into `out` without faulting: false when any of them is not mapped.
+bool read_guest(std::uint64_t address, void *out, std::size_t size) {
+    vm_size_t read = 0;
+    return ::vm_read_overwrite(::mach_task_self(), static_cast<vm_address_t>(address), size,
+                               reinterpret_cast<vm_address_t>(out), &read) == KERN_SUCCESS &&
+           read == size;
+}
+
+/// Appends `text` quoted and masked: printable ASCII only ('?' for any other byte, '\'' for '"'), a word that
+/// starts with '/' as "<path>", at most masked_limit bytes of the text.
+void append_masked(char *out, std::size_t cap, std::size_t &at, const char *text, std::size_t length) {
+    append(out, cap, at, "\"");
+    std::size_t written = 0;
+    bool word_start = true;
+    for (std::size_t index = 0; index < length && written < masked_limit; ++index) {
+        const auto byte = static_cast<unsigned char>(text[index]);
+        if (byte == '/' && word_start) {
+            append(out, cap, at, "<path>");
+            written += 6;
+            while (index + 1 < length && text[index + 1] != ' ' && text[index + 1] != '\t') ++index;
+            word_start = false;
+            continue;
+        }
+        char shown[2] = {byte == '"' ? '\'' : byte >= 0x20 && byte < 0x7f ? static_cast<char>(byte) : '?', '\0'};
+        append(out, cap, at, shown);
+        ++written;
+        word_start = byte == ' ' || byte == '\t' || byte == '=' || byte == ':' || byte == '(' || byte == '\'';
+    }
+    append(out, cap, at, "\"");
+}
+
+}  // namespace
+
+void note_abort_message(std::uint64_t mapping) {
+    std::uint64_t none = 0;
+    abort_message_mapping.compare_exchange_strong(none, mapping);
+}
+
+void reset_abort_message() {
+    abort_message_mapping.store(0);
+}
+
+void write_abort_site_line(int fd, const AbortSite &site) {
+    char line[1024];
+    std::size_t at = 0;
+    constexpr std::size_t cap = sizeof line;
+    append(line, cap, at, "E/apkrt: abort-site pc ");
+    format_frame(line, cap, at, site.pc, resolve_registered(site.pc, nullptr));
+    append(line, cap, at, " frames");
+    char frames[512];
+    std::size_t frames_at = 0;
+    write_backtrace(frames, sizeof frames, frames_at, site.fp, 8, resolve_registered, nullptr);
+    // write_backtrace's "#<n> <frame>\n" entries, on one line.
+    for (std::size_t index = 0; index < frames_at; ++index) {
+        if (frames[index] == '\n') continue;
+        if (frames[index] == '#') append(line, cap, at, " ");
+        const char shown[2] = {frames[index], '\0'};
+        append(line, cap, at, shown);
+    }
+    if (frames_at == 0) append(line, cap, at, " -");
+    append(line, cap, at, " message ");
+    const std::uint64_t mapping = abort_message_mapping.load();
+    std::uint64_t header[3] = {};
+    char text[masked_limit * 2];
+    std::size_t length = 0;
+    if (mapping != 0 && read_guest(mapping, header, sizeof header) && header[0] == abort_magic1 &&
+        header[1] == abort_magic2 && header[2] > abort_header) {
+        // The text without its terminator, as far as one read of the bounded buffer gets.
+        length = static_cast<std::size_t>(header[2]) - abort_header - 1;
+        if (length > sizeof text) length = sizeof text;
+        if (!read_guest(mapping + abort_header, text, length)) length = 0;
+        for (std::size_t index = 0; index < length; ++index) {
+            if (text[index] == '\0') {
+                length = index;
+                break;
+            }
+        }
+    }
+    if (length > 0) {
+        append_masked(line, cap, at, text, length);
+    } else {
+        append(line, cap, at, "-");
+    }
+    append(line, cap, at, " output ");
+    if (site.output != nullptr && site.output_length > 0) {
+        append_masked(line, cap, at, site.output, site.output_length);
+    } else {
+        append(line, cap, at, "-");
+    }
+    append(line, cap, at, "\n");
+    static_cast<void>(::write(fd, line, at));
+}
+
 }  // namespace apkrt::crash

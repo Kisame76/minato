@@ -48,10 +48,8 @@ android.webkit.IWebViewUpdateService <- android.webkit.WebViewFactory  # gap: no
 android.webkit.PacProcessor <- android.webkit.WebViewFactoryProvider  # gap: not taken yet
 android.webkit.TokenBindingService <- android.webkit.WebViewFactoryProvider, com.android.internal.minato.webkit.WebViewFactoryProviderImpl  # gap: not taken yet
 android.window.SurfaceSyncGroup <- android.view.AttachedSurfaceControl  # gap: not taken: it does not compile beside the taken files yet; it names window, transition or system-service internals that no step takes (trial build of 2026-10-12)
-com.android.internal.app.IAppOpsCallback <- android.hardware.Camera  # gap: not taken yet
 com.android.internal.app.IAppOpsService <- android.hardware.Camera  # gap: not taken yet
 android.media.IAudioService <- android.media.PlayerBase  # stays: a hidden class (getService and sService), which no app reflects over; MediaPlayer's own members name none of these (ADR-0060 e2e1)
-com.android.internal.app.IAppOpsCallback <- android.media.PlayerBase  # stays: as IAudioService (mAppOpsCallback)
 com.android.internal.app.IAppOpsService <- android.media.PlayerBase  # stays: as IAudioService (mAppOps)
 
 # The package installer (the Unity test APK resolve list) and android.media (the gap sort, categories 1 and 2).

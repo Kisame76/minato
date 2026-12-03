@@ -4,9 +4,4 @@
 # <what>", an app's path that fails today without a step yet; the check fails on an entry with none of them, and on
 # any entry that no longer stands on a stub.
 # <class> -> <supertype>  # <the step that removes it> | stays: <why it never loads> | gap: <what fails>
-android.content.pm.PackageManager$LegacyPackageDeleteObserver -> android.app.PackageDeleteObserver  # step c: with Binder (decision 10)
-android.content.pm.PackageManager$1 -> com.android.internal.pm.parsing.PackageParser2$Callback  # stays: ApplicationPackageManager overrides getPackageArchiveInfo, the only method that makes it, as decision 7 rejects AOSP's parser
-android.view.contentcapture.ContentCaptureManager$DataShareAdapterDelegate -> android.view.contentcapture.IDataShareWriteAdapter$Stub  # stays: ContentCaptureManager.shareData makes it, and content capture is off (step c2c1)
-android.app.ActivityManager$RecentTaskInfo -> android.app.TaskInfo  # stays: ActivityManager's task lists, which no Context's ActivityManager gives on Minato (ADR-0045's local services), so no task info is made (step c2c3)
-android.app.ActivityManager$RunningTaskInfo -> android.app.TaskInfo  # stays: ActivityManager's task lists, which no Context's ActivityManager gives on Minato (ADR-0045's local services), so no task info is made (step c2c3)
-android.hardware.Camera$IAppOpsCallbackWrapper -> com.android.internal.app.IAppOpsCallback$Stub  # stays: a Camera's constructor makes it, and Minato has no camera to open (the Unity test APK probe's batch C)
+android.content.pm.PackageManager$1 -> com.android.internal.pm.parsing.PackageParser2$Callback  # stays: ApplicationPackageManager overrides getPackageArchiveInfo, the only method that makes it, as decision 7 rejects AOSP's parser; an anonymous class, which no app names or lists by reflection, and its supertype implements the parser's own callback, which only the parser gives

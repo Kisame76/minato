@@ -311,6 +311,24 @@ void write_fault_site(int signal, std::uint64_t address, const GuestContext &con
 // deliver_pending drops it, so a later death writes no line for it. Not covered: a handler that leaves by siglongjmp
 // (the hold stays, and a later death of the thread by a signal names it) and one that ends with _exit (no signal).
 
+// --- Abort site (a guest's death by SIGABRT) ------------------------------------------------------------------------
+//
+// One line per process, in a real session only (fault_site_enabled's flag), right before die_by: abort() names nothing
+// on its own, and an engine's std::terminate or a library's assert dies of it with its reason in bionic's abort message
+// or on stderr, which the session's log may not show (crash_report.h write_abort_site_line).
+std::atomic<bool> abort_site_written{false};
+
+void write_abort_site(const GuestContext &context) {
+    if (!fault_site_enabled || abort_site_written.exchange(true)) return;
+    char output[256];
+    crash::AbortSite site;
+    site.pc = context.pc;
+    site.fp = context.x[29];
+    site.output_length = process::last_output_line(output, sizeof output);
+    site.output = site.output_length > 0 ? output : nullptr;
+    crash::write_abort_site_line(STDERR_FILENO, site);
+}
+
 /// The held fault's line, when the thread holds one; whether it does.
 bool write_held_fault_site(const ThreadSignals &state) {
     const auto &held = state.held_fault;
@@ -462,6 +480,7 @@ void deliver_pending(ThreadSignals &state, GuestContext &context) {
         if (ignored(chosen, signal)) continue;
         if (chosen.handler == sig_dfl) {
             write_held_fault_site(state);  // a crash handler's raise or abort(): the fault it took is the cause
+            if (signal == 6 /* SIGABRT */) write_abort_site(context);
             // A raised signal: no fault address. A self-kill's record, noted at its kill, stands (first cause wins).
             process::note_signal(signal, info.code, 0, context.pc, context.x[30], context.x[29]);
             die_by(signal);

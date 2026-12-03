@@ -693,6 +693,7 @@ run_app() {
       | device-profile-test | run-test | persisted-job-test | manager-answers-test | locale-test | locale-persist-test \
       | services-h-test \
       | services-j-test \
+      | ncdfe-origin-test \
       | text-classifier-test | links-answers-test | services-b-test | services-c-test | accessibility-answers-test | bluetooth-gatt-test | services-e-test | activity-options-test | batch-g-test | media-browser-test | biometric-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       mask=yes

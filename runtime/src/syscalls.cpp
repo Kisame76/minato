@@ -547,7 +547,7 @@ constexpr int pr_get_tagged_addr_ctrl = 56;
 constexpr int pr_set_vma = 0x5356'4d41;
 constexpr std::size_t task_name_size = 16;  // TASK_COMM_LEN
 
-long sys_prctl(int option, std::uint64_t argument) {
+long sys_prctl(int option, std::uint64_t argument, std::uint64_t address, std::uint64_t vma_name) {
     const auto subcommand = argument;
     switch (option) {
         case pr_set_name: {
@@ -567,7 +567,13 @@ long sys_prctl(int option, std::uint64_t argument) {
         case pr_set_vma:
             // PR_SET_VMA_ANON_NAME: names for anonymous memory in /proc/self/maps, which Android's
             // kernels have (CONFIG_ANON_VMA_NAME). Nothing shows them here, but the call succeeds,
-            // as on Android; bionic names every thread stack, and errno must stay as it was.
+            // as on Android; bionic names every thread stack, and errno must stay as it was. The one
+            // bionic names "abort message" holds android_set_abort_message's text, which debuggerd
+            // finds there on Android: the abort-site line reads it (crash_report.h).
+            if (subcommand == 0 && vma_name != 0
+                && std::strcmp(as_pointer<const char>(vma_name), "abort message") == 0) {
+                apkrt::crash::note_abort_message(address);
+            }
             return subcommand == 0 ? 0 : -linux_errno::einval;
         default: {
             char message[80];
@@ -762,7 +768,7 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             return sys_process_vm_readv(as_int(x[0]), x[1], x[2], x[3], x[4], x[5]);
 
         case nr::prctl:
-            return sys_prctl(as_int(x[0]), x[1]);
+            return sys_prctl(as_int(x[0]), x[1], x[2], x[4]);
         case nr::uname:
             return sys_uname(x[0]);
         case nr::sysinfo:

@@ -124,6 +124,51 @@ class BootMissScope {
   ~BootMissScope() { gInBootMiss = false; }
 };
 
+// What ReportPreAllocatedThrow's line names: the class whose stored error the runtime throws again
+// (HandleEarlierErroneousStateError), the class a lookup misses on a thread that cannot run a class loader's Java code
+// (FindClass, DefineClass), and whether JNI's FindClass asks. Each scope holds for the throw it surrounds, and gives
+// back what held before it.
+inline thread_local const char* gStoredErrorOf = nullptr;
+inline thread_local const char* gMissOf = nullptr;
+inline thread_local bool gInJniFindClass = false;
+class StoredErrorScope {
+ public:
+  explicit StoredErrorScope(const char* descriptor) : saved_(gStoredErrorOf) { gStoredErrorOf = descriptor; }
+  ~StoredErrorScope() { gStoredErrorOf = saved_; }
+
+ private:
+  const char* const saved_;
+};
+class MissScope {
+ public:
+  explicit MissScope(const char* descriptor) : saved_(gMissOf) { gMissOf = descriptor; }
+  ~MissScope() { gMissOf = saved_; }
+
+ private:
+  const char* const saved_;
+};
+class JniFindClassScope {
+ public:
+  JniFindClassScope() : saved_(gInJniFindClass) { gInJniFindClass = true; }
+  ~JniFindClassScope() { gInJniFindClass = saved_; }
+
+ private:
+  const bool saved_;
+};
+
+// The classes that keep the pre-allocated error as their error (ReportErroneousPreAllocated), and the first time each
+// thread got the error outside FindClass's boot branch (ReportPreAllocatedThrow), for the report of an uncaught one.
+inline constexpr size_t kErroneous = 16;
+inline constexpr size_t kFirsts = 16;
+inline RecentMisses<kErroneous>& Erroneous() {
+  static RecentMisses<kErroneous>* const erroneous = new RecentMisses<kErroneous>();  // never freed, as above
+  return *erroneous;
+}
+inline RecentMisses<kFirsts>& Firsts() {
+  static RecentMisses<kFirsts>* const firsts = new RecentMisses<kFirsts>();  // never freed, as above
+  return *firsts;
+}
+
 // Logs `line` as a warning with the tag minato-resolve the first time, up to kMaxLines lines in a process for the
 // lines the verifier's resolutions give and as many again for all others: verifying the framework's own classes
 // names every platform class the boot class path lacks, which must not use up the lines of a lookup that fails at
@@ -217,6 +262,15 @@ inline std::string Masked(const std::string& name, const char* app) {
   return IsPlatformName(name) ? name : std::string(app);
 }
 
+// A class by its descriptor under the same mask: "a <family> class", the platform's name, or "an app class".
+inline std::string NamedClass(const char* descriptor) {
+  const std::string name = PrettyDescriptor(descriptor);
+  if (const char* family = FamilyOf(name)) {
+    return std::string("a ") + family + " class";
+  }
+  return IsPlatformName(name) ? name : std::string("an app class");
+}
+
 // The Java frames of this thread from the innermost on, masked: the platform's methods by name, library families by
 // family, every other method as "app", a native method marked, a run of one name folded with its count, and at most
 // kMaxCallers entries, then "+N more". "none" when the thread has no Java frame.
@@ -291,7 +345,8 @@ inline void ReportBootMiss(Thread* self, const char* descriptor) REQUIRES_SHARED
     return;
   }
   bool outside = false;
-  const std::string line = "missing " + what + " (callers: " + Callers(self, &outside) + ")";
+  const std::string line =
+      "missing " + what + (gInJniFindClass ? ", in JNI FindClass" : "") + " (callers: " + Callers(self, &outside) + ")";
   Keep(gLastBootMiss, line);
   const std::string tagged = "[t" + std::to_string(self->GetThreadId()) + "] " + line;
   Remember(Recent(), tagged);
@@ -309,27 +364,60 @@ inline bool IsPreAllocatedNoClassDefFoundError(mirror::Object* exception) REQUIR
 }
 
 // The pre-allocated NoClassDefFoundError set as this thread's exception outside FindClass's boot branch (Thread's
-// SetException): a rethrow of it, which Class.forName makes of a ClassNotFoundException's cause, the lookup of a
-// runtime thread or of a thread that cannot load classes. Named with the thread's Java frames, once per line, and kept
-// for the report of an uncaught one.
+// SetException): the runtime's throw of a class's stored error (StoredErrorScope), the lookup of a runtime thread or
+// of a thread that cannot load classes with the class it misses (MissScope), or any other rethrow of it, which
+// Class.forName makes of a ClassNotFoundException's cause; JNI's FindClass marked. Named with the thread's Java
+// frames, once per line, and kept for the report of an uncaught one, the thread's first such line in Firsts.
 inline void ReportPreAllocatedThrow(Thread* self, ObjPtr<mirror::Throwable> exception)
     REQUIRES_SHARED(Locks::mutator_lock_) {
   if (gInBootMiss || !IsPreAllocatedNoClassDefFoundError(exception.Ptr())) {
     return;
   }
-  const char* kind = self->IsRuntimeThread()    ? "set on a runtime thread"
+  std::string kind = gStoredErrorOf != nullptr ? "rethrown by the runtime as the stored error of " +
+                                                     NamedClass(gStoredErrorOf)
+                     : self->IsRuntimeThread()  ? "set on a runtime thread"
                      : !self->CanLoadClasses() ? "set on a thread that cannot load classes"
                                                : "rethrown";
-  const std::string line =
-      std::string("pre-allocated NoClassDefFoundError ") + kind + " (callers: " + Callers(self) + ")";
+  if (gStoredErrorOf == nullptr && gMissOf != nullptr) {
+    kind += ", missing " + NamedClass(gMissOf);
+  }
+  if (gInJniFindClass) {
+    kind += ", in JNI FindClass";
+  }
+  const std::string line = "pre-allocated NoClassDefFoundError " + kind + " (callers: " + Callers(self) + ")";
+  if (gLastThrow[0] == '\0') {
+    Remember(Firsts(), "[t" + std::to_string(self->GetThreadId()) + "] " + line);
+  }
   Keep(gLastThrow, line);
+  Write(line);
+}
+
+// A class that keeps the pending pre-allocated NoClassDefFoundError as its error (Class::SetStatus to an error state):
+// every later lookup of the class throws that object again, bare, on any thread (StoredErrorScope). Named with the
+// method the verifier verifies, or else the thread's Java frames, once per line, and kept in Erroneous.
+inline void ReportErroneousPreAllocated(Thread* self, const char* descriptor) REQUIRES_SHARED(Locks::mutator_lock_) {
+  if (!IsPreAllocatedNoClassDefFoundError(self->GetException())) {
+    return;
+  }
+  std::string line = "class " + NamedClass(descriptor) + " made erroneous with the pre-allocated NoClassDefFoundError" +
+                     (self->IsRuntimeThread() ? " on a runtime thread" : "");
+  if (gVerifying.dex_file != nullptr) {
+    line += " (from the verifier of " +
+            Masked(gVerifying.dex_file->PrettyMethod(gVerifying.method_idx, /* with_signature= */ false),
+                   "an app method") +
+            ")";
+  } else {
+    line += " (callers: " + Callers(self) + ")";
+  }
+  Remember(Erroneous(), "[t" + std::to_string(self->GetThreadId()) + "] " + line);
   Write(line);
 }
 
 // An uncaught pre-allocated NoClassDefFoundError (Thread's HandleUncaughtExceptions), which carries no name and no
 // stack: one line with this thread's last miss in the boot branch and its last throw of the error elsewhere, then the
-// misses that code outside the platform reached and the recent misses of every thread (Remember), logged every time,
-// outside the caps, as a thread ends so once at most.
+// misses that code outside the platform reached, the recent misses of every thread, the classes that keep the error
+// and each thread's first throw of it elsewhere (Remember), logged every time, outside the caps, as a thread ends so
+// once at most.
 inline void ReportUncaughtPreAllocated(ObjPtr<mirror::Object> exception) REQUIRES_SHARED(Locks::mutator_lock_) {
   if (!IsPreAllocatedNoClassDefFoundError(exception.Ptr())) {
     return;
@@ -343,6 +431,8 @@ inline void ReportUncaughtPreAllocated(ObjPtr<mirror::Object> exception) REQUIRE
                              std::to_string(Thread::Current()->GetThreadId()) + "]: ";
   Print(Outside(), thread + "boot class path miss reached from outside the platform ");
   Print(Recent(), thread + "recent boot class path miss ");
+  Print(Erroneous(), thread + "class that keeps it as its error ");
+  Print(Firsts(), thread + "first set elsewhere on a thread ");
 }
 
 }  // namespace minato_resolve

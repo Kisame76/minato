@@ -187,4 +187,30 @@ void reset_returns();
 /// written for a pc in no registered module.
 void write_fault_site_line(int fd, const FaultSite &site);
 
+/// Notes the mapping that holds a guest's abort message: bionic's android_set_abort_message maps it, names it "abort
+/// message" with prctl (syscalls.cpp), and writes two magic words, the size and the text into it, as debuggerd reads
+/// them on Android. The first one stands, as bionic keeps only the first message. Lock-free, any thread.
+void note_abort_message(std::uint64_t mapping);
+
+/// Forgets the noted mapping (tests).
+void reset_abort_message();
+
+/// What the signal path knows of a guest's death by SIGABRT, for its abort-site line.
+struct AbortSite {
+    std::uint64_t pc = 0;            // where the guest stands: in abort's raise, after its syscall
+    std::uint64_t fp = 0;            // its x29, where the frame-pointer chain starts
+    const char *output = nullptr;    // the guest's last line on stdout or stderr, nullptr for none
+    std::size_t output_length = 0;
+};
+
+/// The abort-site line, ONE write() to `fd`, for a guest's death by SIGABRT, which names nothing on its own:
+///   "E/apkrt: abort-site pc <frame> frames #0 <frame> #1 <frame> ... message \"<text>\" output \"<line>\"\n"
+/// pc and up to 8 frames of the frame-pointer chain from fp as format_frame names them, over the lock-free registry
+/// (resolve_registered): a library on the allow list by name, any other as "app library N", never its name. message:
+/// the text of the noted abort message (note_abort_message) when its magic words hold, "-" without one. output: the
+/// guest's last line on stdout or stderr, "-" for none. Both masked: printable ASCII only ('?' for any other byte, '\''
+/// for '"'), a word that starts with '/' as "<path>", at most 160 bytes each. The mapping is read with
+/// vm_read_overwrite, so a bad one reads as none; no allocation, no lock: async-signal-safe.
+void write_abort_site_line(int fd, const AbortSite &site);
+
 }  // namespace apkrt::crash

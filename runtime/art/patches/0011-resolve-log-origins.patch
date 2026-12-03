@@ -1,0 +1,80 @@
+The class linker names where FindClass's pre-allocated NoClassDefFoundError comes from beyond its boot branch
+(minato_resolve_log.h, after 0005).
+
+A class whose definition fails while that error is pending keeps it as its stored error, and the runtime throws the
+same object again, bare, on every later lookup of the class, on any thread; 0005's line called that a plain rethrow.
+Class's SetStatus to an error state names such a class (masked as 0005 masks: the platform by name, a library by its
+family, else "an app class") and who asks; HandleEarlierErroneousStateError's throw of a stored error names its class;
+FindClass on a runtime thread, which cannot call a class loader's Java code, and DefineClass on a thread that cannot
+load classes name the class they miss; JNI's FindClass marks the misses and sets it makes. The report of an uncaught
+one adds the classes that keep the error and each thread's first throw of it outside the boot branch.
+
+diff --color -ruN a/art/runtime/class_linker.cc b/art/runtime/class_linker.cc
+--- a/art/runtime/class_linker.cc
++++ b/art/runtime/class_linker.cc
+@@ -206,6 +206,9 @@
+   ObjPtr<mirror::Class> throwable_class = GetClassRoot<mirror::Throwable>(class_linker);
+   ObjPtr<mirror::Class> error_class = obj->GetClass();
+   CHECK(throwable_class->IsAssignableFrom(error_class));
++  // Minato: name the class whose stored error this is, when it is the pre-allocated one (minato_resolve_log.h).
++  std::string minato_storage;
++  minato_resolve::StoredErrorScope stored_error(c->GetDescriptor(&minato_storage));
+   self->SetException(obj->AsThrowable());
+   self->AssertPendingException();
+ }
+@@ -3281,6 +3284,7 @@
+         // This is true for e.g. for the compiler (jit or aot).
+         ObjPtr<mirror::Throwable> pre_allocated =
+             Runtime::Current()->GetPreAllocatedNoClassDefFoundError();
++        minato_resolve::MissScope miss(descriptor);  // Minato: name the class (minato_resolve_log.h)
+         self->SetException(pre_allocated);
+         return nullptr;
+       }
+@@ -3485,6 +3489,7 @@
+     // Make sure we don't try to load anything, potentially causing an infinite loop.
+     ObjPtr<mirror::Throwable> pre_allocated =
+         Runtime::Current()->GetPreAllocatedNoClassDefFoundError();
++    minato_resolve::MissScope miss(descriptor);  // Minato: name the class (minato_resolve_log.h)
+     self->SetException(pre_allocated);
+     return sdc.Finish(nullptr);
+   }
+diff --color -ruN a/art/runtime/jni/jni_internal.cc b/art/runtime/jni/jni_internal.cc
+--- a/art/runtime/jni/jni_internal.cc
++++ b/art/runtime/jni/jni_internal.cc
+@@ -68,6 +68,7 @@
+ #include "scoped_thread_state_change-inl.h"
+ #include "thread.h"
+ #include "well_known_classes-inl.h"
++#include "minato_resolve_log.h"
+ 
+ namespace art HIDDEN {
+ 
+@@ -675,6 +676,7 @@
+     ClassLinker* class_linker = runtime->GetClassLinker();
+     std::string descriptor(NormalizeJniClassDescriptor(name));
+     ScopedObjectAccess soa(env);
++    minato_resolve::JniFindClassScope jni_find_class;  // Minato: mark its misses (minato_resolve_log.h)
+     ObjPtr<mirror::Class> c = nullptr;
+     if (runtime->IsStarted()) {
+       StackHandleScope<1> hs(soa.Self());
+diff --color -ruN a/art/runtime/mirror/class.cc b/art/runtime/mirror/class.cc
+--- a/art/runtime/mirror/class.cc
++++ b/art/runtime/mirror/class.cc
+@@ -57,6 +57,7 @@
+ #include "thread.h"
+ #include "throwable.h"
+ #include "well_known_classes.h"
++#include "minato_resolve_log.h"
+ 
+ namespace art HIDDEN {
+ 
+@@ -232,6 +233,9 @@
+     if (!ext.IsNull()) {
+       self->AssertPendingException();
+       ext->SetErroneousStateError(self->GetException());
++      // Minato: name a class that keeps the pre-allocated NoClassDefFoundError (minato_resolve_log.h).
++      std::string minato_storage;
++      minato_resolve::ReportErroneousPreAllocated(self, h_this->GetDescriptor(&minato_storage));
+     } else {
+       self->AssertPendingOOMException();
+     }

@@ -105,6 +105,11 @@ std::string output_lines();
 /// Forgets the kept output, for tests.
 void forget_output();
 
+/// The last non-empty line of the kept output, its bytes as written (no newline), into out[0..cap) with a terminator;
+/// its length, 0 for none or when another thread holds the output (try_lock), so a signal handler may call it. A line
+/// longer than cap - 1 bytes is cut to its start.
+std::size_t last_output_line(char *out, std::size_t cap);
+
 /// exit_group's note before end(): in an app process (one with a session, as the Zygote line), exit_callers' line to
 /// stderr for a status other than 0, and the failed paths' and the kept output's lines after it.
 void note_exit(int status, std::uint64_t frame_pointer);

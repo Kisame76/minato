@@ -3348,3 +3348,18 @@ frameworks_base/core/java/android/net/SSLCertificateSocketFactory.java
 frameworks_base/core/java/android/hardware/SensorPrivacyManager.java
 frameworks_base/core/java/android/hardware/ISensorPrivacyListener.aidl
 frameworks_base/core/java/android/hardware/ISensorPrivacyManager.aidl
+
+# The supertypes that framework classes stood on as stubs: such a class never loaded, the boot class loader's lookup of
+# it failed with ART's pre-allocated NoClassDefFoundError, and reflection on a class naming it threw that error again
+# (ncdfe-origin-test). TaskInfo, of ActivityManager's RecentTaskInfo and RunningTaskInfo, with the compat infos its
+# constructor makes and its window container token; PackageDeleteObserver, of PackageManager's
+# LegacyPackageDeleteObserver; IAppOpsCallback, of Camera's app ops wrapper; IDataShareWriteAdapter, of
+# ContentCaptureManager's data share delegate.
+frameworks_base/core/java/android/app/TaskInfo.java
+frameworks_base/core/java/android/app/AppCompatTaskInfo.java
+frameworks_base/core/java/android/app/CameraCompatTaskInfo.java
+frameworks_base/core/java/android/window/WindowContainerToken.java
+frameworks_base/core/java/android/window/IWindowContainerToken.aidl
+frameworks_base/core/java/android/app/PackageDeleteObserver.java
+frameworks_base/core/java/com/android/internal/app/IAppOpsCallback.aidl
+frameworks_base/core/java/android/view/contentcapture/IDataShareWriteAdapter.aidl

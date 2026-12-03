@@ -1,0 +1,15 @@
+I/ncdfe-origin-test: data folder is the application info's: true
+I/ncdfe-origin-test: APK outside the data folder: true
+I/ncdfe-origin-test: files folder inside the data folder: true
+I/ncdfe-origin-test: app loader, Orphan 1: ClassNotFoundException[Orphan] <- ClassNotFoundException[Orphan]
+I/ncdfe-origin-test: app loader, Orphan 2: NoClassDefFoundError[Missing] <- ClassNotFoundException[Missing]
+I/ncdfe-origin-test: boot loader, android.app.ActivityManager$RecentTaskInfo: loads
+I/ncdfe-origin-test: boot loader, android.app.ActivityManager$RunningTaskInfo: loads
+I/ncdfe-origin-test: boot loader, android.content.pm.PackageManager$LegacyPackageDeleteObserver: loads
+I/ncdfe-origin-test: boot loader, android.hardware.Camera$IAppOpsCallbackWrapper: loads
+I/ncdfe-origin-test: boot loader, android.view.contentcapture.ContentCaptureManager$DataShareAdapterDelegate: loads
+I/ncdfe-origin-test: AppTask methods on the main thread: ok
+I/ncdfe-origin-test: AppTask methods on another thread: ok
+I/ncdfe-origin-test: copy's loader, Orphan 1: NoClassDefFoundError[pre-allocated]
+I/ncdfe-origin-test: copy's loader, Orphan 2: NoClassDefFoundError[pre-allocated]
+I/ncdfe-origin-test: done

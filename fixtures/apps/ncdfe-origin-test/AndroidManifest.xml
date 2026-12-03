@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The origins of ART's pre-allocated NoClassDefFoundError, the one that names no class and has no stack
+     (ncdfe-origin-test): an app class whose superclass is missing, looked up through the app's own loader and through a
+     loader of a copy of the APK in the app's files folder; the framework classes whose superclass or interface the
+     platform must give; and reflection on a public class that names one of them, on two threads. Android 15's log is
+     fixtures/expected/ncdfe-origin-test.logcat (tools/android-reference.sh). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.ncdfeorigin" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="@string/app_name"
+      android:name="io.github.kisame76.minato.test.ncdfeorigin.NcdfeOriginApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

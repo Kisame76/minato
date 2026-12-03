@@ -533,6 +533,13 @@ public final class ActivityThread {
         if ("1".equals(System.getenv("MINATO_GAPSCAN"))) {
             scanGaps(packageName, apk);
         }
+        // As handleBindApplication before any of the app's code loads: ART's process data folder. ART verifies a dex
+        // file that no oat file backs on a thread of its own pool only when the file is under that folder, so that the
+        // APK itself is left out, as on Android. With none set every path is under it: the APK's classes were defined
+        // on a thread that cannot call a class loader's Java code, and a class whose superclass is missing kept ART's
+        // pre-allocated NoClassDefFoundError, naming no class, as the error every later lookup of it throws. The
+        // folder is the application info's, as the tag's data.appInfo.dataDir, so it is the one getDataDir reports.
+        VMRuntime.setProcessDataDirectory(pkg.applicationInfo(0).dataDir);
         ClassLoader loader = new PathClassLoader(pkg.codePaths(), libraryPath,
                 ClassLoader.getSystemClassLoader());
         ActivityThread thread = new ActivityThread(packageName, processName != null ? processName : packageName,

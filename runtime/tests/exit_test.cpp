@@ -425,6 +425,20 @@ TEST(the_output_tail_cuts_at_4_KiB_drops_the_cut_line_and_masks_control_bytes) {
     CHECK(apkrt::process::output_lines().ends_with("W/apkrt   : stderr: end\n"));
 }
 
+TEST(the_last_output_line_is_the_newest_non_empty_line_cut_to_the_buffer) {
+    // The abort-site line's output: what the guest wrote last, read without allocation.
+    char line[16];
+    apkrt::process::forget_output();
+    CHECK(apkrt::process::last_output_line(line, sizeof line) == 0 && line[0] == '\0');
+    apkrt::process::note_output(2, "first\nsecond\n\n", 14);
+    CHECK(apkrt::process::last_output_line(line, sizeof line) == 6 && std::string(line) == "second");
+    apkrt::process::note_output(1, "partial", 7);  // the last line without its newline
+    CHECK(apkrt::process::last_output_line(line, sizeof line) == 7 && std::string(line) == "partial");
+    apkrt::process::note_output(1, " and a much longer end\n", 23);
+    CHECK(apkrt::process::last_output_line(line, sizeof line) == 15 && std::string(line) == "partial and a m");
+    apkrt::process::forget_output();
+}
+
 TEST(the_output_tail_leaves_out_the_log_lines_liblog_writes_to_descriptor_2) {
     // Minato's liblog writes "<priority>/<tag>: <message>" lines to stderr (runtime/bionic/src/liblog.cpp); they are
     // the runtime's, not the app's, and would push the app's own text out of the 4 KiB.

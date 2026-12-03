@@ -475,4 +475,82 @@ TEST(pairs_and_negative_offsets_decode_in_the_form) {
     apkrt::crash::reset_modules();
 }
 
+// MARK: - The abort-site line (a real session's guest death by SIGABRT)
+
+namespace {
+
+// Captures one write_abort_site_line() call through a pipe.
+std::string abort_line(const apkrt::crash::AbortSite &site) {
+    int fds[2];
+    if (::pipe(fds) != 0) return "<pipe failed>";
+    apkrt::crash::write_abort_site_line(fds[1], site);
+    ::close(fds[1]);
+    char buffer[2048];
+    const ssize_t read = ::read(fds[0], buffer, sizeof buffer);
+    ::close(fds[0]);
+    return read > 0 ? std::string(buffer, static_cast<std::size_t>(read)) : std::string();
+}
+
+// bionic's magic_abort_msg_t with `text`, as android_set_abort_message lays it out in its mapping.
+struct AbortMessage {
+    std::uint64_t magic1 = 0xb18e40886ac388f0ULL;
+    std::uint64_t magic2 = 0xc6dfba755a1de0b5ULL;
+    std::uint64_t size = 0;
+    char text[400] = {};
+    explicit AbortMessage(std::string_view message) {
+        message.copy(text, sizeof text - 1);
+        size = 24 + message.size() + 1;
+    }
+};
+
+}  // namespace
+
+TEST(an_abort_site_line_names_pc_frames_the_abort_message_and_the_last_output) {
+    apkrt::crash::reset_modules();
+    apkrt::crash::reset_abort_message();
+    apkrt::crash::register_module(0x1000, 0x2000, 0x1000, "libc.so");
+    apkrt::crash::register_module(0x3000, 0x4000, 0x2800, "libMyGame.so");  // app library 1
+    std::uint64_t frames[4];
+    frames[0] = reinterpret_cast<std::uint64_t>(&frames[2]);
+    frames[1] = 0x3100;  // abort's caller: the app's library
+    frames[2] = 0;
+    frames[3] = 0;
+    apkrt::crash::AbortSite site;
+    site.pc = 0x1040;
+    site.fp = reinterpret_cast<std::uint64_t>(&frames[0]);
+    // Neither a message nor output: "-" for both.
+    CHECK(abort_line(site) == "E/apkrt: abort-site pc libc.so+0x40 frames #0 app library 1+0x900 message - output -\n");
+    // Both, quoted and masked: a path as <path>, '"' as '\'', any other byte outside printable ASCII as '?'.
+    static AbortMessage message("terminating: \"state\" broken at /data/user/0/a.b/files/x\x01 (tid=1)");
+    apkrt::crash::note_abort_message(reinterpret_cast<std::uint64_t>(&message));
+    static AbortMessage second("a later message");
+    apkrt::crash::note_abort_message(reinterpret_cast<std::uint64_t>(&second));  // the first one stands
+    const std::string output = "giving up in /sdcard/Android/data/a.b/log.txt";
+    site.output = output.data();
+    site.output_length = output.size();
+    const std::string line = abort_line(site);
+    CHECK(line == "E/apkrt: abort-site pc libc.so+0x40 frames #0 app library 1+0x900 message \"terminating: "
+                  "'state' broken at <path> (tid=1)\" output \"giving up in <path>\"\n");
+    CHECK(line.find("MyGame") == std::string::npos && line.find("a.b") == std::string::npos);
+    apkrt::crash::reset_modules();
+    apkrt::crash::reset_abort_message();
+}
+
+TEST(an_abort_message_without_its_magic_or_past_160_bytes_is_cut_or_left_out) {
+    apkrt::crash::reset_modules();
+    apkrt::crash::reset_abort_message();
+    apkrt::crash::AbortSite site;
+    site.pc = 0x999;  // in no module: a bare address; fp 0: no frames
+    static AbortMessage broken("no magic");
+    broken.magic2 = 0;
+    apkrt::crash::note_abort_message(reinterpret_cast<std::uint64_t>(&broken));
+    CHECK(abort_line(site) == "E/apkrt: abort-site pc 0x999 frames - message - output -\n");
+    apkrt::crash::reset_abort_message();
+    static AbortMessage long_one(std::string(300, 'm'));
+    apkrt::crash::note_abort_message(reinterpret_cast<std::uint64_t>(&long_one));
+    CHECK(abort_line(site) == "E/apkrt: abort-site pc 0x999 frames - message \"" + std::string(160, 'm') +
+                                  "\" output -\n");
+    apkrt::crash::reset_abort_message();
+}
+
 int main() { return apk::testing::run_all(); }

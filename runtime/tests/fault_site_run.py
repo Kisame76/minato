@@ -29,6 +29,13 @@ libfault-site-x18.S), so the process ends with SIGSEGV at 0x1087b in libfault-si
     it restores the old action and raises SIGSEGV, which arrives when the reporter returns, 139) and "crash" (it faults
     itself at 0x2a, 139). "recover" (it moves past the read, then the program calls abort(), 134) writes none: a fault
     a handler recovered from is no cause. Each prints its handlers' lines, and the report records its signal.
+  - With the flag, a death by SIGABRT ("abort", "recover", "message") writes ONE abort-site line, a death by SIGSEGV
+    none: "E/apkrt: abort-site pc <frame> frames #0 <frame> ... message <text>|- output <line>|-". "recover": pc in
+    the guest libc (abort; libc-bigregions.so where the address space allows its regions, as on the Mac), the program
+    among the frames ("app library N"), no message. "message" (a line on stderr, bionic's abort message, abort()): the
+    message quoted, its path as <path> and '"' as "'". The output is "-" in both: apk-run without a session keeps no
+    output (only an app process does, syscalls.cpp), so exit_test and crash_report_test cover the output part.
+    Without the flag ("null", "recover"): none.
 Prints "skipped: ..." while the fixture is not built.
 Usage: fault_site_run.py <fixtures-bin> <bionic-lib> <bionic-system> <apk-convert> <apk-run> <work>
 """
@@ -50,6 +57,13 @@ RETURNED_FORM = re.compile(r"^load simd unsigned-offset base x\d+=0x10470 imm 0x
 RETURNED_FROM = {"returned": re.compile(r"^syscall 62 age \d+ thread same \(ring wrapped \d+\)$"),
                  "sized": re.compile(r"^syscall 80 st_size age \d+ thread same \(ring wrapped \d+\)$")}
 NOTHING_FROM = re.compile(r"^none \(ring wrapped \d+\)$")
+ABORT_LINE = re.compile(r'^E/apkrt: abort-site pc ((?:app library \d+|\S+)\+0x[0-9a-f]+|0x[0-9a-f]+) frames (.*) '
+                        r'message (-|".*") output (-|".*")$')
+GUEST_LIBC = re.compile(r"^libc(-bigregions)?\.so\+0x[0-9a-f]+$")
+
+
+def abort_sites(stderr):
+    return [line for line in stderr.splitlines() if line.startswith("E/apkrt: abort-site ")]
 
 
 def convert(apk_convert, elf, container):
@@ -204,14 +218,36 @@ def main():
         # The death's own signal; the fault address where the read's fault itself ends the process.
         if cause not in recorded or (mode in ("null", "x18", "chained", "gx18") and "fault: 0x1087b" not in recorded):
             failures.append(f"{where}: the exit report has no cause: {recorded.splitlines()[:4]}")
+        # A death by SIGABRT writes one abort-site line, a death by SIGSEGV none.
+        aborts = abort_sites(result.stderr)
+        if len(aborts) != (1 if cause == abrt[1] else 0) or (aborts and not ABORT_LINE.match(aborts[0])):
+            failures.append(f"{where}: abort-site lines {aborts}")
     result, recorded = run("recover", True)
     if result.returncode not in abrt[0] or result.stdout.splitlines() != ["reading recover", engine, "recovered"]:
         failures.append(f"recover: exit {result.returncode}, stdout {result.stdout.splitlines()}")
     if any(line.startswith("E/apkrt: fault-site ") for line in result.stderr.splitlines()):
         failures.append("recover: a fault-site line for a fault the handler recovered from")
+    # abort() from the program: its pc in the guest libc, the program among the frames, no abort message, no output
+    # (no session keeps it).
+    aborts = abort_sites(result.stderr)
+    shape = ABORT_LINE.match(aborts[0]) if len(aborts) == 1 else None
+    if shape is None or not GUEST_LIBC.match(shape.group(1)) or "app library" not in shape.group(2) \
+            or shape.group(3) != "-" or shape.group(4) != "-":
+        failures.append(f"recover: abort-site lines {aborts}")
+    # bionic's abort message, quoted, its path masked; '"' shown as "'".
+    result, recorded = run("message", True)
+    aborts = abort_sites(result.stderr)
+    shape = ABORT_LINE.match(aborts[0]) if len(aborts) == 1 else None
+    if result.returncode not in abrt[0] or abrt[1] not in recorded or shape is None \
+            or shape.group(3) != "\"fault-site-test: 'state' broken at <path>\"" or shape.group(4) != "-":
+        failures.append(f"message: exit {result.returncode}, abort-site lines {aborts}")
+    for mode in ("null", "recover"):
+        result, recorded = run(mode, False)
+        if any(line.startswith("E/apkrt: fault-site ") for line in result.stderr.splitlines()):
+            failures.append(f"harness, {mode}: a fault-site line without the session's flag")
+        if abort_sites(result.stderr):
+            failures.append(f"harness, {mode}: an abort-site line without the session's flag")
     result, recorded = run("null", False)
-    if any(line.startswith("E/apkrt: fault-site ") for line in result.stderr.splitlines()):
-        failures.append("harness: a fault-site line without the session's flag")
     if "signal: 11 (Segmentation fault)" not in recorded:
         failures.append(f"harness: the exit report has no cause: {recorded.splitlines()[:4]}")
     result, recorded = run("exception", True)
