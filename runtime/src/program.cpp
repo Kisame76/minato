@@ -14,6 +14,7 @@
 #include "descriptors.h"
 #include "dl.h"
 #include "environment.h"
+#include "gaps.h"
 #include "guest_call.h"
 #include "install_sources.h"
 #include "loader.h"
@@ -163,6 +164,8 @@ void launch(const char *container_path, const char *const argv[], const char *co
         throw LoadError(std::format("cannot create the program thread: {}", std::strerror(error)));
     }
     ::pthread_attr_destroy(&attributes);
+    // A Java app's gaps up front (gaps.h): its dex files against framework.jar's list, on a helper thread.
+    apkrt::gaps::start(start_info.arguments, start_info.environment);
 }
 
 }  // namespace

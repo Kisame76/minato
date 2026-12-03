@@ -465,6 +465,24 @@ for directory, _, names in sorted(os.walk(classes)):
             print(path)
 PY
 (cd "$OUT/stub-classes" && "$JDK/bin/jar" --create --file ../stubs.jar @../stub-list.txt)
+# The Android types an app may name that neither framework.jar nor ART's jars define: the stubs less the boot jars'
+# classes and the compile-time annotations no boot class path has (androidx's, Error Prone's, Ravenwood's), one dex
+# descriptor per line, sorted. framework.jar carries them as minato/missing-types.txt, from which the runtime's gap
+# scan names those an app's dex files refer to at its start (runtime/src/gaps.h).
+python3 - "$OUT/stub-list.txt" "$BOOT_CLASSES" > "$OUT/missing-types.txt" <<'PY'
+import sys, zipfile
+stubs, boot = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(boot) as jar:
+    defined = {name[:-len(".class")] for name in jar.namelist() if name.endswith(".class")}
+types = set()
+for line in open(stubs):
+    path = line.strip()
+    name = path[:-len(".class")] if path.endswith(".class") else ""
+    if name and not name.endswith("-info") and name not in defined and \
+            not name.startswith(("androidx/", "com/google/errorprone/", "android/ravenwood/")):
+        types.add("L" + name + ";")
+sys.stdout.write("".join(t + "\n" for t in sorted(types)))
+PY
 
 PATCH="framework/java:$OUT/src:$GENERATED:$OUT/stubs.jar"
 "${JAVAC[@]}" -nowarn --patch-module java.base="$PATCH" -implicit:none -d "$OUT/classes" @"$OUT/sources.txt"
@@ -477,9 +495,9 @@ mkdir -p "$OUT/lint"
 "$JDK/bin/java" -Xmx2g -cp "$R8" com.android.tools.r8.D8 --release --min-api 31 --android-platform-build \
   --lib "$BOOT_CLASSES" --output "$OUT/dex" "$OUT/classes.jar"
 
-python3 - "$OUT/dex" "$OUT/framework.jar" <<'PY'
+python3 - "$OUT/dex" "$OUT/framework.jar" "$OUT/missing-types.txt" <<'PY'
 import os, re, struct, sys, zipfile
-folder, path = sys.argv[1], sys.argv[2]
+folder, path, missing = sys.argv[1], sys.argv[2], sys.argv[3]
 
 
 def minimized(source):
@@ -516,6 +534,11 @@ with zipfile.ZipFile(path + ".tmp", "w") as jar:
         info.external_attr = 0o644 << 16
         info.compress_type = zipfile.ZIP_DEFLATED
         jar.writestr(info, open(os.path.join(data, name), "rb").read())
+    # The gap scan's list (runtime/src/gaps.h), stored, as the runtime reads it at an app's start.
+    info = zipfile.ZipInfo("minato/missing-types.txt", (2008, 1, 1, 0, 0, 0))
+    info.external_attr = 0o644 << 16
+    info.compress_type = zipfile.ZIP_STORED
+    jar.writestr(info, open(missing, "rb").read())
 os.replace(path + ".tmp", path)
 PY
 python3 tools/hiddenapi-encode.py --csv "$HIDDENAPI_FLAGS" --pin third_party/sources.json "$OUT/framework.jar"

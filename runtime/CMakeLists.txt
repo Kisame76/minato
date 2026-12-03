@@ -14,7 +14,7 @@ set(apkrt_syscall_sources src/syscalls.cpp src/sys_files.cpp src/descriptors.cpp
 add_library(apkrt STATIC src/apkrt.cpp src/guest_tls.c src/loader.cpp src/linker.cpp src/dl.cpp src/program.cpp
   src/environment.cpp src/vfs.cpp src/sensor_hub.cpp src/location_hub.cpp src/hwcap.cpp src/dns_proxy.cpp
   src/stall_watchdog.cpp src/crash_report.cpp src/memory_watermark.cpp src/monitor_probe.cpp src/network_probe.cpp
-  src/network_link.cpp src/fake_path_monitor.cpp
+  src/network_link.cpp src/fake_path_monitor.cpp src/gaps.cpp
   ${apkrt_syscall_sources} src/syscall_entry.S)
 target_include_directories(apkrt PUBLIC include)
 target_compile_definitions(apkrt PRIVATE APKRT_VERSION="${PROJECT_VERSION}")
@@ -23,6 +23,8 @@ target_link_libraries(apkrt PRIVATE apk_defaults)
 target_link_libraries(apkrt PUBLIC "-framework CoreFoundation")
 # network_probe.cpp reads the resolver config with res_ninit/res_getservers (libresolv, on iOS and macOS alike).
 target_link_libraries(apkrt PUBLIC "-lresolv")
+# gaps.cpp inflates an app's dex files with Apple's Compression (COMPRESSION_ZLIB, raw deflate).
+target_link_libraries(apkrt PUBLIC "-lcompression")
 # The syscall layer runs on the guest's stack, which AddressSanitizer does not know as a thread
 # stack; instrumented, every exit_group would print a false "stack switching" warning.
 # So does libdl's work (dl.cpp and the linker and loader under it), which guest code calls on its
@@ -852,6 +854,13 @@ if(APK_HOST_BUILD)
   target_link_libraries(crash_report_test PRIVATE apkrt apk_defaults apk_testing)
   add_test(NAME runtime.crash_report COMMAND crash_report_test)
   set_tests_properties(runtime.crash_report PROPERTIES TIMEOUT 60)
+
+  # The gap scan's reading of an app's dex files and framework.jar's list, and its lines.
+  add_executable(gaps_test tests/gaps_test.cpp)
+  target_include_directories(gaps_test PRIVATE src)
+  target_link_libraries(gaps_test PRIVATE apkrt apk_defaults apk_testing)
+  add_test(NAME runtime.gaps COMMAND gaps_test)
+  set_tests_properties(runtime.gaps PROPERTIES TIMEOUT 60)
 
   # The memory watermark written to last-session.memory (ADR-0032 decision 8, the memory half).
   add_executable(memory_watermark_test tests/memory_watermark_test.cpp)

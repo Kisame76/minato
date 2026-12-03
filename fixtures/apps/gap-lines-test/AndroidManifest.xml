@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An app whose code names an Android type Minato's boot class path lacks (gap-lines-test), on a path it never takes:
+     the runtime's gap scan names the type in the log at the start (runtime/src/gaps.h, tools/gap-lines-check.sh).
+     Android 15's log is fixtures/expected/gap-lines-test.logcat (tools/android-reference.sh). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.gaplines" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="@string/app_name"
+      android:name="io.github.kisame76.minato.test.gaplines.GapLinesApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
