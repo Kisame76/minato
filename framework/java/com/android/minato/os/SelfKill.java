@@ -56,8 +56,8 @@ public final class SelfKill {
      * the one that called into Process.
      */
     public static String describe(StackTraceElement[] frames, boolean mainThread) {
-        StringBuilder line = new StringBuilder("self-kill (SIGKILL) on the ")
-                .append(mainThread ? "main" : "another").append(" thread; callers:");
+        StringBuilder line = new StringBuilder("self-kill (SIGKILL) on ")
+                .append(mainThread ? "the main" : "another").append(" thread; callers:");
         String last = null;
         int run = 0;
         int entries = 0;

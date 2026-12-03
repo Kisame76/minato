@@ -40,6 +40,7 @@ constexpr long enodev = 19;
 constexpr long enotdir = 20;
 constexpr long eisdir = 21;
 constexpr long einval = 22;
+constexpr long emfile = 24;
 constexpr long enotty = 25;
 constexpr long efbig = 27;
 constexpr long enospc = 28;
@@ -351,6 +352,8 @@ long sys_fallocate(int fd, int mode, std::int64_t offset, std::int64_t length);
 /// fsync and fdatasync: Darwin's fsync is what Linux's fdatasync promises and more.
 long sys_fsync(int fd);
 long sys_ioctl(int fd, std::uint32_t request, std::uint64_t argument);
+/// inotify_add_watch: inotify::check_add, the path through the path table, read permission, then inotify::add_watch.
+long sys_inotify_add_watch(int fd, std::uint64_t path, std::uint32_t mask);
 long sys_statfs(std::uint64_t path, std::uint64_t buffer);
 long sys_fstatfs(int fd, std::uint64_t buffer);
 

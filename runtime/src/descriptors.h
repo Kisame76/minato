@@ -14,14 +14,29 @@
 
 namespace apkrt::descriptors {
 
+/// What inotify (inotify.h) keeps of a file opened while a watch existed: its identity, its folder's and its name
+/// there, so that the events of the open file reach the folder's watches with the name, and whether it was opened for
+/// writing.
+struct NotifyOrigin {
+    std::uint64_t device = 0;
+    std::uint64_t inode = 0;
+    bool directory = false;
+    bool has_folder = false;
+    std::uint64_t folder_device = 0;
+    std::uint64_t folder_inode = 0;
+    std::string name;
+    bool writes = false;
+    bool quiet = false;  // an O_PATH descriptor, which raises no event (fsnotify_file)
+};
+
 /// An open file description, Linux's struct file: what a guest number refers to. Its duplicates
 /// share it, and with it the host descriptor's offset and status flags, and the guest's O_NONBLOCK.
 class Description {
 public:
     /// What it is: a host file, whose host descriptor the guest's calls use, or an object of the
-    /// runtime's own (sys_events.cpp, ADR-0027; a vsync or input channel, channels.cpp, ADR-0036), whose
-    /// host descriptor only shows when it is ready.
-    enum class Kind { file, eventfd, timerfd, epoll, channel };
+    /// runtime's own (sys_events.cpp, ADR-0027; a vsync or input channel, channels.cpp, ADR-0036; an inotify
+    /// instance, sys_inotify.cpp), whose host descriptor only shows when it is ready.
+    enum class Kind { file, eventfd, timerfd, epoll, channel, inotify };
 
     /// For a pipe or FIFO open in one direction: which end it is. The kqueue filter of the other
     /// direction fires only when the other end goes (sys_events.cpp).
@@ -87,6 +102,10 @@ public:
     /// The watch (watches.h) of the file this description writes: set when the guest opened a watched file for
     /// writing, and the destructor, when the last guest number is closed, tells the watch that this writer is gone.
     void set_write_watch(int id) { write_watch_.store(id, std::memory_order_relaxed); }
+
+    /// For a file opened while an inotify watch existed: what inotify keeps of it, set and read under inotify's lock
+    /// (inotify::opened). The destructor tells inotify of the last close before the host descriptor goes.
+    std::unique_ptr<NotifyOrigin> notify_origin;
 
 private:
     std::atomic<bool> nonblocking_;

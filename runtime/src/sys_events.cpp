@@ -3,6 +3,7 @@
 // which a signal always ends.
 #include "channels.h"
 #include "descriptors.h"
+#include "inotify.h"
 #include "sockets.h"
 #include "syscalls.h"
 
@@ -204,6 +205,7 @@ int filters_for(const Description &description, std::uint32_t wanted, Filter (&f
             return count;
         case Kind::epoll:
         case Kind::channel:
+        case Kind::inotify:
             if (wanted & readable) add(host, EVFILT_READ);
             return count;
         case Kind::file: break;
@@ -241,6 +243,7 @@ std::uint32_t bits_of(Description &description, std::int16_t filter, bool end, s
         case Kind::timerfd: return static_cast<EventCounter &>(description).poll_bits();
         case Kind::epoll: return readable;
         case Kind::channel: return channels::readable(description) ? readable : 0;
+        case Kind::inotify: return inotify::readable(description) ? readable : 0;
         case Kind::file: break;
     }
     if (auto *socket = sockets::as_socket(description)) {
@@ -540,6 +543,7 @@ public:
             case Kind::eventfd:
             case Kind::timerfd: return static_cast<EventCounter &>(description).poll_bits();
             case Kind::channel: return channels::readable(description) ? readable : 0;
+            case Kind::inotify: return inotify::readable(description) ? readable : 0;
             case Kind::epoll: break;  // its kqueue is readable while it has events, those that wait too
             case Kind::file:
                 if (!description.can_block()) return always_ready;

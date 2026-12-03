@@ -9,6 +9,7 @@
 #include "channels.h"
 #include "crash_report.h"
 #include "descriptors.h"
+#include "inotify.h"
 #include "dl.h"
 #include "guest_context.h"
 #include "hardware_buffers.h"
@@ -162,6 +163,9 @@ constexpr std::uint64_t epoll_pwait = 22;
 constexpr std::uint64_t dup = 23;
 constexpr std::uint64_t dup3 = 24;
 constexpr std::uint64_t fcntl = 25;
+constexpr std::uint64_t inotify_init1 = 26;
+constexpr std::uint64_t inotify_add_watch = 27;
+constexpr std::uint64_t inotify_rm_watch = 28;
 constexpr std::uint64_t ioctl = 29;
 constexpr std::uint64_t mkdirat = 34;
 constexpr std::uint64_t unlinkat = 35;
@@ -884,6 +888,13 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             return sys_dup3(as_int(x[0]), as_int(x[1]), as_int(x[2]));
         case nr::pipe2:
             return sys_pipe2(x[0], as_int(x[1]));
+        // inotify (inotify.h): its instances here, the watch's path through the path table (sys_files.cpp).
+        case nr::inotify_init1:
+            return apkrt::inotify::init1(as_int(x[0]));
+        case nr::inotify_add_watch:
+            return sys_inotify_add_watch(as_int(x[0]), x[1], static_cast<std::uint32_t>(x[2]));
+        case nr::inotify_rm_watch:
+            return apkrt::inotify::rm_watch(as_int(x[0]), as_int(x[1]));
         case nr::eventfd2:
             return sys_eventfd2(static_cast<unsigned>(x[0]), as_int(x[1]));
         case nr::timerfd_create:

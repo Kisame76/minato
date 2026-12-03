@@ -10,6 +10,7 @@
 #include "APKRuntime/apkrt.h"
 #include "APKRuntime/guest_interface.h"
 
+#include "crash_report.h"
 #include "descriptors.h"
 #include "dl.h"
 #include "environment.h"
@@ -140,6 +141,8 @@ void launch(const char *container_path, const char *const argv[], const char *co
     // /proc/self/maps and /proc/self/stat show the stack as Linux's exec sets it up.
     const auto stack_low = reinterpret_cast<std::uint64_t>(stack.data());
     apkrt::proc::set_main_stack(stack_low, stack_low + stack.size(), start->stack_pointer);
+    // ... and a fault's line which of it sp still had (crash_report.h write_fault_site_line's sp-main).
+    apkrt::crash::note_main_stack(stack_low, stack_low + stack.size(), guard_size);
     if (argv != nullptr && argv[0] != nullptr) {
         start->name = std::filesystem::path(argv[0]).filename().string();
         apkrt::proc::set_executable(argv[0]);

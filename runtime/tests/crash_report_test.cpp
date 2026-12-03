@@ -351,7 +351,7 @@ TEST(the_line_ends_with_every_register_and_sp) {
     for (std::uint64_t number = 0; number < 31; ++number) {
         want += std::format(" x{}=0x{:x}", number, 0x7000'0000'0000 + number * 0x10);
     }
-    want += " sp=0x16fe000\n";
+    want += " sp=0x16fe000 sp-stack none\n";  // no stack known: the_line_names_the_stack_sp_is_on
     const std::string line = site_line(site);
     CHECK(line.ends_with(want));
     CHECK(line.find('\n') == line.size() - 1);  // one line, one write
@@ -446,6 +446,62 @@ TEST(the_heap_window_is_read_through_the_variables_the_loader_found) {
     apkrt::crash::heap_window(base, size);
     CHECK(base == 0x3'0000'0000 && size == 0x8000'0000);
     apkrt::crash::note_heap_window(nullptr, nullptr);
+}
+
+TEST(the_line_names_the_stack_sp_is_on_and_the_bytes_it_had_left) {
+    // After sp: which stack it is on and the bytes from the stack's guard up to sp, of the stack's usable size, so a
+    // fault near the end of a stack shows as one. The main stack is program.cpp's mapping above its guard; a thread's
+    // is bionic's pthread attr of the thread, whose stack_base is the mapping's start, its guard_size bytes the guard.
+    // A negative count is sp inside the guard; "sp-stack none" when sp is on neither.
+    register_two();
+    auto site = site_at(0x300040, 0, 0x8, 0xF940'0420);  // ldr x0, [x1, #8]
+    site.sp = 0x1'1000'09c0;
+    site.main_stack_low = 0x1'1000'0000;
+    site.main_stack_high = 0x1'1080'0000;
+    site.main_stack_guard = 0x4000;
+    CHECK(site_line(site).ends_with(" sp=0x1100009c0 sp-main 2496/8388608\n"));
+    site.sp = 0x1'1000'0000 - 0x10;
+    CHECK(site_line(site).ends_with(" sp-main -16/8388608\n"));
+    site.main_stack_low = site.main_stack_high = site.main_stack_guard = 0;
+    site.thread_stack_base = 0x1'1000'0000 - 0x4000;
+    site.thread_stack_size = 0x10'0000 + 0x4000;
+    site.thread_stack_guard = 0x4000;
+    CHECK(site_line(site).ends_with(" sp-thread -16/1048576\n"));
+    site.sp = 0x1'1000'09c0;
+    CHECK(site_line(site).ends_with(" sp=0x1100009c0 sp-thread 2496/1048576\n"));
+    site.sp = 0x1'1010'0000;  // the thread's static TLS, past its stack
+    CHECK(site_line(site).ends_with(" sp=0x110100000 sp-stack none\n"));
+    apkrt::crash::reset_modules();
+}
+
+TEST(the_stacks_come_from_the_noted_main_stack_and_the_threads_bionic_attr) {
+    // program.cpp notes the main stack once at start; the fault path reads it with no lock. Before that: 0, 0, 0.
+    std::uint64_t low = 1, high = 1, guard = 1;
+    apkrt::crash::main_stack(low, high, guard);
+    CHECK(low == 0 && high == 0 && guard == 0);
+    apkrt::crash::note_main_stack(0x1'1000'0000, 0x1'1080'0000, 0x4000);
+    apkrt::crash::main_stack(low, high, guard);
+    CHECK(low == 0x1'1000'0000 && high == 0x1'1080'0000 && guard == 0x4000);
+    apkrt::crash::note_main_stack(0, 0, 0);
+    // A guest thread's: its thread pointer's slot 1 (bionic's TLS_SLOT_THREAD_ID) points at its pthread_internal_t:
+    // next, prev, tid, the cached pid's word, then pthread_attr_t's flags (and padding), stack_base, stack_size and
+    // guard_size.
+    alignas(16) std::uint64_t thread[8] = {0, 0, 0x2a, 0, 0x7000'0000'0000, 0x10'4000, 0x4000, 0};
+    alignas(16) std::uint64_t slots[4] = {0, reinterpret_cast<std::uint64_t>(thread), 0, 0};
+    std::uint64_t base = 0, size = 0, thread_guard = 0;
+    CHECK(apkrt::crash::guest_thread_stack(reinterpret_cast<std::uint64_t>(slots), base, size, thread_guard));
+    CHECK(base == 0x7000'0000'0000 && size == 0x10'4000 && thread_guard == 0x4000);
+    // No thread pointer, a thread whose attr has no stack (bionic's main thread), a slot 1 of 0 or one that points at
+    // nothing mapped: none, and no fault.
+    CHECK(!apkrt::crash::guest_thread_stack(0, base, size, thread_guard));
+    CHECK(base == 0 && size == 0 && thread_guard == 0);
+    thread[4] = 0;
+    CHECK(!apkrt::crash::guest_thread_stack(reinterpret_cast<std::uint64_t>(slots), base, size, thread_guard));
+    slots[1] = 0;
+    CHECK(!apkrt::crash::guest_thread_stack(reinterpret_cast<std::uint64_t>(slots), base, size, thread_guard));
+    slots[1] = 0x10;  // page zero
+    CHECK(!apkrt::crash::guest_thread_stack(reinterpret_cast<std::uint64_t>(slots), base, size, thread_guard));
+    CHECK(base == 0 && size == 0 && thread_guard == 0);
 }
 
 TEST(library_roles_follow_minatos_own_classification) {

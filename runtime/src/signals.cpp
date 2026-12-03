@@ -299,6 +299,11 @@ void write_fault_site(int signal, std::uint64_t address, const GuestContext &con
     site.pid = ::getpid();
     site.last_tid = threads::last_tid();
     crash::heap_window(site.heap_window_base, site.heap_window_size);
+    // The stack sp is on: the main stack, else this thread's as its bionic attr gives it (this is the faulting thread,
+    // also for a held fault's line, so its guest thread pointer is the one in TSD slot 6).
+    crash::main_stack(site.main_stack_low, site.main_stack_high, site.main_stack_guard);
+    crash::guest_thread_stack(reinterpret_cast<std::uint64_t>(apkrt_get_guest_tls()), site.thread_stack_base,
+                              site.thread_stack_size, site.thread_stack_guard);
     crash::write_fault_site_line(STDERR_FILENO, site);
 }
 

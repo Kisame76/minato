@@ -38,7 +38,7 @@ public final class SelfKillTest {
             frame("android.os.Process", "killProcess"),
         };
         String line = SelfKill.describe(frames, false);
-        check(line.equals("self-kill (SIGKILL) on the another thread; callers: none"), line);
+        check(line.equals("self-kill (SIGKILL) on another thread; callers: none"), line);
     }
 
     public void testALongStackEndsWithACount() {

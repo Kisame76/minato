@@ -65,6 +65,8 @@ extern int register_android_os_Trace(JNIEnv *env);
 extern int register_com_android_internal_minato_webkit_WebViewChannel(JNIEnv *env);
 extern int register_android_os_Debug(JNIEnv *env);
 extern int register_android_os_Process(JNIEnv *env);
+// FileObserver's natives: AOSP's, over the runtime's inotify.
+extern int register_android_os_FileObserver(JNIEnv *env);
 // LocalSocket's natives: AOSP's, over libcutils' sockets.
 extern int register_android_net_LocalSocketImpl(JNIEnv *env);
 extern int register_com_android_internal_util_VirtualRefBasePtr(JNIEnv *env);
@@ -184,7 +186,7 @@ int register_framework_natives(JNIEnv *env) {
           register_android_backup_BackupDataInput, register_android_backup_BackupDataOutput,
           register_android_backup_BackupHelperDispatcher, register_android_backup_FileBackupHelperBase,
           register_android_os_MessageQueue, register_android_os_Trace, register_android_os_Debug,
-          register_android_os_Process, register_android_net_LocalSocketImpl,
+          register_android_os_Process, register_android_os_FileObserver, register_android_net_LocalSocketImpl,
           register_com_android_internal_util_VirtualRefBasePtr,
           register_android_hardware_SensorManager, register_android_hardware_HardwareBuffer,
           register_android_hardware_Camera,

@@ -112,7 +112,29 @@ struct FaultSite {
     std::int64_t last_tid = 0;
     std::uint64_t heap_window_base = 0;
     std::uint64_t heap_window_size = 0;
+    // The stacks sp may be on, for sp-main and sp-thread: the main stack's usable range and the guard below it
+    // (main_stack), and the faulting thread's stack as bionic's pthread attr gives it, its guard_size bytes at its low
+    // end included (guest_thread_stack); 0 where not known.
+    std::uint64_t main_stack_low = 0;
+    std::uint64_t main_stack_high = 0;
+    std::uint64_t main_stack_guard = 0;
+    std::uint64_t thread_stack_base = 0;
+    std::uint64_t thread_stack_size = 0;
+    std::uint64_t thread_stack_guard = 0;
 };
+
+/// The guest's main stack, as program.cpp maps it once at start: its usable range [low, high) and the guard of
+/// `guard` bytes below low. Lock-free.
+void note_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t guard);
+
+/// The noted main stack, 0, 0 and 0 before it is noted. No lock: a signal handler may call it.
+void main_stack(std::uint64_t &low, std::uint64_t &high, std::uint64_t &guard);
+
+/// The stack of the guest thread whose thread pointer (TPIDR_EL0 as the guest set it) is `thread_pointer`, as bionic
+/// keeps it: slot 1 (TLS_SLOT_THREAD_ID) points at the thread's pthread_internal_t, whose attr holds stack_base (the
+/// mapping's start), stack_size and guard_size (libc/bionic/pthread_create.cpp). False, and 0s, when any of it is not
+/// mapped or the attr has no stack (bionic's main thread). Reads with vm_read_overwrite: no fault, no lock.
+bool guest_thread_stack(std::uint64_t thread_pointer, std::uint64_t &base, std::uint64_t &size, std::uint64_t &guard);
 
 /// ART's heap window (ADR-0033 decision 3, base/heap_window.h): a 32-bit reference is an object's offset from
 /// gHeapWindowBase, where on Android it is the object's address below 4 GiB. dl.cpp hands over the addresses of
@@ -159,7 +181,7 @@ void reset_returns();
 ///   "E/apkrt: fault-site SIGSEGV lib other pc +0x4df6c lr +0x4de10 far 0x1087b x18 0x0 gx18 0x7000 slot11 zero x9,x18
 ///    far-in x8 rewritten-words 0 form load byte register-offset base x18=0x0 index x8=0x1087b base-is null
 ///    base-from syscall 62 age 3 thread same (ring wrapped 0) heap-window 0x200000000 va=3072 vahole=512 regs
-///    x0=0x.. ... sp=0x..\n"
+///    x0=0x.. ... sp=0x.. sp-main 2496/8388608\n"
 /// The library is named by library_role only; pc's and lr's offsets are guest vaddrs of that library (lr in another
 /// library: "lr <role> +0x<offset>", in none: "lr 0x<address>"); far and x18 as values, x18 the CPU's register, which
 /// converted code does not keep the guest's x18 in; "gx18" the guest's x18 as the signal path resolves it, with where
@@ -179,12 +201,14 @@ void reset_returns();
 /// base. "base-from" names the function of ours whose return the base's value is (find_return): "syscall <number>" (and
 /// "st_size" for a size it told in its struct), "age <returns kept since>", "thread same|other"; "none" when no kept
 /// return equals it; then "(ring wrapped <n>)"; "-" without a base. "va=" and "vahole=": the address space held and the
-/// largest range still free in it when the line was written, in MiB as on the mem line (0 when not sampled). "regs"
-/// closes the line: x0..x30 and sp, values only. x18 = 0 as the base with gx18 not 0 is a missed x18 site (the load
-/// used the CPU's register where the guest's held a value); gx18 0 too is a guest's own x18 of 0; a rewritten word on
-/// the page of a load that read a wrong value points at data in .text that the converter took for code. pc's module
-/// comes from the lock-free registry (resolve_registered); no allocation, no lock: async-signal-safe. Nothing is
-/// written for a pc in no registered module.
+/// largest range still free in it when the line was written, in MiB as on the mem line (0 when not sampled). "regs":
+/// x0..x30 and sp, values only. The stack sp is on closes the line: "sp-main <bytes>/<size>" on the main stack,
+/// "sp-thread <bytes>/<size>" on the thread's bionic stack, <bytes> from the stack's guard up to sp (negative: sp in
+/// the guard) of the <size> above the guard, "sp-stack none" on neither. x18 = 0 as the base with gx18 not 0 is a
+/// missed x18 site (the load used the CPU's register where the guest's held a value); gx18 0 too is a guest's own x18
+/// of 0; a rewritten word on the page of a load that read a wrong value points at data in .text that the converter took
+/// for code. pc's module comes from the lock-free registry (resolve_registered); no allocation, no lock:
+/// async-signal-safe. Nothing is written for a pc in no registered module.
 void write_fault_site_line(int fd, const FaultSite &site);
 
 /// Notes the mapping that holds a guest's abort message: bionic's android_set_abort_message maps it, names it "abort

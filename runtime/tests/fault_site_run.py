@@ -5,7 +5,8 @@ libfault-site-x18.S), so the process ends with SIGSEGV at 0x1087b in libfault-si
   - With MINATO_LOADER_LOG set, as a real session sets it: stderr holds ONE fault-site line, "E/apkrt: fault-site
     SIGSEGV lib other pc +0x<offset> lr ... far 0x1087b x18 0x<x18> zero <registers> far-in <registers>
     rewritten-words <n> form <form> base-is <class> base-from <origin> heap-window <base> va=<MiB> vahole=<MiB> regs
-    x0=0x.. ... x30=0x.. sp=0x..", whose pc offset lies in the function that loads (for "x18" exactly its second word,
+    x0=0x.. ... x30=0x.. sp=0x.. sp-main <bytes>/<size>", whose pc offset lies in the function that loads (for "x18"
+    exactly its second word,
     the load), whose zero list holds the base register and far-in list the index register, and whose form names them
     with their values: base x0=0x0, index x1=0x1087b, the base classed "null" and from "none" ("-" and "-" for "x18",
     whose word is a branch). "returned" reads a 64-bit field at +0x408 through a number lseek returned (0x10470): far
@@ -15,7 +16,9 @@ libfault-site-x18.S), so the process ends with SIGSEGV at 0x1087b in libfault-si
     modes' base-from is "none (ring wrapped <n>)". No ART runs here,
     so heap-window is "-". regs lists x0..x30 and sp, x0 and x1 as the form has them (for "x18": x0 = 0x1087b). For
     "x18" also x18 0x0 and at least the two rewritten words of the function's page (its two words on x18 branch to
-    islands). va and vahole, the address space at the fault, are not 0. The library is "other": never its name.
+    islands). va and vahole, the address space at the fault, are not 0. Every mode faults on the program's main
+    thread, so the line ends with sp-main: sp's bytes above the main stack's guard, more than 0 and less than its size.
+    The library is "other": never its name.
   - The line's x18 is the hardware register, gx18 the guest's x18 as the signal path resolves it, with where it
     came from (slot11, or rename in a (c) range): "x18" gives gx18 0, "gx18" (the guest's x18 set to 0x5a5a0000, a
     read through a NULL base in x0 with index x1) gives gx18 0x5a5a0000 from slot11, whatever the hardware x18 is.
@@ -50,7 +53,7 @@ LINE = re.compile(r"^E/apkrt: fault-site SIGSEGV lib (\S+) pc \+0x([0-9a-f]+) lr
                   r"0x[0-9a-f]+) far 0x([0-9a-f]+) x18 0x([0-9a-f]+) gx18 0x([0-9a-f]+) (slot11|rename) "
                   r"zero (\S+) far-in (\S+) rewritten-words "
                   r"(\d+|unknown) form (.*) base-is (\S+) base-from (.+?) heap-window (\S+) va=(\d+) vahole=(\d+) "
-                  r"regs (.*)$")
+                  r"regs (.*?) sp-(main|thread|stack) (-?\d+/\d+|none)$")
 REGISTERS = [f"x{number}" for number in range(31)] + ["sp"]
 FORM = re.compile(r"^load byte register-offset base (x\d+)=0x([0-9a-f]+) index (x\d+)=0x([0-9a-f]+)$")
 RETURNED_FORM = re.compile(r"^load simd unsigned-offset base x\d+=0x10470 imm 0x408$")
@@ -162,7 +165,7 @@ def main():
             failures.append(f"{where}: want one fault-site line, got {lines or result.stderr.splitlines()[-5:]}")
         else:
             (role, pc, far, x18, gx18, source, zero, far_in, rewritten, form, base_is, base_from, window, va, vahole,
-             registers) = LINE.match(lines[0]).groups()
+             registers, stack, room) = LINE.match(lines[0]).groups()
             values = dict(pair.split("=0x", 1) for pair in registers.split(" ") if "=0x" in pair)
             offset = int(pc, 16)
             shape = FORM.match(form)
@@ -179,6 +182,9 @@ def main():
                 problems.append(f"va={va} vahole={vahole}: the address space was not sampled")
             if list(values) != REGISTERS or len(registers.split(" ")) != len(REGISTERS):
                 problems.append(f"regs {registers}")
+            left, size = (int(part) for part in room.split("/")) if stack == "main" else (0, 0)
+            if stack != "main" or not 0 < left < size:
+                problems.append(f"sp-{stack} {room}: want sp on the main stack, above its guard")
             if window != "-":
                 problems.append(f"heap-window {window} without ART")
             if mode in RETURNED_FROM:

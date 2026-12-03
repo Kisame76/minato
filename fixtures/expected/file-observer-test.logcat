@@ -1,0 +1,18 @@
+I/file-observer-test: a.txt: CREATE
+I/file-observer-test: a.txt: OPEN
+I/file-observer-test: a.txt: MODIFY
+I/file-observer-test: a.txt: CLOSE_WRITE
+I/file-observer-test: a.txt: OPEN
+I/file-observer-test: a.txt: MODIFY
+I/file-observer-test: a.txt: CLOSE_WRITE
+I/file-observer-test: a.txt: OPEN
+I/file-observer-test: a.txt: ACCESS
+I/file-observer-test: a.txt: CLOSE_NOWRITE
+I/file-observer-test: a.txt: ATTRIB
+I/file-observer-test: a.txt: MOVED_FROM
+I/file-observer-test: b.txt: MOVED_TO
+I/file-observer-test: d: CREATE|ISDIR
+I/file-observer-test: d: DELETE|ISDIR
+I/file-observer-test: b.txt: DELETE
+I/file-observer-test: (folder): IGNORED
+I/file-observer-test: done

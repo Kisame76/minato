@@ -378,6 +378,8 @@ frameworks_base/core/java/android/app/SharedPreferencesImpl.java
 frameworks_base/core/java/android/app/QueuedWork.java
 frameworks_base/core/java/com/android/internal/util/ExponentiallyBucketedHistogram.java
 frameworks_base/core/java/android/os/FileUtils.java
+# FileObserver, with which apps and their SDKs watch files (over the runtime's inotify, sys_inotify.cpp).
+frameworks_base/core/java/android/os/FileObserver.java
 modules_utils/java/com/android/internal/util/FastXmlSerializer.java
 frameworks_base/core/java/android/os/Looper.java
 frameworks_base/core/java/android/os/Handler.java

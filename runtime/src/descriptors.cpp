@@ -1,6 +1,7 @@
 // The guest's descriptor table (ADR-0027, descriptors.h). Numbers index a vector of entries under one
 // lock; a description's host descriptor is closed outside the lock, when its last handle goes.
 #include "descriptors.h"
+#include "inotify.h"
 #include "watches.h"
 
 #include <fcntl.h>
@@ -101,6 +102,9 @@ void raise_host_limit() {
 
 Description::~Description() {
     if (stream != nullptr) ::closedir(stream);
+    // inotify's IN_CLOSE_WRITE or IN_CLOSE_NOWRITE (and an unlinked file's IN_DELETE_SELF), while the host descriptor
+    // still tells which file it was.
+    if (kind_ == Kind::file && (notify_origin || inotify::active())) inotify::closed(*this);
     ::close(host_);
     if (const int watch = write_watch_.load(std::memory_order_relaxed)) watches::writer_closed(watch);
 }

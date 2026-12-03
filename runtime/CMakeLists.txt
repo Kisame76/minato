@@ -10,7 +10,7 @@ set(apkrt_syscall_sources src/syscalls.cpp src/sys_files.cpp src/descriptors.cpp
   src/proc.cpp src/sys_cpu.cpp src/properties.cpp src/sys_sockets.cpp src/sys_memfd.cpp src/hardware_buffers.cpp
   src/netlink.cpp src/cameras.cpp
   src/video_decoders.cpp src/media_players.cpp src/watches.cpp src/sensor_syscalls.cpp src/location_syscalls.cpp
-  src/battery.cpp src/network.cpp src/audio_decode.cpp src/audio_codec.cpp src/audio_encode.cpp)
+  src/battery.cpp src/network.cpp src/audio_decode.cpp src/audio_codec.cpp src/audio_encode.cpp src/sys_inotify.cpp)
 add_library(apkrt STATIC src/apkrt.cpp src/guest_tls.c src/loader.cpp src/linker.cpp src/dl.cpp src/program.cpp
   src/environment.cpp src/vfs.cpp src/sensor_hub.cpp src/location_hub.cpp src/hwcap.cpp src/dns_proxy.cpp
   src/stall_watchdog.cpp src/crash_report.cpp src/memory_watermark.cpp src/monitor_probe.cpp src/network_probe.cpp
@@ -293,6 +293,13 @@ if(APK_HOST_BUILD)
   target_link_libraries(events_test PRIVATE apkrt apk_defaults apk_testing)
   add_test(NAME runtime.events COMMAND events_test)
   set_tests_properties(runtime.events PROPERTIES TIMEOUT 60)
+
+  # inotify and the events of the app's own file operations (sys_inotify.cpp).
+  add_executable(inotify_test tests/inotify_test.cpp)
+  target_include_directories(inotify_test PRIVATE src)
+  target_link_libraries(inotify_test PRIVATE apkrt apk_defaults apk_testing)
+  add_test(NAME runtime.inotify COMMAND inotify_test)
+  set_tests_properties(runtime.inotify PROPERTIES TIMEOUT 60)
 
   add_executable(apk-run tools/apk_run.cpp)
   target_link_libraries(apk-run PRIVATE apkrt apk_defaults)

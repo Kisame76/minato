@@ -853,6 +853,7 @@ std::optional<std::string> descriptor_target(int fd) {
     if (description->kind() == Kind::eventfd) return "anon_inode:[eventfd]";
     if (description->kind() == Kind::timerfd) return "anon_inode:[timerfd]";
     if (description->kind() == Kind::epoll) return "anon_inode:[eventpoll]";
+    if (description->kind() == Kind::inotify) return "anon_inode:inotify";  // no brackets, as Linux names it
     struct stat status{};
     if (::fstat(description->host(), &status) != 0) return std::nullopt;
     if (description->kind() == Kind::channel || S_ISSOCK(status.st_mode)) {

@@ -168,6 +168,24 @@ void note_heap_window(const std::uint64_t *base, const std::uint64_t *size) {
 }
 
 namespace {
+std::atomic<std::uint64_t> noted_stack_low{0};
+std::atomic<std::uint64_t> noted_stack_high{0};
+std::atomic<std::uint64_t> noted_stack_guard{0};
+}  // namespace
+
+void note_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t guard) {
+    noted_stack_low.store(low, std::memory_order_relaxed);
+    noted_stack_guard.store(guard, std::memory_order_relaxed);
+    noted_stack_high.store(high, std::memory_order_release);
+}
+
+void main_stack(std::uint64_t &low, std::uint64_t &high, std::uint64_t &guard) {
+    high = noted_stack_high.load(std::memory_order_acquire);
+    low = noted_stack_low.load(std::memory_order_relaxed);
+    guard = noted_stack_guard.load(std::memory_order_relaxed);
+}
+
+namespace {
 
 /// One kept return. `sequence` is the return's number + 1 once the other fields hold it, 0 while they are written.
 struct KeptReturn {
@@ -547,6 +565,37 @@ void append_offset(char *out, std::size_t cap, std::size_t &at, std::uint64_t ad
     append_hex(out, cap, at, address - module.base);
 }
 
+/// " <name> <bytes>/<usable>": the bytes from `floor` (the guard's top) up to `sp`, "-<bytes>" below it, of `usable`.
+void append_stack_room(char *out, std::size_t cap, std::size_t &at, const char *name, std::uint64_t sp,
+                       std::uint64_t floor, std::uint64_t usable) {
+    append(out, cap, at, name);
+    if (sp < floor) {
+        append(out, cap, at, "-");
+        append_decimal(out, cap, at, static_cast<unsigned long>(floor - sp));
+    } else {
+        append_decimal(out, cap, at, static_cast<unsigned long>(sp - floor));
+    }
+    append(out, cap, at, "/");
+    append_decimal(out, cap, at, static_cast<unsigned long>(usable));
+}
+
+/// The stack sp is on (write_fault_site_line): the main stack with its guard, else the thread's bionic stack, whose
+/// range starts with its guard.
+void append_stack(char *out, std::size_t cap, std::size_t &at, const FaultSite &site) {
+    const std::uint64_t sp = site.sp;
+    if (site.main_stack_high > site.main_stack_low && sp + site.main_stack_guard >= site.main_stack_low &&
+        sp < site.main_stack_high) {
+        append_stack_room(out, cap, at, " sp-main ", sp, site.main_stack_low,
+                          site.main_stack_high - site.main_stack_low);
+    } else if (site.thread_stack_base != 0 && site.thread_stack_size > site.thread_stack_guard &&
+               sp >= site.thread_stack_base && sp - site.thread_stack_base < site.thread_stack_size) {
+        append_stack_room(out, cap, at, " sp-thread ", sp, site.thread_stack_base + site.thread_stack_guard,
+                          site.thread_stack_size - site.thread_stack_guard);
+    } else {
+        append(out, cap, at, " sp-stack none");
+    }
+}
+
 }  // namespace
 
 const char *library_role(string_view soname) {
@@ -654,6 +703,7 @@ void write_fault_site_line(int fd, const FaultSite &site) {
     }
     append(line, cap, at, " sp=0x");
     append_hex(line, cap, at, site.sp);
+    append_stack(line, cap, at, site);
     append(line, cap, at, "\n");
     static_cast<void>(::write(fd, line, at));
 }
@@ -760,6 +810,43 @@ void write_abort_site_line(int fd, const AbortSite &site) {
     }
     append(line, cap, at, "\n");
     static_cast<void>(::write(fd, line, at));
+}
+
+namespace {
+
+/// bionic's pthread_internal_t up to the end of its attr (libc/bionic/pthread_internal.h, pthread_attr_t of
+/// libc/include/bits/pthread_types.h): what the fault path reads of the faulting thread.
+struct BionicThreadHead {
+    std::uint64_t next;
+    std::uint64_t prev;
+    std::int32_t tid;
+    std::uint32_t cached_pid;  // cached_pid_ : 31, vforked_ : 1
+    std::uint32_t attr_flags;
+    std::uint32_t attr_padding;
+    std::uint64_t stack_base;  // the thread mapping's start: its guard_size bytes are the guard
+    std::uint64_t stack_size;  // up to the thread's static TLS
+    std::uint64_t guard_size;
+};
+static_assert(offsetof(BionicThreadHead, stack_base) == 32 && offsetof(BionicThreadHead, guard_size) == 48);
+
+constexpr std::uint64_t tls_slot_thread_id = 1;  // bionic's TLS_SLOT_THREAD_ID on arm64 (platform/bionic/tls_defines.h)
+
+}  // namespace
+
+bool guest_thread_stack(std::uint64_t thread_pointer, std::uint64_t &base, std::uint64_t &size, std::uint64_t &guard) {
+    base = size = guard = 0;
+    std::uint64_t thread = 0;
+    BionicThreadHead head{};
+    if (thread_pointer == 0 ||
+        !read_guest(thread_pointer + tls_slot_thread_id * sizeof(std::uint64_t), &thread, sizeof thread) ||
+        thread == 0 || !read_guest(thread, &head, sizeof head) || head.stack_base == 0 ||
+        head.stack_size <= head.guard_size) {
+        return false;
+    }
+    base = head.stack_base;
+    size = head.stack_size;
+    guard = head.guard_size;
+    return true;
 }
 
 }  // namespace apkrt::crash

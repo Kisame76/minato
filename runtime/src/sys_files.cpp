@@ -5,6 +5,7 @@
 #include "channels.h"
 #include "descriptors.h"
 #include "identity.h"
+#include "inotify.h"
 #include "memfd.h"
 #include "proc.h"
 #include "sockets.h"
@@ -842,6 +843,108 @@ private:
     long error_ = 0;
 };
 
+// --- inotify's events (inotify.h) ------------------------------------------------------------------------------
+// While a watch exists, the calls below raise the events Linux's fsnotify raises for them, after the host call
+// succeeded: on the file or folder itself and, with its name, on the folder that holds it.
+
+/// The folder that holds a path argument's last component, and that name, as an event names them; no folder for a
+/// mounted file, which no guest folder holds, and for "." or "..".
+struct NotifyFolder {
+    std::optional<inotify::Node> node;
+    std::string name;
+};
+
+NotifyFolder notify_folder(const LastFolder &folder) {
+    struct stat status;
+    if (folder.error() != 0 || folder.descriptor() == AT_FDCWD || folder.name() == "." || folder.name() == ".." ||
+        ::fstat(folder.descriptor(), &status) != 0) {
+        return {};
+    }
+    return {inotify::node_of(status), folder.name()};
+}
+
+NotifyFolder notify_folder(const HostPath &host) {
+    if (host.directory == AT_FDCWD) return {};
+    const LastFolder folder(host);
+    return notify_folder(folder);
+}
+
+/// What a path argument names, followed or not, for the events of an operation on it.
+struct NotifyTarget {
+    std::optional<inotify::Node> self;
+    nlink_t links = 0;
+    NotifyFolder folder;
+};
+
+NotifyTarget notify_target(const HostPath &host, bool follow) {
+    NotifyTarget target;
+    if (!inotify::active()) return target;
+    if (const auto entry = entry_at(host, follow)) {
+        target.self = inotify::node_of(*entry);
+        target.links = entry->st_nlink;
+    }
+    target.folder = notify_folder(host);
+    return target;
+}
+
+/// An event on what a path argument names, and on its folder with its name.
+void notify_at(std::uint32_t mask, const HostPath &host, bool follow) {
+    if (!inotify::active()) return;
+    const auto target = notify_target(host, follow);
+    if (target.self) inotify::notify(mask, target.self, target.folder.node, target.folder.name);
+}
+
+/// The end of a name that was removed or replaced (vfs_unlink, vfs_rmdir, a rename's target): the file or folder is
+/// gone when that was its last link and no description of it is open, else at its last close (inotify::closed).
+void notify_unlinked(const NotifyTarget &target) {
+    if (!target.self) return;
+    if ((target.self->directory || target.links <= 1) && !inotify::open_now(*target.self)) inotify::gone(*target.self);
+}
+
+/// The events of an open (do_open, vfs_open): IN_CREATE in the folder when the open made the file, IN_MODIFY when it
+/// truncated one (handle_truncate), then IN_OPEN; and what the events of the open file need, kept in `file`. An
+/// O_PATH descriptor has none (fsnotify_file).
+void notify_opened(Description &file, const HostPath &host, int flags, bool existed) {
+    if (!inotify::active()) return;
+    if ((flags & linux_open::path) != 0) return inotify::opened_quietly(file);
+    struct stat status;
+    if (::fstat(file.host(), &status) != 0) return;
+    const auto self = inotify::node_of(status);
+    const auto folder = notify_folder(host);
+    inotify::opened(file, self, folder.node, folder.name, (flags & linux_open::access_mode) != O_RDONLY);
+    if (!existed && (flags & linux_open::create) != 0) {
+        inotify::notify(inotify::in_create, std::nullopt, folder.node, folder.name);
+    } else if ((flags & linux_open::truncate) != 0 && S_ISREG(status.st_mode)) {
+        inotify::notify(inotify::in_modify, self, folder.node, folder.name);
+    }
+    inotify::notify(inotify::in_open, self, folder.node, folder.name);
+}
+
+/// The events of a rename (vfs_rename's fsnotify_move): IN_MOVED_FROM and IN_MOVED_TO with one cookie in the two
+/// folders, IN_ATTRIB on a replaced file, IN_MOVE_SELF on what moved; for RENAME_EXCHANGE the same the other way;
+/// then the end of a replaced file whose last link that was.
+void notify_renamed(const NotifyTarget &source, const NotifyTarget &replaced, bool exchange) {
+    if (!source.self) return;
+    if (replaced.self && replaced.self->device == source.self->device && replaced.self->inode == source.self->inode) {
+        return;  // two names of one file: vfs_rename does nothing
+    }
+    const auto move = [](const NotifyTarget &moved, const NotifyFolder &from, const NotifyFolder &to) {
+        const std::uint32_t directory = moved.self->directory ? inotify::in_isdir : 0;
+        const std::uint32_t cookie = inotify::next_cookie();
+        inotify::notify(inotify::in_moved_from | directory, std::nullopt, from.node, from.name, cookie);
+        inotify::notify(inotify::in_moved_to | directory, std::nullopt, to.node, to.name, cookie);
+    };
+    move(source, source.folder, replaced.folder);
+    if (replaced.self && !exchange) inotify::notify(inotify::in_attrib, replaced.self, std::nullopt, {});
+    inotify::notify(inotify::in_move_self, source.self, std::nullopt, {});
+    if (exchange && replaced.self) {
+        move(replaced, replaced.folder, source.folder);
+        inotify::notify(inotify::in_move_self, replaced.self, std::nullopt, {});
+    } else {
+        notify_unlinked(replaced);
+    }
+}
+
 /// may_create's and may_delete's check (fs/namei.c): write and search permission on the entry's folder, EACCES
 /// without, as Android 15 answers in the app's code folder (symlink, mkdir, create, rename and unlink there). A folder
 /// that is not there is the host call's to answer.
@@ -1022,7 +1125,8 @@ long sys_openat(int directory, std::uint64_t path, int flags, int mode) {
     // A file that is there needs write permission to be written or truncated (O_PATH only names it), and on a read-only
     // partition answers EROFS first, a folder EISDIR first, the host's; one that is not there needs its folder to be
     // created in (may_o_create), EROFS first there too once the folder is there.
-    if (const auto entry = entry_at(host, true)) {
+    const auto entry = entry_at(host, true);
+    if (entry) {
         const bool writes = (flags & linux_open::access_mode) != O_RDONLY || (flags & linux_open::truncate) != 0;
         const bool exclusive = (flags & linux_open::create) != 0 && (flags & linux_open::exclusive) != 0;
         if (writes && !exclusive && !(flags & linux_open::path)) {
@@ -1068,6 +1172,11 @@ long sys_openat(int directory, std::uint64_t path, int flags, int mode) {
         if (const auto description = descriptors::get(static_cast<int>(number))) {
             description->hides_runtime_folder = app_data;
             if (sysfs) description->written_path = host.guest;
+        }
+    }
+    if (number >= 0 && inotify::active()) {
+        if (const auto description = descriptors::get(static_cast<int>(number))) {
+            notify_opened(*description, host, flags, entry.has_value());
         }
     }
     return number;
@@ -1208,7 +1317,13 @@ long sys_mkdirat(int directory, std::uint64_t path, int mode) {
         if (const long refused = may_change_entries(host)) return refused;
     }
     if (folder.error() != 0) return folder.error();
-    return result_or_error(::mkdirat(folder.descriptor(), folder.name().c_str(), static_cast<mode_t>(mode & 07777)));
+    const long result =
+        result_or_error(::mkdirat(folder.descriptor(), folder.name().c_str(), static_cast<mode_t>(mode & 07777)));
+    if (result == 0 && inotify::active()) {  // fsnotify_mkdir
+        const auto place = notify_folder(folder);
+        inotify::notify(inotify::in_create | inotify::in_isdir, std::nullopt, place.node, place.name);
+    }
+    return result;
 }
 
 long sys_unlinkat(int directory, std::uint64_t path, int flags) {
@@ -1221,8 +1336,16 @@ long sys_unlinkat(int directory, std::uint64_t path, int flags) {
         if (is_mounted_itself(host.guest)) return -linux_errno::eacces;
         if (const long refused = may_change_entries(host)) return refused;
     }
+    const auto removed = notify_target(host, false);  // what the name names, while a watch exists
     if (::unlinkat(host.directory, host.path.c_str(),
                    (remove_directory ? AT_REMOVEDIR : 0) | beneath(host, AT_RESOLVE_BENEATH)) == 0) {
+        if (removed.self) {
+            // vfs_unlink's fsnotify_link_count, on the file's own watches only, then the folder's IN_DELETE.
+            if (!remove_directory) inotify::notify(inotify::in_attrib, removed.self, std::nullopt, {});
+            inotify::notify(inotify::in_delete | (removed.self->directory ? inotify::in_isdir : 0), std::nullopt,
+                            removed.folder.node, removed.folder.name);
+            notify_unlinked(removed);
+        }
         return 0;
     }
     const int error = errno;
@@ -1259,8 +1382,11 @@ long sys_renameat2(int old_directory, std::uint64_t old_path, int new_directory,
     }
     const unsigned host_flags = ((flags & rename_noreplace) ? RENAME_EXCL : (flags & rename_exchange) ? RENAME_SWAP : 0) |
                                 RENAME_RESOLVE_BENEATH;
-    return result_or_error(
+    const auto source = notify_target(from, false), replaced = notify_target(to, false);  // while a watch exists
+    const long result = result_or_error(
         ::renameatx_np(from.directory, from.path.c_str(), to.directory, to.path.c_str(), host_flags));
+    if (result == 0) notify_renamed(source, replaced, (flags & rename_exchange) != 0);
+    return result;
 }
 
 /// Android 15 refuses an app's hard links with EACCES, its own files' too (data, cache and external storage on the
@@ -1292,7 +1418,13 @@ long sys_symlinkat(std::uint64_t target, int directory, std::uint64_t path) {
     // The link keeps the guest's text; readlink gives it back unchanged. Where it leads, the host follows only below
     // the mount it lies in (ADR-0052).
     if (folder.error() != 0) return folder.error();
-    return result_or_error(::symlinkat(as_pointer<const char>(target), folder.descriptor(), folder.name().c_str()));
+    const long result =
+        result_or_error(::symlinkat(as_pointer<const char>(target), folder.descriptor(), folder.name().c_str()));
+    if (result == 0 && inotify::active()) {  // fsnotify_create
+        const auto place = notify_folder(folder);
+        inotify::notify(inotify::in_create, std::nullopt, place.node, place.name);
+    }
+    return result;
 }
 
 long sys_readlinkat(int directory, std::uint64_t path, std::uint64_t buffer, std::int64_t size) {
@@ -1322,8 +1454,10 @@ long sys_fchmodat(int directory, std::uint64_t path, int mode) {
         if (read_only(host.guest)) return -linux_errno::erofs;
         if (const long refused = may_set_attributes(object->first)) return refused;
     }
-    return result_or_error(::fchmodat(host.directory, host.path.c_str(), static_cast<mode_t>(mode & 07777),
-                                      beneath(host, AT_RESOLVE_BENEATH)));
+    const long result = result_or_error(::fchmodat(host.directory, host.path.c_str(), static_cast<mode_t>(mode & 07777),
+                                                   beneath(host, AT_RESOLVE_BENEATH)));
+    if (result == 0) notify_at(inotify::in_attrib, host, true);  // fsnotify_change
+    return result;
 }
 
 namespace {
@@ -1340,6 +1474,13 @@ long chown_answer(const Owner &file, std::uint32_t owner, std::uint32_t group) {
     return 0;
 }
 
+/// Whether a chown that was allowed changes an attribute for fsnotify_change: an owner or a group given (chown_common
+/// sets ATTR_UID or ATTR_GID only then), even when it is the one the file has.
+bool chown_sets(std::uint32_t owner, std::uint32_t group) {
+    constexpr std::uint32_t unchanged = ~std::uint32_t{0};
+    return owner != unchanged || group != unchanged;
+}
+
 }  // namespace
 
 long sys_fchownat(int directory, std::uint64_t path, std::uint32_t owner, std::uint32_t group, int flags) {
@@ -1349,7 +1490,9 @@ long sys_fchownat(int directory, std::uint64_t path, std::uint32_t owner, std::u
     const auto object = touched(host, follow);
     if (!object) return entry_at(host, follow) ? -linux_errno::eacces : -to_linux_errno(errno);
     if (read_only(host.guest)) return -linux_errno::erofs;  // do_fchownat's mnt_want_write
-    return chown_answer(object->first, owner, group);
+    const long result = chown_answer(object->first, owner, group);
+    if (result == 0 && chown_sets(owner, group)) notify_at(inotify::in_attrib, host, follow);
+    return result;
 }
 
 long sys_truncate(std::uint64_t path, std::int64_t length) {
@@ -1367,6 +1510,7 @@ long sys_truncate(std::uint64_t path, std::int64_t length) {
     if (descriptor < 0) return -to_linux_errno(errno);
     const long result = result_or_error(::ftruncate(descriptor, length));
     ::close(descriptor);
+    if (result == 0) notify_at(inotify::in_modify, host, true);  // fsnotify_change for ATTR_SIZE
     return result;
 }
 
@@ -1392,6 +1536,14 @@ long sys_utimensat(int directory, std::uint64_t path, std::uint64_t times, int f
         if (now && (granted(status.st_mode, owner) & 02) != 0) return 0L;
         return may_set_attributes(owner);
     };
+    // inotify's event (fsnotify_change): both times IN_ATTRIB, the access time alone IN_ACCESS, the modification
+    // time alone IN_MODIFY.
+    const bool access_time = pointer == nullptr || host_times[0].tv_nsec != UTIME_OMIT;
+    const bool modification_time = pointer == nullptr || host_times[1].tv_nsec != UTIME_OMIT;
+    const std::uint32_t event = access_time && modification_time ? inotify::in_attrib
+                                : access_time                   ? inotify::in_access
+                                : modification_time             ? inotify::in_modify
+                                                                : 0;
     if (path == 0) {  // Linux allows a NULL path: the descriptor's own file
         const auto description = descriptors::get(directory);
         if (!description) return -linux_errno::ebadf;
@@ -1400,16 +1552,21 @@ long sys_utimensat(int directory, std::uint64_t path, std::uint64_t times, int f
             if (!omitted && read_only(*description)) return -linux_errno::erofs;  // vfs_utimes' mnt_want_write
             if (const long answer = refused(owner_of(*description), status)) return answer;
         }
-        return result_or_error(::futimens(description->host(), pointer));
+        const long result = result_or_error(::futimens(description->host(), pointer));
+        if (result == 0 && event != 0) inotify::notify_open_file(event, *description);
+        return result;
     }
     const auto host = resolve(directory, path);
     if (host.error != 0) return host.error;
-    if (const auto object = touched(host, (flags & linux_at_symlink_nofollow) == 0)) {  // ENOENT first, the host's
+    const bool follow = (flags & linux_at_symlink_nofollow) == 0;
+    if (const auto object = touched(host, follow)) {  // ENOENT first, the host's
         if (!omitted && read_only(host.guest)) return -linux_errno::erofs;
         if (const long answer = refused(object->first, object->second)) return answer;
     }
-    return result_or_error(::utimensat(host.directory, host.path.c_str(), pointer,
-                                       host_at_flags(flags) | beneath(host, AT_RESOLVE_BENEATH)));
+    const long result = result_or_error(::utimensat(host.directory, host.path.c_str(), pointer,
+                                                    host_at_flags(flags) | beneath(host, AT_RESOLVE_BENEATH)));
+    if (result == 0 && event != 0) notify_at(event, host, follow);
+    return result;
 }
 
 long sys_getcwd(std::uint64_t buffer, std::uint64_t size) {
@@ -1491,7 +1648,10 @@ long sys_lseek(int fd, std::int64_t offset, int whence) {
 long sys_getdents64(int fd, std::uint64_t buffer, std::uint64_t size) {
     const auto description = descriptors::get(fd);
     if (!description) return -linux_errno::ebadf;
-    return get_directory_entries(*description, buffer, size);
+    const long result = get_directory_entries(*description, buffer, size);
+    // iterate_dir's fsnotify_access, also for a call that found no entry or no room for one.
+    if (result >= 0 || result == -linux_errno::einval) inotify::notify_open_file(inotify::in_access, *description);
+    return result;
 }
 
 long sys_dup(int fd) {
@@ -1663,9 +1823,9 @@ long transfer(descriptors::Description &description, bool writing, Buffers buffe
 }
 
 /// read, write, readv and writev on the guest's `fd`: `plain` makes the host call as it is on a
-/// description that cannot block.
+/// description that cannot block. `notifies` false leaves out inotify's event (sendfile's own comes at its end).
 template <typename Plain>
-long read_or_write(int fd, bool writing, const iovec *vectors, int count, Plain plain) {
+long read_or_write(int fd, bool writing, const iovec *vectors, int count, Plain plain, bool notifies = true) {
     const auto description = descriptors::get(fd);
     if (!description) return -linux_errno::ebadf;
     // An epoll has no read or write, and a channel only its private syscalls (channels.h), but for the reads of a
@@ -1674,7 +1834,10 @@ long read_or_write(int fd, bool writing, const iovec *vectors, int count, Plain 
         (description->kind() == Description::Kind::channel && (writing || !channels::reads_records(*description)))) {
         return -linux_errno::einval;
     }
+    // An inotify instance is open for reading only (vfs_write's EBADF), and reads whole events.
+    if (description->kind() == Description::Kind::inotify && writing) return -linux_errno::ebadf;
     if (count == 0) return 0;  // Linux moves nothing; Darwin answers EINVAL for no vectors
+    if (description->kind() == Description::Kind::inotify) return inotify::read(*description, vectors, count);
     if (writing) {
         if (auto *file = memfd::as_file(*description)) return memfd::write(*file, vectors, count, -1);
         if (const auto renamed = proc::write_comm(*description, vectors, count)) return *renamed;  // a thread's comm
@@ -1685,6 +1848,10 @@ long read_or_write(int fd, bool writing, const iovec *vectors, int count, Plain 
     if (!description->can_block()) {
         const long moved = result_or_error(plain(description->host()));
         if (!writing && moved > 0) note_stream_read(*description, static_cast<std::uint64_t>(moved));
+        // vfs_read's fsnotify_access and vfs_write's fsnotify_modify, for what moved.
+        if (moved > 0 && notifies) {
+            inotify::notify_open_file(writing ? inotify::in_modify : inotify::in_access, *description);
+        }
         return moved;
     }
     if (sockets::takes_messages(*description)) return sockets::transfer_message(*description, writing, vectors, count);
@@ -1731,6 +1898,7 @@ long sys_pread64(int fd, std::uint64_t buffer, std::uint64_t size, std::int64_t 
             const auto bytes = static_cast<std::uint64_t>(moved);
             note_positional_read(description, static_cast<std::uint64_t>(offset) + bytes, bytes);
         }
+        if (moved > 0) inotify::notify_open_file(inotify::in_access, description);
         return moved;
     });
 }
@@ -1738,8 +1906,10 @@ long sys_pread64(int fd, std::uint64_t buffer, std::uint64_t size, std::int64_t 
 long sys_pwrite64(int fd, std::uint64_t buffer, std::uint64_t size, std::int64_t offset) {
     const iovec one{as_pointer<void>(buffer), size};
     if (const auto sealed = memfd_pwrite(fd, &one, 1, offset)) return *sealed;
-    return with_host(fd, [&](int host) {
-        return result_or_error(::pwrite(host, as_pointer<const void>(buffer), size, offset));
+    return with_description(fd, [&](Description &description) {
+        const long moved = result_or_error(::pwrite(description.host(), as_pointer<const void>(buffer), size, offset));
+        if (moved > 0) inotify::notify_open_file(inotify::in_modify, description);
+        return moved;
     });
 }
 
@@ -1751,14 +1921,18 @@ long sys_preadv(int fd, std::uint64_t vectors, int count, std::int64_t offset) {
             const auto bytes = static_cast<std::uint64_t>(moved);
             note_positional_read(description, static_cast<std::uint64_t>(offset) + bytes, bytes);
         }
+        if (moved > 0) inotify::notify_open_file(inotify::in_access, description);
         return moved;
     });
 }
 
 long sys_pwritev(int fd, std::uint64_t vectors, int count, std::int64_t offset) {
     if (const auto sealed = memfd_pwrite(fd, as_pointer<const iovec>(vectors), count, offset)) return *sealed;
-    return with_host(fd, [&](int host) {
-        return result_or_error(::pwritev(host, as_pointer<const iovec>(vectors), count, offset));
+    return with_description(fd, [&](Description &description) {
+        const long moved =
+            result_or_error(::pwritev(description.host(), as_pointer<const iovec>(vectors), count, offset));
+        if (moved > 0) inotify::notify_open_file(inotify::in_modify, description);
+        return moved;
     });
 }
 
@@ -1804,8 +1978,9 @@ long sys_sendfile(int out, int in, std::uint64_t offset, std::uint64_t count) {
             if (got < 0) failure = -to_linux_errno(errno);
             break;
         }
-        const long written =
-            sys_write(out, reinterpret_cast<std::uint64_t>(buffer.data()), static_cast<std::uint64_t>(got));
+        const iovec chunk{buffer.data(), static_cast<std::size_t>(got)};
+        const long written = read_or_write(
+            out, true, &chunk, 1, [&](int host) { return ::write(host, chunk.iov_base, chunk.iov_len); }, false);
         if (written < 0) {
             failure = written;
             break;
@@ -1815,6 +1990,10 @@ long sys_sendfile(int out, int in, std::uint64_t offset, std::uint64_t count) {
     }
     const std::int64_t end = position + static_cast<std::int64_t>(moved);
     if (moved > 0 && offset == 0) ::lseek(input->host(), end, SEEK_SET);
+    if (moved > 0) {  // do_sendfile's fsnotify_access and fsnotify_modify, once for the whole call
+        inotify::notify_open_file(inotify::in_access, *input);
+        inotify::notify_open_file(inotify::in_modify, *output);
+    }
     if (offset != 0) {
         const std::int64_t answer = moved > 0 ? end : position;
         if (!memory::copy_checked(offset, reinterpret_cast<std::uint64_t>(&answer), sizeof answer)) {
@@ -1831,7 +2010,9 @@ long sys_fchmod(int fd, int mode) {
     if (memfd::as_file(*description) != nullptr) return -linux_errno::eacces;
     if (read_only(*description)) return -linux_errno::erofs;  // chmod_common's mnt_want_write
     if (const long refused = may_set_attributes(owner_of(*description))) return refused;
-    return result_or_error(::fchmod(description->host(), static_cast<mode_t>(mode & 07777)));
+    const long result = result_or_error(::fchmod(description->host(), static_cast<mode_t>(mode & 07777)));
+    if (result == 0) inotify::notify_open_file(inotify::in_attrib, *description);  // fsnotify_change
+    return result;
 }
 
 long sys_fchown(int fd, std::uint32_t owner, std::uint32_t group) {
@@ -1839,14 +2020,19 @@ long sys_fchown(int fd, std::uint32_t owner, std::uint32_t group) {
     if (!description) return -linux_errno::ebadf;
     if (memfd::as_file(*description) != nullptr) return -linux_errno::eacces;  // as sys_fchmod's
     if (read_only(*description)) return -linux_errno::erofs;  // vfs_fchown's mnt_want_write_file
-    return chown_answer(owner_of(*description), owner, group);
+    const long result = chown_answer(owner_of(*description), owner, group);
+    if (result == 0 && chown_sets(owner, group)) inotify::notify_open_file(inotify::in_attrib, *description);
+    return result;
 }
 
 long sys_ftruncate(int fd, std::int64_t length) {
-    if (const auto description = descriptors::get(fd)) {
-        if (auto *file = memfd::as_file(*description)) return memfd::truncate(*file, length);
-    }
-    return with_file(fd, [&](int host) { return result_or_error(::ftruncate(host, length)); });
+    const auto description = descriptors::get(fd);
+    if (!description) return -linux_errno::ebadf;
+    if (auto *file = memfd::as_file(*description)) return memfd::truncate(*file, length);
+    if (description->kind() != Description::Kind::file) return -linux_errno::einval;  // as with_file answers
+    const long result = result_or_error(::ftruncate(description->host(), length));
+    if (result == 0) inotify::notify_open_file(inotify::in_modify, *description);  // fsnotify_change for ATTR_SIZE
+    return result;
 }
 
 namespace {
@@ -1943,7 +2129,9 @@ long sys_fallocate(int fd, int mode, std::int64_t offset, std::int64_t length) {
     if (auto *file = memfd::as_file(*description)) {
         return memfd::fallocate(*file, (mode & linux_falloc::punch_hole) != 0, offset + length, run);
     }
-    return run();
+    const long result = run();
+    if (result == 0) inotify::notify_open_file(inotify::in_modify, *description);  // vfs_fallocate's fsnotify_modify
+    return result;
 }
 
 long sys_fsync(int fd) {
@@ -2021,6 +2209,11 @@ long sys_ioctl(int fd, std::uint32_t request, std::uint64_t argument) {
         case tiocgwinsz:  // struct winsize: four unsigned shorts on both systems
             return result_or_error(::ioctl(host, TIOCGWINSZ, as_pointer<winsize>(argument)));
         case fionread:
+            // An inotify instance gives the bytes of its queued events (inotify_ioctl).
+            if (description->kind() == Description::Kind::inotify) {
+                *as_pointer<int>(argument) = static_cast<int>(inotify::queued_bytes(*description));
+                return 0;
+            }
             // Linux answers it for regular files and for what implements it, not an eventfd or an epoll.
             if (description->kind() != Description::Kind::file) return -linux_errno::enotty;
             return result_or_error(::ioctl(host, FIONREAD, as_pointer<int>(argument)));
@@ -2038,6 +2231,20 @@ long sys_ioctl(int fd, std::uint32_t request, std::uint64_t argument) {
             return -linux_errno::enotty;
         }
     }
+}
+
+/// inotify_add_watch: inotify's own checks first, then the path (inotify_find_inode), followed unless IN_DONT_FOLLOW,
+/// IN_ONLYDIR's ENOTDIR in the lookup, then read permission on what it names (EACCES), then the watch (inotify.h). A
+/// link of the guest's own (vfs::link_target) is always followed: it has no node of its own on the host.
+long sys_inotify_add_watch(int fd, std::uint64_t path, std::uint32_t mask) {
+    if (const long refused = inotify::check_add(fd, mask)) return refused;
+    const auto host = resolve(linux_at_fdcwd, path);
+    if (host.error != 0) return host.error;
+    const auto entry = entry_at(host, (mask & inotify::in_dont_follow) == 0);
+    if (!entry) return -to_linux_errno(errno);
+    if ((mask & inotify::in_onlydir) != 0 && !S_ISDIR(entry->st_mode)) return -linux_errno::enotdir;
+    if ((granted(entry->st_mode, owner_at(host)) & 04) == 0) return -linux_errno::eacces;
+    return inotify::add_watch(fd, inotify::node_of(*entry), mask);
 }
 
 namespace {
