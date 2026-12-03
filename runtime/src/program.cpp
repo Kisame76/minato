@@ -86,12 +86,13 @@ void *program_thread(void *argument) {
         static_cast<void>(::write(STDERR_FILENO, message.data(), message.size()));
         apkrt::process::exit(127);
     }
-    static apkrt::threads::GuestThread first;
-    first.tid = ::getpid();  // on Linux the first thread's ID is the process ID
-    apkrt::threads::add(first);
     // Linux's exec gives the main thread the program file's name as its comm, at most 15 characters (TASK_COMM_LEN),
     // which prctl(PR_GET_NAME) reads as /proc/self/status's Name does, until the program names the thread itself.
     const std::string &program = static_cast<Start *>(argument)->name;
+    static apkrt::threads::GuestThread first;
+    first.tid = ::getpid();  // on Linux the first thread's ID is the process ID
+    program.copy(first.comm.data(), first.comm.size() - 1);
+    apkrt::threads::add(first);
     ::pthread_setname_np(program.substr(0, 15).c_str());
     apkrt::proc::set_main_thread(::pthread_self(), program);
     apkrt::threads::run(first, enter_program, argument);

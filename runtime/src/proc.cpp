@@ -258,8 +258,10 @@ std::uint64_t ticks_of(const timeval &time) {
            static_cast<std::uint64_t>(time.tv_usec) / (1'000'000 / ticks_per_second);
 }
 
-/// The name of the main thread, the comm of /proc: 15 characters at most (TASK_COMM_LEN).
+/// The name of the main thread, the comm of /proc: 15 characters at most (TASK_COMM_LEN). Its guest thread's comm
+/// while it lives (threads.h), else its host name, else the program's.
 std::string main_thread_name(State &current) {
+    if (const auto comm = apkrt::threads::comm(::getpid())) return *comm;
     std::string name = current.program;
     if (current.has_main_thread) {
         char own[64] = {};
@@ -269,11 +271,55 @@ std::string main_thread_name(State &current) {
     return name.substr(0, 15);
 }
 
-/// The 52 fields of do_task_stat, for the process as a whole.
-std::string stat_line() {
+/// What /proc/self/task/<tid> shows of one living guest thread: its comm, its state as the letter of Linux's
+/// task_state_array (from its host thread's run state), and its CPU times.
+struct ThreadView {
+    std::string comm;
+    char state = 'R';
+    timeval user{}, system{};
+};
+
+/// Linux's state letter for a Darwin run state: running, stopped, sleeping (a wait), disk sleep (uninterruptible).
+char state_letter(int run_state) {
+    switch (run_state) {
+        case TH_STATE_STOPPED: return 'T';
+        case TH_STATE_WAITING: return 'S';
+        case TH_STATE_UNINTERRUPTIBLE: return 'D';
+        default: return 'R';
+    }
+}
+
+/// The view of the living guest thread `tid`, or nullopt when there is none. Its host thread is asked while the
+/// registry holds the thread, so it cannot end in between.
+std::optional<ThreadView> thread_view(std::int32_t tid) {
+    std::optional<ThreadView> view;
+    apkrt::threads::find(tid, [&](apkrt::threads::GuestThread &thread) {
+        view.emplace();
+        const pthread_t host = thread.signals.host.load();
+        if (host == nullptr) return;  // a clone child that has not started: running, no time yet
+        thread_basic_info_data_t info{};
+        mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+        if (::thread_info(::pthread_mach_thread_np(host), THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info),
+                          &count) != KERN_SUCCESS) {
+            return;
+        }
+        view->state = state_letter(info.run_state);
+        view->user = {info.user_time.seconds, info.user_time.microseconds};
+        view->system = {info.system_time.seconds, info.system_time.microseconds};
+    });
+    if (!view) return std::nullopt;
+    const auto comm = apkrt::threads::comm(tid);
+    if (!comm) return std::nullopt;  // it ended right after
+    view->comm = *comm;
+    return view;
+}
+
+/// The 52 fields of do_task_stat: for the process as a whole, or with `one` for one thread (proc_tid_stat), whose
+/// ID, comm, state and CPU times replace the process's. Its fault counts and start time stay the process's.
+std::string stat_line(const std::optional<std::pair<std::int32_t, ThreadView>> &one = std::nullopt) {
     auto &current = state();
     std::unique_lock lock(current.mutex);
-    const std::string comm = main_thread_name(current);
+    std::string comm = main_thread_name(current);
     const auto stack_start = current.stack_start, start_ticks = current.start_ticks;
     const auto arguments_begin = current.arguments_begin, arguments_end = current.arguments_end;
     const auto environment_begin = current.environment_begin, environment_end = current.environment_end;
@@ -287,12 +333,22 @@ std::string stat_line() {
     long threads = 0;
     apkrt::threads::for_each([&](apkrt::threads::GuestThread &) { ++threads; });
     const auto program = program_ranges();
+    int pid = ::getpid();
+    char state_char = 'R';
+    timeval user = usage.ru_utime, system = usage.ru_stime;
+    if (one) {
+        pid = one->first;
+        comm = one->second.comm;
+        state_char = one->second.state;
+        user = one->second.user;
+        system = one->second.system;
+    }
 
     return std::format(
-        "{} ({}) R {} {} {} 0 -1 4194304 {} 0 {} 0 {} {} 0 0 20 0 {} 0 {} {} {} 18446744073709551615 {} {} {} 0 0 "
+        "{} ({}) {} {} {} {} 0 -1 4194304 {} 0 {} 0 {} {} 0 0 20 0 {} 0 {} {} {} 18446744073709551615 {} {} {} 0 0 "
         "0 0 0 0 0 0 0 17 0 0 0 0 0 0 {} {} {} {} {} {} {} 0\n",
-        ::getpid(), comm, ::getppid(), ::getpgrp(), ::getsid(0), usage.ru_minflt, usage.ru_majflt,
-        ticks_of(usage.ru_utime), ticks_of(usage.ru_stime), std::max(threads, 1L), start_ticks, task.virtual_size,
+        pid, comm, state_char, ::getppid(), ::getpgrp(), ::getsid(0), usage.ru_minflt, usage.ru_majflt,
+        ticks_of(user), ticks_of(system), std::max(threads, 1L), start_ticks, task.virtual_size,
         task.resident_size / page_size(), program.start_code, program.end_code, stack_start, program.start_data,
         program.end_data, program.start_brk, arguments_begin, arguments_end, environment_begin, environment_end);
 }
@@ -372,15 +428,26 @@ std::string signal_set(std::uint64_t set) {
 /// Linux 6.6's proc_pid_status (fs/proc/array.c, task_mem in fs/proc/task_mmu.c), for the process as a whole, in its
 /// order and format: the ids as the guest's syscalls give them, the memory from the task's VM figures (Rss* from
 /// Darwin's internal, external and compressed pages, VmSwap from the compressed ones, as zram is Android's swap),
-/// the signals of the thread whose id is the process's, the online CPUs, and an Android app's other lines.
-std::string status() {
+/// the signals of the thread whose id is the process's, the online CPUs, and an Android app's other lines. With
+/// `one`, one thread's (/proc/self/task/<tid>/status): its comm, state, ID and signals; the rest the process's.
+std::string status(const std::optional<std::pair<std::int32_t, ThreadView>> &one = std::nullopt) {
     auto &current = state();
     std::unique_lock lock(current.mutex);
-    const std::string name = escaped_name(main_thread_name(current));
+    std::string name = escaped_name(main_thread_name(current));
     const auto stack_bytes = current.stack_high - current.stack_low;
     lock.unlock();
 
     const int pid = ::getpid();
+    const int wanted = one ? one->first : pid;  // the thread whose name, state, ID and signals show
+    std::string_view state_text = "R (running)";
+    if (one) {
+        name = escaped_name(one->second.comm);
+        constexpr std::pair<char, std::string_view> states[] = {
+            {'S', "S (sleeping)"}, {'D', "D (disk sleep)"}, {'T', "T (stopped)"}};
+        for (const auto &[letter, text] : states) {
+            if (one->second.state == letter) state_text = text;
+        }
+    }
     // SigPnd is the thread's own pending signals, ShdPnd the process's (signals::pending gives both together; a
     // signal pending in both shows only as the thread's).
     long threads = 0;
@@ -393,7 +460,7 @@ std::string status() {
     bool main_found = false;
     apkrt::threads::for_each([&](apkrt::threads::GuestThread &thread) {
         ++threads;
-        if (thread.tid != pid) return;
+        if (thread.tid != wanted) return;
         main_found = true;
         take_signals(thread.signals);
     });
@@ -424,9 +491,9 @@ std::string status() {
 
     // TracerPid is 0 also while a debugger is attached to the host process for JIT (StikDebug): it is the runtime's
     // helper, not the app's debugger, and the same app on Android has none.
-    std::string text = std::format("Name:\t{}\nUmask:\t{:#04o}\nState:\tR (running)\nTgid:\t{}\nNgid:\t0\nPid:\t{}\n"
+    std::string text = std::format("Name:\t{}\nUmask:\t{:#04o}\nState:\t{}\nTgid:\t{}\nNgid:\t0\nPid:\t{}\n"
                                    "PPid:\t{}\nTracerPid:\t0\n",
-                                   name, process_umask.load(), pid, pid, ::getppid());
+                                   name, process_umask.load(), state_text, pid, wanted, ::getppid());
     // Groups is empty with Linux's trailing space, as getgroups gives the guest no groups: both name the app's gids
     // together or not at all.
     text += std::format("Uid:\t{0}\t{0}\t{0}\t{0}\nGid:\t{0}\t{0}\t{0}\t{0}\nFDSize:\t{1}\nGroups:\t \n", app_uid,
@@ -795,6 +862,53 @@ std::optional<std::string> descriptor_target(int fd) {
     return vfs::guest_path(host_path);
 }
 
+/// A comm file of /proc: reads show the thread's name at the open, as the guest reads it at once; a write renames
+/// the thread (write_comm), when it was opened for writing.
+struct CommFile final : descriptors::Description {
+    CommFile(int host, bool nonblocking, std::int32_t thread, bool can_write)
+        : Description(host, false, false, nonblocking), tid(thread), writable(can_write) {}
+    const std::int32_t tid;
+    const bool writable;
+};
+
+/// An entry under /proc/self/ that is one thread's: "comm" (the main thread's) or task/<tid> and what lies in it,
+/// as its thread ID and the file's name ("" for the directory); nullopt for another entry. The ID is a number as
+/// proc's name_to_int reads it (no sign, no leading zero), not checked against the living threads.
+std::optional<std::pair<std::int32_t, std::string_view>> thread_entry(std::string_view entry) {
+    if (entry == "comm") return std::pair{static_cast<std::int32_t>(::getpid()), entry};
+    constexpr std::string_view task = "task/";
+    if (!entry.starts_with(task)) return std::nullopt;
+    entry.remove_prefix(task.size());
+    const auto slash = entry.find('/');
+    const auto number = entry.substr(0, slash);
+    std::int32_t tid = 0;
+    const auto [end, error] = std::from_chars(number.data(), number.data() + number.size(), tid);
+    if (error != std::errc{} || end != number.data() + number.size() || tid <= 0 || number.starts_with('0')) {
+        return std::nullopt;
+    }
+    return std::pair{tid, slash == std::string_view::npos ? std::string_view{} : entry.substr(slash + 1)};
+}
+
+/// The guest's new descriptor of a file the runtime wrote, `contents`, at its start, or -errno. Every such file is
+/// 0444, also for root, but the comm file of thread `comm_tid` (0 for none), which is 0644 and takes writes.
+long open_written(const std::string &contents, std::string name, int linux_flags, std::int32_t comm_tid) {
+    constexpr int access_mode = 03, nonblock = 04000, directory = 040000, cloexec = 02000000;
+    const int access = linux_flags & access_mode;
+    if (access != 0 && comm_tid == 0) return -sys::linux_errno::eacces;
+    if (linux_flags & directory) return -sys::linux_errno::enotdir;
+    const int host = file_with(contents);
+    if (host < 0) return -sys::to_linux_errno(errno);
+    const bool nonblocking = (linux_flags & nonblock) != 0;
+    std::shared_ptr<descriptors::Description> description;
+    if (comm_tid != 0) {
+        description = std::make_shared<CommFile>(host, nonblocking, comm_tid, access != 0);
+    } else {
+        description = std::make_shared<descriptors::Description>(host, false, false, nonblocking);
+    }
+    description->written_path = std::move(name);
+    return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
+}
+
 }  // namespace
 
 void set_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t start) {
@@ -911,22 +1025,43 @@ std::optional<long> open(std::string_view path, int linux_flags) {
     } else if (path == "/linkerconfig/apex.libraries.config.txt") {
         contents = dl::apex_libraries_config();
     } else if (const auto entry = own_entry(path)) {
+        name = std::format("/proc/{}/{}", ::getpid(), *entry);  // /proc/self is a link to it
+        if (const auto file = thread_entry(*entry)) {
+            // One thread's comm, stat or status (proc_tid_base_stuff; comm is also the process directory's, the
+            // main thread's). A thread that does not live has no directory: ENOENT, as for another file in it.
+            const auto view = thread_view(file->first);
+            const bool comm = file->second == "comm";
+            if (!view || (!comm && file->second != "stat" && file->second != "status")) {
+                return -sys::linux_errno::enoent;
+            }
+            const std::pair<std::int32_t, ThreadView> one{file->first, *view};
+            contents = comm ? view->comm + "\n" : file->second == "stat" ? stat_line(one) : status(one);
+            if (comm) return open_written(*contents, std::move(name), linux_flags, file->first);
+        }
         if (*entry == "stat") contents = stat_line();
         if (*entry == "maps") contents = maps();
         if (*entry == "smaps") contents = smaps();
         if (*entry == "cmdline") contents = cmdline();
         if (*entry == "status") contents = status();
-        name = std::format("/proc/{}/{}", ::getpid(), *entry);  // /proc/self is a link to it
     }
     if (!contents) return std::nullopt;
-    constexpr int access_mode = 03, nonblock = 04000, directory = 040000, cloexec = 02000000;
-    if ((linux_flags & access_mode) != 0) return -sys::linux_errno::eacces;  // 0444, also for root
-    if (linux_flags & directory) return -sys::linux_errno::enotdir;
-    const int host = file_with(*contents);
-    if (host < 0) return -sys::to_linux_errno(errno);
-    auto description = std::make_shared<descriptors::Description>(host, false, false, (linux_flags & nonblock) != 0);
-    description->written_path = std::move(name);
-    return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
+    return open_written(*contents, std::move(name), linux_flags, 0);
+}
+
+std::optional<long> write_comm(descriptors::Description &description, const iovec *vectors, int count) {
+    auto *file = dynamic_cast<CommFile *>(&description);
+    if (file == nullptr) return std::nullopt;
+    if (!file->writable) return -sys::linux_errno::ebadf;
+    // comm_write for each piece, as a write of a file without write_iter goes piece by piece: at most 15 bytes of it
+    // name the thread, and the whole piece counts as written.
+    long written = 0;
+    for (int i = 0; i < count; ++i) {
+        const auto *bytes = static_cast<const char *>(vectors[i].iov_base);
+        const std::string_view name(bytes, std::min<std::size_t>(vectors[i].iov_len, 15));
+        if (!threads::set_comm(file->tid, name)) return written > 0 ? written : -sys::linux_errno::esrch;
+        written += static_cast<long>(vectors[i].iov_len);
+    }
+    return written;
 }
 
 /// What the links exe, cwd and root of /proc/self show: the program's file, the working directory and the root, as
@@ -998,6 +1133,15 @@ std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
         long threads = 0;
         apkrt::threads::for_each([&](apkrt::threads::GuestThread &) { ++threads; });
         return directory(static_cast<std::uint32_t>(2 + std::max(threads, 1L)));  // two plus the guest's threads
+    }
+    if (const auto file = thread_entry(*entry)) {
+        // One thread's (proc_tid_base_stuff): comm 0644, stat and status 0444, and its directory, which counts two
+        // plus its subdirectories (fd, fdinfo, ns, net, attr); nothing for a thread that does not live.
+        if (!apkrt::threads::comm(file->first)) return StatEntry{};
+        if (file->second.empty()) return directory(7);
+        if (file->second == "comm") return StatEntry{Type::regular, 0644, 1};
+        if (file->second == "stat" || file->second == "status") return regular;
+        return StatEntry{};
     }
     if (*entry == "exe" || *entry == "cwd" || *entry == "root") return follow ? std::nullopt : std::optional(link_rwx);
     if (entry->starts_with("fd/")) {

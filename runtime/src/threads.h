@@ -8,8 +8,12 @@
 #include "signals.h"
 #include "syscall_frame.h"
 
+#include <array>
 #include <atomic>
 #include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #include <cstdint>
 
@@ -31,6 +35,10 @@ struct GuestThread {
     void *host_signal_stack = nullptr;  // where the runtime's signal handlers run for this thread
     std::atomic<bool> stopped{false};   // for good, at the program's end (ADR-0028, decision 5)
     std::atomic<int> nice{0};           // setpriority's, kept per thread as Linux keeps it; its creator's at first
+    // Its comm, TASK_COMM_LEN with the terminator: the program's for the first thread (exec), its creator's for a
+    // clone child (copy_process), then what PR_SET_NAME or a write of its /proc comm file sets. Read and set through
+    // comm() and set_comm() once the thread is added, under the registry's lock.
+    std::array<char, 16> comm{};
 };
 static_assert(offsetof(GuestThread, signals) == 0, "syscall_entry.S");
 
@@ -64,6 +72,14 @@ void find(std::int32_t tid, const std::function<void(GuestThread &)> &visit);
 
 /// Calls `visit` with every living guest thread, while none can end.
 void for_each(const std::function<void(GuestThread &)> &visit);
+
+/// The comm of the living guest thread `tid`; nullopt when there is none.
+std::optional<std::string> comm(std::int32_t tid);
+
+/// Sets the comm of the living guest thread `tid` to `name`, cut to 15 characters as Linux's set_task_comm cuts it,
+/// and the host thread's name too when it is the calling thread (Darwin names only its own thread; another one keeps
+/// its host name until it names itself). False when there is no such thread.
+bool set_comm(std::int32_t tid, std::string_view name);
 
 /// Ends the calling guest thread (SYS_exit): back to run(), off the guest's stack. Never returns.
 [[noreturn]] void exit_current(int code);

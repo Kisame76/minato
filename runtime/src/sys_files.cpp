@@ -1677,6 +1677,7 @@ long read_or_write(int fd, bool writing, const iovec *vectors, int count, Plain 
     if (count == 0) return 0;  // Linux moves nothing; Darwin answers EINVAL for no vectors
     if (writing) {
         if (auto *file = memfd::as_file(*description)) return memfd::write(*file, vectors, count, -1);
+        if (const auto renamed = proc::write_comm(*description, vectors, count)) return *renamed;  // a thread's comm
     }
     if (description->kind() == Description::Kind::eventfd || description->kind() == Description::Kind::timerfd) {
         return transfer_count(*description, writing, vectors, count);

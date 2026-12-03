@@ -387,6 +387,8 @@ add_executable(proc-access-test suite/proc-access-test.c)
 add_executable(proc-size-test suite/proc-size-test.c)
 # proc-status-test: /proc/self/status's keys and values, and the anonymous inode's block size.
 add_executable(proc-status-test suite/proc-status-test.c)
+# thread-proc-test: one thread's comm, stat and status under /proc/self/task, and a new thread's comm.
+add_executable(thread-proc-test suite/thread-proc-test.c)
 # sensors-test: libandroid's sensor manager and an event queue without sensors.
 add_executable(sensors-test suite/sensors-test.c)
 target_link_libraries(sensors-test PRIVATE android)

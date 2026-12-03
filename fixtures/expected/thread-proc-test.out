@@ -1,0 +1,11 @@
+/proc/self/comm: thread-proc-tes
+a new thread's comm: thread-proc-tes, PR_GET_NAME: thread-proc-tes
+pthread_setname_np of the other thread: 0; its PR_GET_NAME: worker-one
+pthread_getname_np of the other thread: 0 worker-one
+the thread named itself; its task comm: worker-two
+task stat: pid is the thread's: yes, comm (worker-two), state S, threads 2
+task status: Name worker-two, State S (sleeping), Tgid is the process's: yes, Pid is the thread's: yes, Threads 2
+modes: comm 100644, stat 100444; comm writable: yes
+the main thread's task comm: thread-proc-tes
+a thread that does not exist: ENOENT
+done

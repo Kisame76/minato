@@ -551,11 +551,24 @@ long sys_prctl(int option, std::uint64_t argument, std::uint64_t address, std::u
     const auto subcommand = argument;
     switch (option) {
         case pr_set_name: {
+            // The thread's comm (threads.h), which its /proc files and PR_GET_NAME show, and its host name.
             char name[task_name_size] = {};
             std::snprintf(name, sizeof name, "%s", as_pointer<const char>(argument));
+            if (const apkrt::threads::GuestThread *self = apkrt::threads::current(); self != nullptr) {
+                apkrt::threads::set_comm(self->tid, name);
+                return 0;
+            }
             return ::pthread_setname_np(name) == 0 ? 0 : -linux_errno::einval;
         }
         case pr_get_name:
+            if (const apkrt::threads::GuestThread *self = apkrt::threads::current(); self != nullptr) {
+                if (const auto name = apkrt::threads::comm(self->tid)) {
+                    char text[task_name_size] = {};  // get_task_comm: all 16 bytes, zero after the name
+                    name->copy(text, task_name_size - 1);
+                    std::memcpy(as_pointer<char>(argument), text, sizeof text);
+                    return 0;
+                }
+            }
             return ::pthread_getname_np(::pthread_self(), as_pointer<char>(argument), task_name_size) == 0
                        ? 0
                        : -linux_errno::einval;

@@ -172,6 +172,9 @@ proc-size-test system
 # /proc/self/status in Linux 6.6's order and format, each value as itself, what it matches or its shape; then fstat
 # of an eventfd and an epoll (their anonymous inode: mode, link count, and the page as its block size).
 proc-status-test system
+# One thread's comm, stat and status under /proc/self/task/<tid>, which bionic's pthread_getname_np and
+# pthread_setname_np open for another thread, and the comm a new thread starts with, its creator's.
+thread-proc-test system
 # libandroid's sensor manager and an event queue without sensors (the Unity test APK probe: Unity's start).
 sensors-test system
 # The property area the runtime gives every program (ADR-0039 decisions 4 and 9): its values are ours, and the

@@ -6,12 +6,17 @@
 #pragma once
 
 #include <pthread.h>
+#include <sys/uio.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+
+namespace apkrt::descriptors {
+class Description;
+}
 
 namespace apkrt::proc {
 
@@ -66,8 +71,14 @@ std::optional<MappedFile> file_mapping_at(std::uint64_t address);
 void remap(std::uint64_t from, std::uint64_t old_length, std::uint64_t to, std::uint64_t new_length);
 
 /// openat of `path`, an absolute guest path in normal form: for a file the runtime writes, the guest's
-/// new descriptor or -errno; nullopt for every other path.
+/// new descriptor or -errno; nullopt for every other path. A thread's comm, stat and status (/proc/self/comm,
+/// /proc/self/task/<tid>/...) are served for every living guest thread; its comm opens for writing too.
 std::optional<long> open(std::string_view path, int linux_flags);
+
+/// write or writev of `count` pieces to `description`: for a comm file open() opened, Linux's comm_write, which
+/// renames the thread (at most 15 bytes of each piece, the whole piece counted), EBADF when it was opened read-only,
+/// ESRCH once the thread is gone; nullopt for every other description.
+std::optional<long> write_comm(descriptors::Description &description, const iovec *vectors, int count);
 
 /// readlinkat of `path`, an absolute guest path in normal form: for a link of /proc, the length of
 /// the target written to `buffer`, cut at `size` and not terminated, as readlink writes it, or -errno;

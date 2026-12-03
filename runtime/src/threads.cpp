@@ -9,6 +9,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -107,6 +108,27 @@ void find(std::int32_t tid, const std::function<void(GuestThread &)> &visit) {
 void for_each(const std::function<void(GuestThread &)> &visit) {
     const std::lock_guard lock(registry_mutex);
     for (auto &[tid, thread] : registry) visit(*thread);
+}
+
+std::optional<std::string> comm(std::int32_t tid) {
+    const std::lock_guard lock(registry_mutex);
+    const auto found = registry.find(tid);
+    if (found == registry.end()) return std::nullopt;
+    return std::string(found->second->comm.data());
+}
+
+bool set_comm(std::int32_t tid, std::string_view name) {
+    std::array<char, 16> text{};  // strscpy_pad: the name cut to 15 characters, the rest zero
+    name = name.substr(0, std::min(name.find('\0'), text.size() - 1));
+    name.copy(text.data(), name.size());
+    {
+        const std::lock_guard lock(registry_mutex);
+        const auto found = registry.find(tid);
+        if (found == registry.end()) return false;
+        found->second->comm = text;
+    }
+    if (const GuestThread *self = current(); self != nullptr && self->tid == tid) ::pthread_setname_np(text.data());
+    return true;
 }
 
 void forget(GuestThread &thread) {
