@@ -546,8 +546,12 @@ public final class ActivityThread {
         // pre-allocated NoClassDefFoundError, naming no class, as the error every later lookup of it throws. The
         // folder is the application info's, as the tag's data.appInfo.dataDir, so it is the one getDataDir reports.
         VMRuntime.setProcessDataDirectory(pkg.applicationInfo(0).dataDir);
+        // The app's loader below the boot class path's, as ApplicationLoaders makes it for a package with no parent
+        // (its baseParent, the system class loader's parent), not below the system class loader: getParent() is
+        // BootClassLoader, the loader Class.getClassLoader() gives a framework class, and ART's class loader context
+        // is "PCL[]", the one GuestStart's dex2oat compiles the app for.
         ClassLoader loader = new PathClassLoader(pkg.codePaths(), libraryPath,
-                ClassLoader.getSystemClassLoader());
+                ClassLoader.getSystemClassLoader().getParent());
         ActivityThread thread = new ActivityThread(packageName, process, loader, pkg);
         thread.mAndroidId = androidId;
         sCurrentActivityThread = thread;

@@ -4,7 +4,8 @@
 # framework.jar (about 10 s) and context-loader-test (seconds) every time, so it never tests an old binary; then
 # starts it through app_process and compares its log with Android 15's, fixtures/expected/context-loader-test.logcat
 # (tools/android-reference.sh --app context-loader-test): in attachBaseContext, in onCreate and on a thread made
-# there, whether the context class loader is the app's, loads an app class and finds an entry of the APK.
+# there, whether the context class loader is the app's, loads an app class and finds an entry of the APK; then the app
+# loader's parent (the boot class path's loader, as Android's ApplicationLoaders makes it).
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/context-loader-check.sh
 set -euo pipefail

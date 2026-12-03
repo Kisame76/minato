@@ -30,9 +30,10 @@ APP_BOOT_CLASS_PATH = [
 
 
 # The class loader context of an app's loader (ClassLoaderContext's text): its own PathClassLoader with no other dex
-# files, below the parent loader the framework makes for it. ART runs an odex executable only if the context it was
-# made for equals the loader's ("PCL[];PCL[]" in the log of ClassLoaderContext's check at the app's start).
-APP_CLASS_LOADER_CONTEXT = "PCL[];PCL[]"
+# files, right below the boot class path's loader, as Android's ApplicationLoaders makes it. ART runs an odex executable
+# only if the context it was made for equals the loader's ("PCL[]" in the log of ClassLoaderContext's check at the
+# app's start).
+APP_CLASS_LOADER_CONTEXT = "PCL[]"
 
 
 def make_odex(art, bionic_lib, bionic_system, icu_data, apk_convert, apk_run, work, dex_file, dex_location,

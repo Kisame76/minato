@@ -146,7 +146,7 @@ struct GuestStartTests {
             "--dex-location=\(Self.codePath)/base.apk", "--oat-file=/data/local/tmp/base.odex",
             "--oat-location=/data/local/tmp/base.odex",
             "--instruction-set=arm64", "--compiler-filter=speed", "--base=0x70000000",
-            "--class-loader-context=PCL[];PCL[]",
+            "--class-loader-context=PCL[]",
             "--runtime-arg", "-Xbootclasspath:\(bootClassPath)",
             "--runtime-arg", "-Xbootclasspath-locations:\(bootClassPath)",
             "--runtime-arg", "-Xnoimage-dex2oat",

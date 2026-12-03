@@ -13,7 +13,8 @@ import java.net.URL;
  * factories do, finds the app's classes and the entries of its APK. Checked in attachBaseContext, in onCreate and on a
  * thread made in onCreate: whether the loader is the one that loaded this class, whether it loads Helper, and whether
  * it finds the APK's assets/context-loader-test.txt as a resource, the way ServiceLoader finds a META-INF/services
- * entry. Each line goes to the log under the tag "context-loader-test".
+ * entry. Then the app loader's parent, which Android's ApplicationLoaders makes the boot class path's loader. Each line
+ * goes to the log under the tag "context-loader-test".
  */
 public class ContextLoaderApplication extends Application {
     static final String TAG = "context-loader-test";
@@ -54,6 +55,20 @@ public class ContextLoaderApplication extends Application {
         return url.toString().endsWith("!/" + ASSET) ? "found in the APK" : "found elsewhere";
     }
 
+    /**
+     * The app loader's parent: its class, whether it is the system class loader's parent and the loader of a framework
+     * class (Application), and what is above it. Code that walks the loaders of an app or tells framework classes from
+     * its own by their loader sees these.
+     */
+    static void parents() {
+        ClassLoader parent = ContextLoaderApplication.class.getClassLoader().getParent();
+        Log.i(TAG, "the app loader's parent: " + (parent == null ? "none" : parent.getClass().getName()));
+        Log.i(TAG, "it is the system loader's parent: " + (parent == ClassLoader.getSystemClassLoader().getParent()));
+        Log.i(TAG, "it is Application's loader: " + (parent == Application.class.getClassLoader()));
+        ClassLoader above = parent == null ? null : parent.getParent();
+        Log.i(TAG, "above it: " + (above == null ? "none" : above.getClass().getName()));
+    }
+
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(base);
@@ -71,6 +86,7 @@ public class ContextLoaderApplication extends Application {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        parents();
         Log.i(TAG, "done");
     }
 }
