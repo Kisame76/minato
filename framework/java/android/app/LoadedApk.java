@@ -16,6 +16,7 @@ import android.content.IIntentReceiver;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ApkAssets;
 import android.content.res.AssetManager;
@@ -33,8 +34,11 @@ import android.util.Slog;
 import dalvik.system.PathClassLoader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.Executor;
 
@@ -314,10 +318,11 @@ public final class LoadedApk {
     }
 
     /**
-     * Makes the Application as makeApplicationInner does: the manifest's class for the process, else
-     * android.app.Application, through the app's AppComponentFactory, attached to a new ContextImpl that then knows it
-     * as its outer context, and what fails thrown with Android's message. `className`, ActivityThread.main's
-     * --application, takes the manifest's place when it is not null (step c1.1).
+     * Makes the Application as makeApplicationInner does: the thread's context class loader set first
+     * (initializeJavaContextClassLoader), then the manifest's class for the process, else android.app.Application,
+     * through the app's AppComponentFactory, attached to a new ContextImpl that then knows it as its outer context, and
+     * what fails thrown with Android's message. `className`, ActivityThread.main's --application, takes the manifest's
+     * place when it is not null (step c1.1).
      */
     public Application makeApplication(String className) {
         if (mApplication != null) {
@@ -330,6 +335,9 @@ public final class LoadedApk {
         }
         Application app;
         try {
+            if (!mPackageName.equals("android")) {
+                initializeJavaContextClassLoader();
+            }
             ContextImpl appContext = ContextImpl.createAppContext(mActivityThread, this);
             app = mAppComponentFactory.instantiateApplication(mClassLoader, appClass);
             app.attach(appContext);
@@ -340,6 +348,85 @@ public final class LoadedApk {
         }
         mApplication = app;
         return app;
+    }
+
+    /**
+     * As AOSP's, which makeApplicationInner calls on the main thread before it makes the Application: the thread's
+     * context class loader is the app's, and every thread it makes from then on takes it, so a library that loads
+     * through Thread.getContextClassLoader (ServiceLoader.load, JAXP's factories) finds the app's classes and the
+     * entries of its APK. A package that may share its process, one with a sharedUserId or an application process
+     * name other than its package name, gets a WarningContextClassLoader instead, as on Android.
+     */
+    private void initializeJavaContextClassLoader() {
+        PackageInfo pi = mActivityThread.getManifestPackage().packageInfo(0);
+        boolean sharedUserIdSet = pi.sharedUserId != null;
+        boolean processNameNotDefault = !mPackageName.equals(mApplicationInfo.processName);
+        ClassLoader contextClassLoader = sharedUserIdSet || processNameNotDefault
+                ? new WarningContextClassLoader() : mClassLoader;
+        Thread.currentThread().setContextClassLoader(contextClassLoader);
+    }
+
+    /**
+     * AOSP's: hands each call to its parent, the system class loader, and on the first one makes that the thread's
+     * context class loader and logs that the app should set its own.
+     */
+    private static class WarningContextClassLoader extends ClassLoader {
+
+        private static boolean warned = false;
+
+        private void warn(String methodName) {
+            if (warned) {
+                return;
+            }
+            warned = true;
+            Thread.currentThread().setContextClassLoader(getParent());
+            Slog.w(ActivityThread.TAG, "ClassLoader." + methodName + ": "
+                    + "The class loader returned by "
+                    + "Thread.getContextClassLoader() may fail for processes "
+                    + "that host multiple applications. You should explicitly "
+                    + "specify a context class loader. For example: "
+                    + "Thread.setContextClassLoader(getClass().getClassLoader());");
+        }
+
+        @Override public URL getResource(String resName) {
+            warn("getResource");
+            return getParent().getResource(resName);
+        }
+
+        @Override public Enumeration<URL> getResources(String resName) throws IOException {
+            warn("getResources");
+            return getParent().getResources(resName);
+        }
+
+        @Override public InputStream getResourceAsStream(String resName) {
+            warn("getResourceAsStream");
+            return getParent().getResourceAsStream(resName);
+        }
+
+        @Override public Class<?> loadClass(String className) throws ClassNotFoundException {
+            warn("loadClass");
+            return getParent().loadClass(className);
+        }
+
+        @Override public void setClassAssertionStatus(String cname, boolean enable) {
+            warn("setClassAssertionStatus");
+            getParent().setClassAssertionStatus(cname, enable);
+        }
+
+        @Override public void setPackageAssertionStatus(String pname, boolean enable) {
+            warn("setPackageAssertionStatus");
+            getParent().setPackageAssertionStatus(pname, enable);
+        }
+
+        @Override public void setDefaultAssertionStatus(boolean enable) {
+            warn("setDefaultAssertionStatus");
+            getParent().setDefaultAssertionStatus(enable);
+        }
+
+        @Override public void clearAssertionStatus() {
+            warn("clearAssertionStatus");
+            getParent().clearAssertionStatus();
+        }
     }
 
     /** The app's AppComponentFactory, through which the Application and the providers are made (step c2c1). */

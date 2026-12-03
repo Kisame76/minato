@@ -1,0 +1,10 @@
+I/context-loader-test: attachBaseContext: context loader is the app's: true
+I/context-loader-test: attachBaseContext: Helper through it: loads
+I/context-loader-test: attachBaseContext: asset through it: found in the APK
+I/context-loader-test: onCreate: context loader is the app's: true
+I/context-loader-test: onCreate: Helper through it: loads
+I/context-loader-test: onCreate: asset through it: found in the APK
+I/context-loader-test: new thread: context loader is the app's: true
+I/context-loader-test: new thread: Helper through it: loads
+I/context-loader-test: new thread: asset through it: found in the APK
+I/context-loader-test: done
