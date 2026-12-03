@@ -1131,14 +1131,10 @@ public final class ActivityThread {
     }
 
     /**
-     * The activity of startingActivity, launched up to its onCreate; null without one or when its launch failed.
+     * The intent startingActivity's activity starts with: the host's launcher intent, or a notification's with its own
+     * flags, as Android starts a PendingIntent's activity with them and NEW_TASK.
      */
-    private ActivityClientRecord launchLauncherActivity() {
-        android.util.Pair<Intent, ActivityInfo> start = startingActivity(true);
-        if (start == null) {
-            Log.w(TAG, mPackageName + " has no launcher activity, so none starts");
-            return null;
-        }
+    private static Intent startIntent(android.util.Pair<Intent, ActivityInfo> start) {
         Intent intent = start.first;
         ActivityInfo info = start.second;
         if (intent == null) {
@@ -1147,9 +1143,22 @@ public final class ActivityThread {
             intent.setComponent(new ComponentName(info.packageName, info.name));
             intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         } else {
-            // The app's own flags stay, as Android starts a PendingIntent's activity with them and NEW_TASK.
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
+        return intent;
+    }
+
+    /**
+     * The activity of startingActivity, launched up to its onCreate; null without one or when its launch failed.
+     */
+    private ActivityClientRecord launchLauncherActivity() {
+        android.util.Pair<Intent, ActivityInfo> start = startingActivity(true);
+        if (start == null) {
+            Log.w(TAG, mPackageName + " has no launcher activity, so none starts");
+            return null;
+        }
+        Intent intent = startIntent(start);
+        ActivityInfo info = start.second;
         mTaskActivity = intent.getComponent();
         ActivityClientRecord r = newRecord(intent, info);
         // A cold launch, which Android times from its request, before the process starts; ours from the start.
@@ -2661,6 +2670,73 @@ public final class ActivityThread {
     boolean isTopOfTask(IBinder token) {
         ActivityClientRecord top = topLiveRecord();
         return top != null && top.token == token;
+    }
+
+    /**
+     * Minato's one task as Android's activity task service shows an app its own task (Task.fillTaskInfo, for
+     * RunningTasks, RecentTasks.createRecentTaskInfo and AppTaskImpl.getTaskInfo), filled into `info`; false while the
+     * task has no activity that is not finishing, which RunningTasks skips. Before the first launch the task holds the
+     * activity this start launches, as Android's holds its record before the app's process starts. From any thread,
+     * over a copy of the task. The task description is a new one: the top activity's is not kept here yet.
+     */
+    boolean fillTaskInfo(TaskInfo info) {
+        ActivityClientRecord root = null;
+        ActivityClientRecord top = null;
+        int activities = 0;
+        for (ActivityClientRecord r : new ArrayList<>(mTask)) {
+            if (!finishing(r)) {
+                root = root == null ? r : root;
+                top = r;
+                activities++;
+            }
+        }
+        Intent baseIntent;
+        ComponentName baseActivity;
+        ComponentName topActivity;
+        ComponentName realActivity = mTaskActivity;
+        if (top != null) {
+            baseIntent = root.intent;
+            baseActivity = activityComponent(root.intent, root.activityInfo);
+            topActivity = activityComponent(top.intent, top.activityInfo);
+        } else {
+            android.util.Pair<Intent, ActivityInfo> start = mTaskActivity == null ? startingActivity(false) : null;
+            if (start == null) {
+                return false;  // the task's activities are gone, or the app has none to start
+            }
+            baseIntent = startIntent(start);
+            baseActivity = topActivity = activityComponent(baseIntent, start.second);
+            realActivity = baseIntent.getComponent();
+            activities = 1;
+        }
+        info.userId = UserHandle.myUserId();
+        info.taskId = LocalActivityClientController.TASK_ID;
+        info.isRunning = true;
+        // As Task.fillTaskInfo: the base intent without its extras (cloneFilter), with its flags.
+        info.baseIntent = baseIntent == null ? new Intent() : baseIntent.cloneFilter();
+        info.baseIntent.setFlags(baseIntent == null ? 0 : baseIntent.getFlags());
+        info.baseActivity = baseActivity;
+        info.topActivity = topActivity;
+        info.realActivity = realActivity;
+        info.numActivities = activities;
+        info.displayId = Display.DEFAULT_DISPLAY;
+        info.taskDescription = new ActivityManager.TaskDescription();
+        info.isVisible = info.isFocused = top != null && mSessionResumed;
+        return true;
+    }
+
+    /** As ActivityRecord.mActivityComponent: the intent's component, or the alias's target activity. */
+    private static ComponentName activityComponent(Intent intent, ActivityInfo info) {
+        return info.targetActivity == null ? intent.getComponent()
+                : new ComponentName(info.packageName, info.targetActivity);
+    }
+
+    /**
+     * AppTask.finishAndRemoveTask's, as ActivityTaskSupervisor.removeTaskById: every activity of the task finishes, as
+     * finishActivity's FINISH_TASK_WITH_ACTIVITY does; the task's last finish then ends the app (ADR-0043 step c1).
+     */
+    void finishTask() {
+        sMainThreadHandler.post(() -> addTransaction(
+                () -> finishRecords(new ArrayList<>(mTask), Activity.RESULT_CANCELED, null)));
     }
 
     /**

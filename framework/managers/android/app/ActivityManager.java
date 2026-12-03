@@ -252,6 +252,101 @@ class ActivityManager {
         return processes;
     }
 
+    /**
+     * As ActivityTaskManagerService.getTasks for an app without GET_TASKS (RunningTasks): its own tasks only, here
+     * Minato's one while it has an activity, at most maxNum of them; the deprecated id is the task's.
+     */
+    public List<RunningTaskInfo> getRunningTasks(int maxNum) throws SecurityException {
+        ArrayList<RunningTaskInfo> tasks = new ArrayList<>();
+        RunningTaskInfo info = new RunningTaskInfo();
+        if (maxNum > 0 && fillTaskInfo(info)) {
+            info.id = info.taskId;
+            tasks.add(info);
+        }
+        return tasks;
+    }
+
+    /**
+     * AOSP's check, then RecentTasks.getRecentTasks for an app without GET_TASKS: its own tasks only, here Minato's
+     * one, at most maxNum of them.
+     */
+    public List<RecentTaskInfo> getRecentTasks(int maxNum, int flags) throws SecurityException {
+        if (maxNum < 0) {
+            throw new IllegalArgumentException("The requested number of tasks should be >= 0");
+        }
+        ArrayList<RecentTaskInfo> tasks = new ArrayList<>();
+        RecentTaskInfo info = recentTaskInfo();
+        if (maxNum > 0 && info != null) {
+            tasks.add(info);
+        }
+        return tasks;
+    }
+
+    /** As RecentTasks.getAppTasksList: the tasks of the app's own uid and package, here Minato's one. */
+    public List<AppTask> getAppTasks() {
+        ArrayList<AppTask> tasks = new ArrayList<>();
+        if (recentTaskInfo() != null) {
+            tasks.add(new AppTask());
+        }
+        return tasks;
+    }
+
+    /** @hide ActivityThread.fillTaskInfo's, false without an activity thread. */
+    private static boolean fillTaskInfo(TaskInfo info) {
+        ActivityThread thread = ActivityThread.currentActivityThread();
+        return thread != null && thread.fillTaskInfo(info);
+    }
+
+    /**
+     * @hide The app's task as RecentTasks.createRecentTaskInfo gives it, or null without one: the deprecated id is the
+     * task's while it runs, as the persistent id always is.
+     */
+    static RecentTaskInfo recentTaskInfo() {
+        RecentTaskInfo info = new RecentTaskInfo();
+        if (!fillTaskInfo(info)) {
+            return null;
+        }
+        info.id = info.isRunning ? info.taskId : ActivityTaskManager.INVALID_TASK_ID;
+        info.persistentId = info.taskId;
+        return info;
+    }
+
+    /** The API's ctor, as AOSP's: the task service fills it in. */
+    public static class RunningTaskInfo {
+        public RunningTaskInfo() {
+        }
+    }
+
+    /** The API's ctor, as AOSP's: the task service fills it in. */
+    public static class RecentTaskInfo {
+        public RecentTaskInfo() {
+        }
+    }
+
+    /**
+     * As AppTaskImpl for the app's one task: its info and its end. moveToFront, setExcludeFromRecents and startActivity
+     * stay the generated ones.
+     */
+    public static class AppTask {
+        /** As AppTaskImpl.getTaskInfo: the task's info; Android throws for a task that is gone. */
+        public RecentTaskInfo getTaskInfo() {
+            RecentTaskInfo info = recentTaskInfo();
+            if (info == null) {
+                throw new IllegalArgumentException("Unable to find task ID " + LocalActivityClientController.TASK_ID);
+            }
+            return info;
+        }
+
+        /** As AppTaskImpl.finishAndRemoveTask: every activity of the task finishes. */
+        public void finishAndRemoveTask() {
+            ActivityThread thread = ActivityThread.currentActivityThread();
+            if (thread == null || recentTaskInfo() == null) {
+                throw new IllegalArgumentException("Unable to find task ID " + LocalActivityClientController.TASK_ID);
+            }
+            thread.finishTask();
+        }
+    }
+
     /** As ActivityManagerService's fillInProcMemInfo for the app's process: in front, never trimmed yet. */
     public static void getMyMemoryState(RunningAppProcessInfo outState) {
         outState.pid = Process.myPid();

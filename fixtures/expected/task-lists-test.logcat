@@ -1,0 +1,11 @@
+I/task-lists-test: in the application's onCreate: running tasks 1, recent tasks 1, app tasks 1
+I/task-lists-test: in the application's onCreate: running: base .MainActivity, top .MainActivity, activities 1, running true, id is the task's: true
+I/task-lists-test: in the application's onCreate: recent: base .MainActivity, top .MainActivity, activities 1, running true, id and persistent id are the task's: true
+I/task-lists-test: in the application's onCreate: app task: base .MainActivity, top .MainActivity, activities 1, running true, base intent android.intent.action.MAIN [android.intent.category.LAUNCHER] .MainActivity
+I/task-lists-test: in the second activity: running tasks 1, recent tasks 1, app tasks 1
+I/task-lists-test: in the second activity: running: base .MainActivity, top .SecondActivity, activities 2, running true, id is the task's: true, the activity's task: true
+I/task-lists-test: in the second activity: recent: base .MainActivity, top .SecondActivity, activities 2, running true, id and persistent id are the task's: true, the activity's task: true
+I/task-lists-test: in the second activity: app task: base .MainActivity, top .SecondActivity, activities 2, running true, base intent android.intent.action.MAIN [android.intent.category.LAUNCHER] .MainActivity, the activity's task: true
+I/task-lists-test: running tasks of at most 0: 0, recent tasks of at most 0: 0, of at most -1: IllegalArgumentException
+I/task-lists-test: after finishAndRemoveTask the second activity pauses, finishing: true
+I/task-lists-test: done

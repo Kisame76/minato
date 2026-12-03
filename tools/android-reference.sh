@@ -1095,6 +1095,11 @@ run_app() {
     launch-mode-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.MainActivity
       ;;
+    # task-lists-test: its launcher, MainActivity, starts Second, and its log ends with "done" when the app task's
+    # finishAndRemoveTask pauses Second.
+    task-lists-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.MainActivity
+      ;;
     # crash-test (ADR-0039, the main thread's uncaught exception): its launcher, CrashActivity, throws on the main
     # thread, and its own default handler logs "done" before it hands the exception on to Android's, which ends the
     # process.
