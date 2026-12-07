@@ -9,11 +9,17 @@
 // app's own classes, its package and its strings stay out of the log. A type of the list the app defines itself is
 // not named either: its own class stands in for it.
 //
-// A line per gap, the most referenced first, at most max_gap_lines:
+// First, on the starting thread, before the scan's own thread exists, what the scan reads:
+//   I/apkrt   : gap scan: reading 2 APK files
+// so that a session that ends before the scan does still shows that it began. Then a line per gap, the most
+// referenced first, at most max_gap_lines:
 //   I/apkrt   : gap class android.net.sip.SipManager (refs 2)
 // where refs counts the method, field, prototype and class-table references of the app's dex files to the type (a
-// type its code names only in a cast, an instanceof or a const-class counts 0), then the summary:
+// type its code names only in a cast, an instanceof or a const-class counts 0), then the summary, whose time runs from
+// the reading line, the wait for the low-priority thread included:
 //   I/apkrt   : gap scan: 1 missing Android type in 2 dex files (14 ms)
+// An app process's start that cannot scan says why in one line instead ("gap scan: skipped, ..."), and a scan that
+// runs out of memory says so ("gap scan: stopped, out of memory"): the scan is never silent at a Java app's start.
 #pragma once
 
 #include <cstddef>
@@ -65,7 +71,7 @@ std::vector<std::string> lines(const Scan &scan, std::uint64_t milliseconds);
 /// At a program's start (program.cpp): for app_process (argument 0), in a real session (MINATO_LOADER_LOG), scans
 /// the APK after --apk and each after --split against the list in BOOTCLASSPATH's framework.jar, on a helper thread
 /// of low priority, and writes the lines to stderr. The guest paths are mapped to host paths here, on the caller's
-/// thread.
+/// thread, which also writes the reading line or the reason for a skip.
 void start(const std::vector<std::string> &arguments, const std::vector<std::string> &environment);
 
 }  // namespace apkrt::gaps

@@ -3,7 +3,7 @@
 # for macOS into build/native/macos-app, and app_process (incremental), framework.jar with its list of the Android types
 # Minato lacks (about 10 s) and gap-lines-test (seconds) every time, so it never tests an old binary; then starts the
 # app through app_process as a real session does (MINATO_LOADER_LOG) and checks the runtime's lines
-# (runtime/src/gaps.h): the one type the app's dex file names that the boot class path lacks,
+# (runtime/src/gaps.h): the reading line, then the one type the app's dex file names that the boot class path lacks,
 # android.net.sip.SipManager, once, then the summary. The app's own log is compared with Android 15's,
 # fixtures/expected/gap-lines-test.logcat (tools/android-reference.sh --app gap-lines-test).
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
@@ -25,7 +25,8 @@ tools/build-java-test-app.sh gap-lines-test >/dev/null
 
 GAP="I/apkrt   : gap class android.net.sip.SipManager (refs 1)"
 MINATO_LOADER_LOG=1 python3 framework/tests/java_app_run.py \
-  --once "$GAP" --in-order "$GAP" --in-order "I/apkrt   : gap scan: 1 missing Android type in 1 dex file (" \
+  --once "$GAP" --in-order "I/apkrt   : gap scan: reading 1 APK file" --in-order "$GAP" \
+  --in-order "I/apkrt   : gap scan: 1 missing Android type in 1 dex file (" \
   gap-lines-test io.github.kisame76.minato.test.gaplines io.github.kisame76.minato.test.gaplines.GapLinesApplication \
   build/art build/bionic/lib build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
   "$NATIVE/importer/converter/apk-convert" "$NATIVE/runtime/apk-run" build/gap-lines-check \

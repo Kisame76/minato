@@ -341,7 +341,8 @@ std::string binary_name(std::string_view descriptor) {
     return name;
 }
 
-void write_line(const std::string &line) { static_cast<void>(::write(STDERR_FILENO, line.data(), line.size())); }
+/// One line in one write, as the runtime's other lines go; a literal takes no allocation (the out-of-memory line).
+void write_line(std::string_view line) { static_cast<void>(::write(STDERR_FILENO, line.data(), line.size())); }
 
 }  // namespace
 
@@ -436,9 +437,11 @@ std::vector<std::string> lines(const Scan &scan, std::uint64_t milliseconds) {
 
 void start(const std::vector<std::string> &arguments, const std::vector<std::string> &environment) {
     if (::getenv("MINATO_LOADER_LOG") == nullptr || arguments.empty()) return;
+    // Only an app process has dex files to scan: a NativeActivity's or a tool's start stays without a line.
+    const std::string_view program = arguments[0];
+    if (!program.substr(program.rfind('/') + 1).starts_with("app_process")) return;
     try {
-        const std::string_view program = arguments[0];
-        if (!program.substr(program.rfind('/') + 1).starts_with("app_process")) return;
+        const auto begun = std::chrono::steady_clock::now();
         std::vector<std::string> apks;
         for (std::size_t i = 1; i + 1 < arguments.size(); ++i) {
             if (arguments[i] != "--apk" && arguments[i] != "--split") continue;
@@ -458,14 +461,23 @@ void start(const std::vector<std::string> &arguments, const std::vector<std::str
                 path_list.remove_prefix(colon == std::string_view::npos ? path_list.size() : colon + 1);
             }
         }
-        if (apks.empty() || jar.empty()) return;
+        if (apks.empty()) {
+            write_line("I/apkrt   : gap scan: skipped, no --apk or --split on a mount\n");
+            return;
+        }
+        if (jar.empty()) {
+            write_line("I/apkrt   : gap scan: skipped, no framework.jar of BOOTCLASSPATH on a mount\n");
+            return;
+        }
+        // Before the thread exists: a session that ends before the scan does still shows that it began.
+        write_line(
+            std::format("I/apkrt   : gap scan: reading {} APK file{}\n", apks.size(), apks.size() == 1 ? "" : "s"));
         // A runtime helper thread takes no signal meant for a guest thread: it is born with them all blocked.
         const SignalsBlocked blocked;
-        std::thread([apks = std::move(apks), jar = std::move(jar)] {
+        std::thread([apks = std::move(apks), jar = std::move(jar), begun] {
             // It gives way to the app's own start.
             static_cast<void>(::pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0));
             try {
-                const auto begun = std::chrono::steady_clock::now();
                 const std::vector<std::string> missing = missing_types(jar);
                 if (missing.empty()) {
                     write_line("I/apkrt   : gap scan: framework.jar has no list\n");
@@ -479,10 +491,12 @@ void start(const std::vector<std::string> &arguments, const std::vector<std::str
                 }
             } catch (...) {
                 // Out of memory on the way: the scan is information, the app goes on without it.
+                write_line("I/apkrt   : gap scan: stopped, out of memory\n");
             }
         }).detach();
     } catch (...) {
         // No thread or no memory for the paths: the app starts without the scan.
+        write_line("I/apkrt   : gap scan: skipped, no memory or no thread\n");
     }
 }
 

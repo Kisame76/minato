@@ -2,9 +2,14 @@
 // a dex file by hand, stored or deflated, in a ZIP or ZIP64 file.
 #include "gaps.h"
 
+#include "APKRuntime/apkrt.h"
 #include "check.h"
+#include "environment.h"
+#include "vfs.h"
 
 #include <compression.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -494,6 +499,163 @@ TEST(a_dex_entry_past_its_bound_or_past_the_total_is_not_read) {
     CHECK(past_total.dex_files == 0);
     CHECK(past_total.unreadable == 5);
     CHECK(scan({split}, listed).dex_files == 1);
+}
+
+/// Descriptor 2 goes into a pipe while this lives, as game mode's session log takes it (app/Sources/Session/
+/// SessionLogTap.swift), and comes back at restore(): a failed CHECK's line goes to the real one.
+class Stderr {
+public:
+    Stderr() {
+        int ends[2] = {-1, -1};
+        if (::pipe(ends) != 0) return;
+        reading_ = ends[0];
+        ::fcntl(reading_, F_SETFD, FD_CLOEXEC);
+        saved_ = ::dup(STDERR_FILENO);
+        ::dup2(ends[1], STDERR_FILENO);
+        ::close(ends[1]);
+    }
+    ~Stderr() {
+        restore();
+        if (reading_ >= 0) ::close(reading_);
+    }
+    Stderr(const Stderr &) = delete;
+    Stderr &operator=(const Stderr &) = delete;
+
+    void restore() {
+        if (saved_ < 0) return;
+        ::dup2(saved_, STDERR_FILENO);
+        ::close(saved_);
+        saved_ = -1;
+    }
+
+    /// What came, until it holds `last` or `wait` passed.
+    std::string until(std::string_view last, std::chrono::milliseconds wait) {
+        std::string text;
+        const auto end = Clock::now() + wait;
+        while (reading_ >= 0 && text.find(last) == std::string::npos && Clock::now() < end) {
+            pollfd ready{.fd = reading_, .events = POLLIN, .revents = 0};
+            if (::poll(&ready, 1, 20) <= 0) continue;
+            char buffer[4096];
+            const ssize_t got = ::read(reading_, buffer, sizeof buffer);
+            if (got > 0) text.append(buffer, static_cast<std::size_t>(got));
+        }
+        return text;
+    }
+
+    /// What came within a moment: a line written before the call returned is in the pipe already.
+    std::string now() { return until("\x01none", std::chrono::milliseconds(100)); }
+
+private:
+    int reading_ = -1;
+    int saved_ = -1;
+};
+
+/// The guest paths of an app's start in game mode (importer/APKKit/Sources/APKSession/GuestStart.swift, javaApp):
+/// /data and /system folders, base.apk a file mounted on its own in the code path, through apkrt_mount as the app
+/// mounts them, and the arguments it starts app_process64 with.
+struct GameModeStart {
+    static constexpr std::string_view code_path = "/data/app/~~c29tZQ==/com.example.app-c29tZQ==";
+    std::vector<std::string> arguments;
+    bool mounted = true;
+
+    GameModeStart(const Scratch &scratch, const Bytes &framework_jar, const Bytes &apk) {
+        std::filesystem::create_directories(scratch.folder + "/Guest/system/framework");
+        std::filesystem::create_directories(scratch.folder + "/data");
+        scratch.write("Guest/system/framework/framework.jar", framework_jar);
+        const std::string installed = scratch.write("base.apk", apk);
+        const std::string base = std::string(code_path) + "/base.apk";
+        char error[256] = {};
+        mounted = apkrt_mount("/data", (scratch.folder + "/data").c_str(), error, sizeof error) == 0 &&
+                  apkrt_mount(base.c_str(), installed.c_str(), error, sizeof error) == 0 &&
+                  apkrt_mount("/system", (scratch.folder + "/Guest/system").c_str(), error, sizeof error) == 0;
+        arguments = {"/system/bin/app_process64", "--nice-name=com.example.app", "--package", "com.example.app",
+                     "--apk", base, "--library-path", std::string(code_path) + "/lib/arm64",
+                     "--data-dir", "/data/user/0/com.example.app"};
+    }
+    ~GameModeStart() { apkrt::vfs::reset(); }
+    GameModeStart(const GameModeStart &) = delete;
+    GameModeStart &operator=(const GameModeStart &) = delete;
+};
+
+/// MINATO_LOADER_LOG as game mode sets it (app/Sources/Session/RuntimeSession.swift), unset again at the end.
+struct LoaderLog {
+    LoaderLog() { ::setenv("MINATO_LOADER_LOG", "1", 1); }
+    ~LoaderLog() { ::unsetenv("MINATO_LOADER_LOG"); }
+};
+
+bool has(const std::string &text, std::string_view part) { return text.find(part) != std::string::npos; }
+
+std::string list_text() {
+    std::string text;
+    for (const std::string &descriptor : listed) text += descriptor + "\n";
+    return text;
+}
+
+TEST(a_java_apps_start_in_game_mode_writes_the_reading_line_its_gaps_and_the_summary_to_descriptor_2) {
+    const Scratch scratch;
+    const GameModeStart start(scratch, zip({{apkrt::gaps::list_entry, text(list_text())}}),
+                              zip({{"classes.dex", first_dex(), true}}));
+    CHECK(start.mounted);
+    const LoaderLog loader_log;
+    Stderr err;
+    // The environment the runtime gives the program (program.cpp launch): init's, BOOTCLASSPATH's framework.jar too.
+    apkrt::gaps::start(start.arguments, apkrt::environment::at_start({}));
+    const std::string text = err.until("I/apkrt   : gap scan: 3 missing", std::chrono::seconds(10));
+    err.restore();
+    CHECK(text.starts_with("I/apkrt   : gap scan: reading 1 APK file\n"));
+    CHECK(has(text, "I/apkrt   : gap class android.net.sip.SipManager (refs 3)\n"));
+    CHECK(has(text, "I/apkrt   : gap scan: 3 missing Android types in 1 dex file ("));
+}
+
+TEST(a_java_apps_start_that_cannot_scan_says_why_and_other_starts_stay_silent) {
+    const Scratch scratch;
+    const Bytes jar = zip({{apkrt::gaps::list_entry, text(list_text())}});
+    const GameModeStart start(scratch, jar, zip({{"classes.dex", first_dex()}}));
+    CHECK(start.mounted);
+    const auto environment = apkrt::environment::at_start({});
+    std::vector<std::string> no_apk = start.arguments;
+    no_apk[5] = "/data/app/elsewhere/base.apk";  // under /data: a host path, though not the installed APK's
+    std::vector<std::string> unmounted = start.arguments;
+    unmounted[5] = "/nowhere/base.apk";
+    std::vector<std::string> native = start.arguments;
+    native[0] = "/system/bin/activity-host";
+    std::string without_log;
+    std::string not_mounted;
+    std::string no_jar;
+    std::string not_app_process;
+    std::string other_jar;
+    {
+        ::unsetenv("MINATO_LOADER_LOG");
+        Stderr err;
+        apkrt::gaps::start(start.arguments, environment);
+        without_log = err.now();
+    }
+    const LoaderLog loader_log;
+    {
+        Stderr err;
+        apkrt::gaps::start(unmounted, environment);
+        not_mounted = err.now();
+        apkrt::gaps::start(start.arguments, {"BOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar"});
+        no_jar = err.now();
+        apkrt::gaps::start(native, environment);
+        not_app_process = err.now();
+        apkrt::gaps::start(start.arguments, {"BOOTCLASSPATH=/elsewhere/framework.jar"});
+        other_jar = err.now();
+    }
+    CHECK(without_log.empty());
+    CHECK(not_mounted == "I/apkrt   : gap scan: skipped, no --apk or --split on a mount\n");
+    CHECK(no_jar == "I/apkrt   : gap scan: skipped, no framework.jar of BOOTCLASSPATH on a mount\n");
+    CHECK(not_app_process.empty());
+    CHECK(other_jar == "I/apkrt   : gap scan: skipped, no framework.jar of BOOTCLASSPATH on a mount\n");
+    // An APK path under a mounted folder is the scan's to read: it reads it and finds no dex file there.
+    {
+        Stderr err;
+        apkrt::gaps::start(no_apk, environment);
+        const std::string text = err.until("I/apkrt   : gap scan: 0 missing", std::chrono::seconds(10));
+        err.restore();
+        CHECK(text.starts_with("I/apkrt   : gap scan: reading 1 APK file\n"));
+        CHECK(has(text, "I/apkrt   : gap scan: 0 missing Android types in 0 dex files ("));
+    }
 }
 
 int main() { return apk::testing::run_all(); }
