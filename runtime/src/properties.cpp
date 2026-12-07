@@ -40,10 +40,14 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <sys/sysctl.h>
+#include <unistd.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -177,6 +181,34 @@ constexpr DeviceProfile device_profiles[] = {
 };
 /// apkrt_set_device_profile's, none (the host's own names) until it is called.
 std::atomic<const DeviceProfile *> device_profile{nullptr};
+
+/// The profile the last line of note_profile named: its index in device_profiles, -1 the default, -2 none yet.
+std::atomic<std::ptrdiff_t> noted_profile{-2};
+
+/// The value `name` has in an area built with `profile`: the profile's, else `host`, which area() adds after it.
+std::string_view value_under(const DeviceProfile *profile, std::string_view name, std::string_view host) {
+    if (profile != nullptr) {
+        for (const auto &[key, value] : profile->values) {
+            if (key == name) return value;
+        }
+    }
+    return host;
+}
+
+/// In a real session (MINATO_LOADER_LOG), one line when an area holds another profile than the last line named:
+/// "I/apkrt   : device profile galaxy: ro.product.model SM-S921B, ro.product.device e1s", the profile's name or
+/// "default" and the values Build.MODEL and Build.DEVICE read. bionic opens the area at libc's start, so an app's start
+/// writes it once, and its session log says which profile it ran with.
+void note_profile(const DeviceProfile *profile, std::string_view host) {
+    if (::getenv("MINATO_LOADER_LOG") == nullptr) return;
+    const std::ptrdiff_t index = profile != nullptr ? profile - device_profiles : -1;
+    if (noted_profile.exchange(index, std::memory_order_relaxed) == index) return;
+    const std::string line =
+        std::format("I/apkrt   : device profile {}: ro.product.model {}, ro.product.device {}\n",
+                    profile != nullptr ? profile->name : "default", value_under(profile, "ro.product.model", host),
+                    value_under(profile, "ro.product.device", host));
+    static_cast<void>(::write(STDERR_FILENO, line.data(), line.size()));
+}
 
 /// apkrt_set_opengles_version's, ES 3.0 until graphics/host puts ANGLE on its Vulkan backend.
 std::atomic<std::uint32_t> opengles_version{0x30000};
@@ -324,8 +356,9 @@ private:
 std::string area() {
     Area written;
     // The profile's names first: an Area keeps the first value a name gets, so they win over the table's and the
-    // host's below.
-    if (const auto *profile = device_profile.load()) {
+    // host's below. Loaded once, so that the line names the profile this area holds.
+    const DeviceProfile *const profile = device_profile.load();
+    if (profile != nullptr) {
         for (const auto &[name, value] : profile->values) {
             if (!name.empty()) written.add(name, value);  // a profile with fewer names leaves the rest empty
         }
@@ -334,6 +367,7 @@ std::string area() {
     const std::string model = machine();
     written.add("ro.product.model", model);
     written.add("ro.product.device", model);
+    note_profile(profile, model);
     // The device's time zone, which Android keeps in persist.sys.timezone and every process reads: bionic's
     // localtime, libcore's default time zone and ICU's through it. Without it they
     // take GMT, as on an Android device whose zone was never set.

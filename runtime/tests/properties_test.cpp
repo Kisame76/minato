@@ -2,7 +2,8 @@
 // its start: the ABI lists, whose 64-bit one gives Build.CPU_ABI; Android 15's version as a user build, whose code
 // names give Build.VERSION.ACTIVE_CODENAMES, the list of known ones too long for a short value; the device as the
 // host names it, not an emulator, and no fingerprint, so that Build derives one; the density and the GLES version;
-// the Vulkan driver's name only while graphics/host provides Vulkan.
+// the Vulkan driver's name only while graphics/host provides Vulkan; in a real session, the line that names the
+// device profile.
 // The area is read as bionic reads it (prop_area.cpp's find_property, prop_info's short and long values);
 // fixture.property-test reads it through bionic itself.
 #include "install_sources.h"
@@ -13,8 +14,10 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <sys/sysctl.h>
+#include <unistd.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -280,6 +283,52 @@ TEST(an_unknown_profile_is_refused_and_the_default_comes_back) {
     CHECK(apkrt_set_device_profile(nullptr) == 0);
     area = apkrt::properties::area();
     CHECK(get("ro.product.manufacturer") == "Apple");
+}
+
+/// What the runtime writes to the process's stderr while `body` runs.
+template <typename Body>
+std::string stderr_of(Body body) {
+    char path[] = "/tmp/apkrt-stderr-XXXXXX";
+    const int file = ::mkstemp(path);
+    const int saved = ::dup(STDERR_FILENO);
+    ::dup2(file, STDERR_FILENO);
+    body();
+    ::dup2(saved, STDERR_FILENO);
+    ::close(saved);
+    std::string text(4096, '\0');
+    const auto length = ::pread(file, text.data(), text.size(), 0);
+    ::close(file);
+    ::unlink(path);
+    text.resize(length > 0 ? static_cast<std::size_t>(length) : 0);
+    return text;
+}
+
+TEST(a_real_session_names_the_device_profile_and_the_model_and_device_its_area_gives) {
+    // Which profile an app's start had, in the session log: bionic opens /dev/__properties__ at libc's start, and the
+    // area is built then (proc.cpp). In a real session (MINATO_LOADER_LOG) the build names its profile and the two
+    // values Build.MODEL and Build.DEVICE read from it, once while the profile stays; without a session, nothing.
+    CHECK(apkrt_set_device_profile("galaxy") == 0);
+    CHECK(stderr_of([] { area = apkrt::properties::area(); }).empty());
+    ::setenv("MINATO_LOADER_LOG", "1", 1);
+    const std::string galaxy = stderr_of([] { area = apkrt::properties::area(); });
+    const std::string again = stderr_of([] { area = apkrt::properties::area(); });
+    CHECK(galaxy == "I/apkrt   : device profile galaxy: ro.product.model SM-S921B, ro.product.device e1s\n");
+    CHECK(get("ro.product.model") == "SM-S921B");
+    CHECK(get("ro.product.device") == "e1s");
+    CHECK(again.empty());
+    CHECK(apkrt_set_device_profile("pixel") == 0);
+    const std::string pixel = stderr_of([] { area = apkrt::properties::area(); });
+    CHECK(pixel == "I/apkrt   : device profile pixel: ro.product.model Pixel 9, ro.product.device tokay\n");
+    CHECK(apkrt_set_device_profile("") == 0);
+    const std::string host = stderr_of([] { area = apkrt::properties::area(); });
+    CHECK(host == "I/apkrt   : device profile default: ro.product.model " + machine() + ", ro.product.device " +
+                      machine() + "\n");
+    CHECK(get("ro.product.model") == machine());
+    ::unsetenv("MINATO_LOADER_LOG");
+    CHECK(apkrt_set_device_profile("galaxy") == 0);
+    CHECK(stderr_of([] { area = apkrt::properties::area(); }).empty());
+    CHECK(apkrt_set_device_profile("") == 0);
+    area = apkrt::properties::area();  // leave the default for any later test
 }
 
 TEST(install_sources_publishes_minato_install_sources_from_the_grant) {
