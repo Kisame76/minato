@@ -1094,9 +1094,108 @@ std::optional<long> seek_stream(descriptors::Description &description, std::int6
     return description.stream_position;
 }
 
+/// The paths under /proc, /sys and /dev that a session has logged as missing (note_missing), as FNV-1a hashes; 0 is a
+/// free slot. Once all are taken, one more line says so and later paths go unlogged.
+std::atomic<std::uint64_t> logged_missing[64];
+std::atomic<bool> logged_missing_full{false};
+constexpr std::size_t missing_shown_max = 160;
+
+/// A guest path under /proc, /sys or /dev as the missing line shows it, or nullopt for any other path: the process's
+/// own /proc directory as /proc/self, each all-digit name (a pid, a tid, a descriptor) as <n>, each byte outside
+/// printable ASCII as '?', cut after missing_shown_max bytes. So no number of the session reaches the log, and no path
+/// the app names outside those trees.
+std::optional<std::string> missing_shown(std::string_view guest) {
+    std::string shown;
+    constexpr std::string_view trees[] = {"/proc", "/sys", "/dev"};
+    for (const std::string_view tree : trees) {
+        if (guest.starts_with(tree) && (guest.size() == tree.size() || guest[tree.size()] == '/')) {
+            shown = tree;
+            break;
+        }
+    }
+    if (shown.empty()) return std::nullopt;
+    const bool proc = shown == "/proc";
+    const std::string own = std::to_string(::getpid());
+    std::string_view rest = guest.substr(shown.size());
+    for (bool first = true; !rest.empty() && shown.size() <= missing_shown_max; first = false) {
+        rest.remove_prefix(1);  // the slash
+        const auto slash = rest.find('/');
+        const std::string_view name = rest.substr(0, slash);
+        rest.remove_prefix(slash == std::string_view::npos ? rest.size() : slash);
+        shown += '/';
+        if (proc && first && name == own) {
+            shown += "self";
+        } else if (!name.empty() && std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; })) {
+            shown += "<n>";
+        } else {
+            for (const char c : name) shown += c >= 0x20 && c < 0x7f ? c : '?';
+        }
+    }
+    if (shown.size() > missing_shown_max) {
+        shown.resize(missing_shown_max);
+        shown += "...";
+    }
+    return shown;
+}
+
+/// In a real session (MINATO_LOADER_LOG), one line the first time a call answers ENOENT for a path under /proc, /sys
+/// or /dev, a file Android's kernel may have and Minato lacks: "I/apkrt   : missing /sys/devices/system/cpu/cpu0/
+/// cpufreq/scaling_cur_freq (open)", the path as missing_shown gives it, the call's name in brackets. A path Android
+/// lacks as well shows too: the line is a lead, not a verdict. `result` goes back unchanged.
+long note_missing(long result, int directory, std::uint64_t path, std::string_view call) {
+    if (result != -linux_errno::enoent || ::getenv("MINATO_LOADER_LOG") == nullptr) return result;
+    const auto absolute = guest_absolute(directory, path);
+    if (!absolute) return result;
+    const auto shown = missing_shown(*absolute);
+    if (!shown) return result;
+    std::uint64_t hash = 14695981039346656037u;
+    for (const char c : *shown) {
+        hash = (hash ^ static_cast<std::uint64_t>(static_cast<unsigned char>(c))) * 1099511628211u;
+    }
+    if (hash == 0) hash = 1;
+    for (auto &slot : logged_missing) {
+        std::uint64_t seen = slot.load(std::memory_order_relaxed);
+        if (seen == 0 && slot.compare_exchange_strong(seen, hash, std::memory_order_relaxed)) {
+            const std::string line = "I/apkrt   : missing " + *shown + " (" + std::string(call) + ")\n";
+            static_cast<void>(::write(STDERR_FILENO, line.data(), line.size()));
+            return result;
+        }
+        if (seen == hash) return result;  // logged before (a lost exchange leaves the winner's hash in `seen`)
+    }
+    if (!logged_missing_full.exchange(true)) {
+        constexpr std::string_view full = "I/apkrt   : missing: more paths, not listed\n";
+        static_cast<void>(::write(STDERR_FILENO, full.data(), full.size()));
+    }
+    return result;
+}
+
+long openat_unnoted(int directory, std::uint64_t path, int flags, int mode);
+long faccessat_unnoted(int directory, std::uint64_t path, int mode, int flags);
+long newfstatat_unnoted(int directory, std::uint64_t path, std::uint64_t buffer, int flags);
+long readlinkat_unnoted(int directory, std::uint64_t path, std::uint64_t buffer, std::int64_t size);
+
 }  // namespace
 
+// Each answers as the call below it, and an ENOENT under /proc, /sys or /dev also leaves its line (note_missing).
 long sys_openat(int directory, std::uint64_t path, int flags, int mode) {
+    return note_missing(openat_unnoted(directory, path, flags, mode), directory, path, "open");
+}
+
+long sys_faccessat(int directory, std::uint64_t path, int mode, int flags) {
+    return note_missing(faccessat_unnoted(directory, path, mode, flags), directory, path, "access");
+}
+
+long sys_newfstatat(int directory, std::uint64_t path, std::uint64_t buffer, int flags) {
+    return note_missing(newfstatat_unnoted(directory, path, buffer, flags), directory, path, "stat");
+}
+
+long sys_readlinkat(int directory, std::uint64_t path, std::uint64_t buffer, std::int64_t size) {
+    return note_missing(readlinkat_unnoted(directory, path, buffer, size), directory, path, "readlink");
+}
+
+namespace {
+
+long openat_unnoted(int directory, std::uint64_t path, int flags, int mode) {
     if (flags & linux_open::tmpfile) return -linux_errno::eopnotsupp;
     if (const auto absolute = guest_absolute(directory, path)) {
         // A memfd's link in /proc/self/fd opens another open file of it (memfd.h).
@@ -1182,11 +1281,15 @@ long sys_openat(int directory, std::uint64_t path, int flags, int mode) {
     return number;
 }
 
+}  // namespace
+
 long sys_close(int fd) {
     return descriptors::close(fd);
 }
 
-long sys_faccessat(int directory, std::uint64_t path, int mode, int flags) {
+namespace {
+
+long faccessat_unnoted(int directory, std::uint64_t path, int mode, int flags) {
     // The /proc names the runtime serves and the directories /proc, /proc/self, /proc/self/task; a name under
     // /proc it does not serve is ENOENT, as for open(). The process is the owner, so grant by the owner bits.
     if (const auto absolute = guest_absolute(directory, path)) {
@@ -1250,7 +1353,7 @@ long sys_faccessat(int directory, std::uint64_t path, int mode, int flags) {
     return (mode & 07 & ~granted(status.st_mode, owner_at(host))) == 0 ? 0 : -linux_errno::eacces;
 }
 
-long sys_newfstatat(int directory, std::uint64_t path, std::uint64_t buffer, int flags) {
+long newfstatat_unnoted(int directory, std::uint64_t path, std::uint64_t buffer, int flags) {
     // Since Linux 6.11 the path may be NULL along with AT_EMPTY_PATH.
     const bool empty = path == 0 || *as_pointer<const char>(path) == '\0';
     if (empty && (flags & linux_at_empty_path)) return sys_fstat(directory, buffer);
@@ -1307,6 +1410,8 @@ long sys_newfstatat(int directory, std::uint64_t path, std::uint64_t buffer, int
     *as_pointer<LinuxStat>(buffer) = result;
     return 0;
 }
+
+}  // namespace
 
 long sys_mkdirat(int directory, std::uint64_t path, int mode) {
     const auto host = resolve(directory, path);
@@ -1427,7 +1532,9 @@ long sys_symlinkat(std::uint64_t target, int directory, std::uint64_t path) {
     return result;
 }
 
-long sys_readlinkat(int directory, std::uint64_t path, std::uint64_t buffer, std::int64_t size) {
+namespace {
+
+long readlinkat_unnoted(int directory, std::uint64_t path, std::uint64_t buffer, std::int64_t size) {
     if (size <= 0) return -linux_errno::einval;
     if (const auto absolute = guest_absolute(directory, path)) {
         if (const auto link = proc::read_link(*absolute, as_pointer<char>(buffer), static_cast<std::size_t>(size))) {
@@ -1446,6 +1553,8 @@ long sys_readlinkat(int directory, std::uint64_t path, std::uint64_t buffer, std
     return result_or_error(::readlinkat(folder.descriptor(), folder.name().c_str(), as_pointer<char>(buffer),
                                         static_cast<std::size_t>(size)));
 }
+
+}  // namespace
 
 long sys_fchmodat(int directory, std::uint64_t path, int mode) {
     const auto host = resolve(directory, path);

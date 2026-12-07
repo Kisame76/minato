@@ -5490,6 +5490,36 @@ TEST(finishes_on_many_threads_are_all_reported) {
     apkrt_unwatch_writes(id);
 }
 
+TEST(a_missing_path_under_proc_sys_or_dev_leaves_one_masked_line_in_a_real_session) {
+    // In a real session (MINATO_LOADER_LOG), the first ENOENT for a path under /proc, /sys or /dev leaves one line,
+    // whichever of open, access, stat and readlink met it: the process's own /proc directory as self, each number as
+    // <n>. A path elsewhere, or outside a session, leaves none; the calls answer as before.
+    const std::string own = std::format("/proc/{}/minato-missing-test", ::getpid());
+    const std::string task = "/proc/self/task/4242/minato-missing-test";
+    char link[64];
+    std::uint8_t status[256];
+    ::setenv("MINATO_LOADER_LOG", "1", 1);
+    const std::string text = stderr_of([&] {
+        CHECK(open_guest(at_fdcwd, "/sys/minato-missing-test/a", o_rdonly) == -enoent);
+        CHECK(open_guest(at_fdcwd, "/sys/minato-missing-test/a", o_rdonly) == -enoent);
+        CHECK(call(nr_readlinkat, {at_fdcwd, address("/sys/minato-missing-test/a"), address(link), sizeof link}) ==
+              -enoent);
+        CHECK(call(nr_faccessat, {at_fdcwd, address(own.c_str()), 0}) == -enoent);
+        CHECK(call(nr_newfstatat, {at_fdcwd, address("/dev/minato-missing-test"), address(status), 0}) == -enoent);
+        CHECK(call(nr_readlinkat, {at_fdcwd, address(task.c_str()), address(link), sizeof link}) == -enoent);
+        CHECK(open_guest(at_fdcwd, "/system/minato-missing-test", o_rdonly) == -enoent);
+        CHECK(open_guest(at_fdcwd, "/sysfs/minato-missing-test", o_rdonly) == -enoent);
+    });
+    ::unsetenv("MINATO_LOADER_LOG");
+    CHECK(text == "I/apkrt   : missing /sys/minato-missing-test/a (open)\n"
+                  "I/apkrt   : missing /proc/self/minato-missing-test (access)\n"
+                  "I/apkrt   : missing /dev/minato-missing-test (stat)\n"
+                  "I/apkrt   : missing /proc/self/task/<n>/minato-missing-test (readlink)\n");
+    CHECK(stderr_of([] {
+              CHECK(open_guest(at_fdcwd, "/sys/minato-missing-test/b", o_rdonly) == -enoent);
+          }).empty());
+}
+
 }  // namespace
 
 int main() {
