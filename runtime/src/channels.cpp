@@ -8,6 +8,7 @@
 
 #include "APKRuntime/apkrt.h"
 #include "session.h"
+#include "signals_blocked.h"
 #include "syscalls.h"
 
 #include <fcntl.h>
@@ -903,6 +904,8 @@ long webview_make(std::uint64_t token) {
     }
     host->write_end = ends[1];
     try {
+        // Made on the guest's thread, whose mask it would take: a runtime thread is born with every signal blocked.
+        const SignalsBlocked blocked;
         host->writer = std::thread(writer_loop, host.get());  // waits on an empty queue until posts arrive
     } catch (const std::system_error &) {
         return -linux_errno::enomem;  // host closes ends[1], channel closes ends[0], as they go
@@ -1033,6 +1036,8 @@ extern "C" void apkrt_vsync_background(int64_t period_ns) {
     background_since = uptime();
     if (background_period > 0 && !background_thread) {
         try {
+            // Made on the app's thread, whose mask it would take: a runtime thread is born with every signal blocked.
+            const apkrt::SignalsBlocked blocked;
             std::thread(background_loop).detach();
             background_thread = true;
         } catch (const std::system_error &) {

@@ -862,6 +862,13 @@ if(APK_HOST_BUILD)
   add_test(NAME runtime.gaps COMMAND gaps_test)
   set_tests_properties(runtime.gaps PROPERTIES TIMEOUT 60)
 
+  # A runtime helper thread is born with every signal blocked (signals_blocked.h).
+  add_executable(signals_blocked_test tests/signals_blocked_test.cpp)
+  target_include_directories(signals_blocked_test PRIVATE src)
+  target_link_libraries(signals_blocked_test PRIVATE apk_defaults apk_testing)
+  add_test(NAME runtime.signals_blocked COMMAND signals_blocked_test)
+  set_tests_properties(runtime.signals_blocked PROPERTIES TIMEOUT 60)
+
   # The memory watermark written to last-session.memory (ADR-0032 decision 8, the memory half).
   add_executable(memory_watermark_test tests/memory_watermark_test.cpp)
   target_include_directories(memory_watermark_test PRIVATE src)

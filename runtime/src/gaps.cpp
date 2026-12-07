@@ -3,12 +3,12 @@
 // session.
 #include "gaps.h"
 
+#include "signals_blocked.h"
 #include "vfs.h"
 
 #include <compression.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
 #include <sys/qos.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -342,24 +342,6 @@ std::string binary_name(std::string_view descriptor) {
 }
 
 void write_line(const std::string &line) { static_cast<void>(::write(STDERR_FILENO, line.data(), line.size())); }
-
-/// Blocks every signal on the calling thread while it lives, then puts the thread's own mask back: a thread made
-/// meanwhile is born with them all blocked, so a signal for the process never lands on it, not even before its first
-/// instruction.
-class SignalsBlocked {
-public:
-    SignalsBlocked() {
-        sigset_t all;
-        sigfillset(&all);
-        ::pthread_sigmask(SIG_SETMASK, &all, &previous_);
-    }
-    ~SignalsBlocked() { ::pthread_sigmask(SIG_SETMASK, &previous_, nullptr); }
-    SignalsBlocked(const SignalsBlocked &) = delete;
-    SignalsBlocked &operator=(const SignalsBlocked &) = delete;
-
-private:
-    sigset_t previous_{};
-};
 
 }  // namespace
 

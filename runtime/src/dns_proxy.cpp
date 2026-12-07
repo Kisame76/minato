@@ -4,6 +4,7 @@
 #include "dns_proxy.h"
 #include "sockets.h"
 
+#include "signals_blocked.h"
 #include "vfs.h"
 
 #include <arpa/inet.h>
@@ -587,13 +588,6 @@ std::string gethostbyaddr_reply(const std::vector<std::string> &argv) {
 
 // --- The connections -----------------------------------------------------------------------------------------
 
-/// A runtime thread takes no signal: the guest's go to its own threads.
-void block_signals() {
-    sigset_t all;
-    sigfillset(&all);
-    ::pthread_sigmask(SIG_BLOCK, &all, nullptr);
-}
-
 /// Sends `bytes` whole, without SIGPIPE: Darwin raises a socket's SIGPIPE for the process, not the thread, so a
 /// blocked mask does not keep it from the guest's threads, and SO_NOSIGPIPE cannot be set on a connection whose client
 /// is gone before the accept.
@@ -616,12 +610,14 @@ struct Server {
 };
 
 /// Starts `routine` with `argument` on a detached thread; false when none can be made, which a std::thread would
-/// answer with an exception, and in a guest's syscall with std::terminate.
+/// answer with an exception, and in a guest's syscall with std::terminate. A runtime thread takes no signal (the
+/// guest's go to its own threads): it is born with them all blocked.
 bool start(void *(*routine)(void *), void *argument) {
     pthread_attr_t attributes;
     if (::pthread_attr_init(&attributes) != 0) return false;
     ::pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
     pthread_t thread;
+    const SignalsBlocked blocked;
     const bool started = ::pthread_create(&thread, &attributes, routine, argument) == 0;
     ::pthread_attr_destroy(&attributes);
     return started;
@@ -661,7 +657,6 @@ struct Conversation {
 };
 
 void *converse_on_thread(void *argument) {
-    block_signals();
     const std::unique_ptr<Conversation> conversation(static_cast<Conversation *>(argument));
     converse(conversation->client);
     conversation->server->live.fetch_sub(1);
@@ -670,7 +665,6 @@ void *converse_on_thread(void *argument) {
 
 /// The accept loop: a connection beyond the limit is closed at once; one that cannot get a thread too.
 void *accept_on_thread(void *argument) {
-    block_signals();
     const std::unique_ptr<std::shared_ptr<Server>> held(static_cast<std::shared_ptr<Server> *>(argument));
     const auto server = *held;
     for (;;) {

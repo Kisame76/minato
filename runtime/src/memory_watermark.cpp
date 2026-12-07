@@ -1,6 +1,7 @@
 #include "memory_watermark.h"
 
 #include "APKRuntime/apkrt.h"
+#include "signals_blocked.h"
 
 #include <TargetConditionals.h>
 #include <dispatch/dispatch.h>
@@ -85,6 +86,9 @@ void ensure_sources() {
         pthread_attr_t attr;
         if (::pthread_attr_init(&attr) == 0) {
             ::pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+            // Made on the session's or the app's thread, whose mask it would take: a runtime thread is born with
+            // every signal blocked.
+            const SignalsBlocked blocked;
             static_cast<void>(::pthread_create(&thread, &attr, periodic_sampler, nullptr));
             ::pthread_attr_destroy(&attr);
         }

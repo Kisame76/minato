@@ -4,6 +4,7 @@
 #include "channels.h"
 #include "descriptors.h"
 #include "inotify.h"
+#include "signals_blocked.h"
 #include "sockets.h"
 #include "syscalls.h"
 
@@ -760,6 +761,7 @@ public:
 private:
     TimerThread() : queue_(::kqueue()) {
         ::fcntl(queue_, F_SETFD, FD_CLOEXEC);
+        const SignalsBlocked blocked;  // a runtime thread takes no signal: it is born with them all blocked
         std::thread([this] { loop(); }).detach();
     }
 
@@ -869,9 +871,6 @@ private:
 };
 
 void TimerThread::loop() {
-    sigset_t all;
-    sigfillset(&all);
-    pthread_sigmask(SIG_SETMASK, &all, nullptr);
     struct kevent events[16];
     for (;;) {
         const int got = ::kevent(queue_, nullptr, 0, events, 16, nullptr);

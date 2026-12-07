@@ -1,6 +1,7 @@
 #include "stall_watchdog.h"
 
 #include "APKRuntime/apkrt.h"
+#include "signals_blocked.h"
 #include "threads.h"
 
 #include <algorithm>
@@ -421,12 +422,10 @@ void start_thread() {
     if (thread_started.exchange(true)) return;
     install_asset_work_source();  // the runtime's own default source until a graphics source supersedes it
     install_asset_return_source();  // and the return watch's, the same way
+    // A runtime helper thread must not catch a signal meant for a guest thread -- above all the SIGQUIT the ANR
+    // watchdog sends to ART's signal catcher, which this would otherwise steal: it is born with them all blocked.
+    const SignalsBlocked blocked;
     std::thread([] {
-        // A runtime helper thread must not catch a signal meant for a guest thread -- above all the SIGQUIT the ANR
-        // watchdog sends to ART's signal catcher, which this would otherwise steal. Block them all here.
-        sigset_t all;
-        sigfillset(&all);
-        ::pthread_sigmask(SIG_SETMASK, &all, nullptr);
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             const std::string reason = tick(clock_gettime_nsec_np(CLOCK_MONOTONIC));
