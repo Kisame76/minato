@@ -5520,6 +5520,73 @@ TEST(a_missing_path_under_proc_sys_or_dev_leaves_one_masked_line_in_a_real_sessi
           }).empty());
 }
 
+TEST(proc_self_map_files_names_each_file_mapping_and_gives_its_path_by_readlink_but_not_by_following) {
+    // Linux 6.6's /proc/<pid>/map_files (fs/proc/base.c), as an app on Android 15 sees its own (map-files-test): a
+    // folder 0500 with two links, root's (an app is not dumpable: task_dump_owner), that reads as EISDIR, with a
+    // link per mapping of a file, named "start-end" in hex without padding (dname_to_vma_addr refuses a leading
+    // zero), 0400 for a read-only file and 0600 for one opened for writing, size 64; readlink gives the file's path,
+    // while following a link (stat, open) needs CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE: EPERM. An anonymous mapping
+    // has none, and an unmapped range is gone.
+    const Scratch scratch;
+    const auto file = open_guest(at_fdcwd, "./mapped", o_rdwr | o_creat | o_cloexec, 0600);
+    CHECK(file >= 0);
+    CHECK(write_text(file, std::string(2 * page, 'm')) == static_cast<long>(2 * page));
+    const auto reading = open_guest(at_fdcwd, "./mapped", o_rdonly | o_cloexec);  // the link's mode: the file's open
+    CHECK(reading >= 0);
+    const auto mapped =
+        static_cast<std::uint64_t>(call(nr_mmap, {0, 2 * page, prot_read, map_private, unsigned_of(reading), 0}));
+    const auto shared = static_cast<std::uint64_t>(
+        call(nr_mmap, {0, page, prot_read | prot_write, map_shared, unsigned_of(file), page}));
+    const auto anonymous = static_cast<std::uint64_t>(
+        call(nr_mmap, {0, page, prot_read, map_private | map_anonymous, ~std::uint64_t{0}, 0}));
+    const std::string name = std::format("{:x}-{:x}", mapped, mapped + 2 * page);
+    const std::string entry = "/proc/self/map_files/" + name;
+    const std::string written = std::format("/proc/self/map_files/{:x}-{:x}", shared, shared + page);
+    LinuxStat status{};
+    const auto lstat = [&](const std::string &path) {
+        return call(nr_newfstatat, {at_fdcwd, address(path.c_str()), address(&status), at_symlink_nofollow});
+    };
+    CHECK(lstat("/proc/self/map_files") == 0 && status.mode == (S_IFDIR | 0500) && status.nlink == 2);
+    CHECK(status.uid == 0 && status.gid == 0);  // root's: an app is not dumpable (task_dump_owner)
+    CHECK(call(nr_faccessat, {at_fdcwd, address("/proc/self/map_files"), 05}) == 0);
+    const auto folder = open_guest(at_fdcwd, "/proc/self/map_files", o_rdonly | o_directory | o_cloexec);
+    CHECK(folder >= 0);
+    const auto list = [&] {
+        std::map<std::string, unsigned> listed;
+        alignas(8) static char buffer[64 * 1024];
+        for (long size; (size = call(nr_getdents64, {unsigned_of(folder), address(buffer), sizeof buffer})) > 0;) {
+            for (const auto &one : entries_of(buffer, size)) listed[one.name] = one.type;
+        }
+        return listed;
+    };
+    auto listed = list();
+    CHECK(listed["."] == DT_DIR && listed[".."] == DT_DIR);
+    CHECK(listed.contains(name) && listed[name] == DT_LNK);
+    CHECK(listed.contains(written.substr(21)));
+    CHECK(!listed.contains(std::format("{:x}-{:x}", anonymous, anonymous + page)));
+    CHECK(call(nr_lseek, {unsigned_of(folder), 0, SEEK_SET}) == 0 && list() == listed);  // a rewind lists again
+    CHECK(call(nr_fstat, {unsigned_of(folder), address(&status)}) == 0 && status.mode == (S_IFDIR | 0500));
+    char byte = 0;  // a folder reads as none: generic_read_dir
+    CHECK(call(nr_read, {unsigned_of(folder), address(&byte), 1}) == -eisdir);
+    CHECK(call(nr_pread64, {unsigned_of(folder), address(&byte), 1, 0}) == -eisdir);
+    CHECK(lstat(entry) == 0 && status.mode == (S_IFLNK | 0400) && status.size == 64 && status.nlink == 1);
+    CHECK(status.uid == 0);
+    CHECK(lstat(written) == 0 && status.mode == (S_IFLNK | 0600));
+    char target[64] = {};
+    CHECK(call(nr_readlinkat, {at_fdcwd, address(entry.c_str()), address(target), sizeof target}) == 22 &&
+          std::string_view(target) == "/data/local/tmp/mapped");
+    CHECK(call(nr_newfstatat, {at_fdcwd, address(entry.c_str()), address(&status), 0}) == -eperm);
+    CHECK(open_guest(at_fdcwd, entry.c_str(), o_rdonly) == -eperm);
+    CHECK(lstat("/proc/self/map_files/0" + name) == -enoent);  // a leading zero
+    CHECK(lstat("/proc/self/map_files/1-2") == -enoent);
+    CHECK(lstat(std::format("/proc/self/map_files/{:x}-{:x}", anonymous, anonymous + page)) == -enoent);
+    CHECK(call(nr_munmap, {mapped, 2 * page}) == 0 && lstat(entry) == -enoent);
+    CHECK(call(nr_munmap, {shared, page}) == 0 && call(nr_munmap, {anonymous, page}) == 0);
+    call(nr_close, {unsigned_of(folder)});
+    call(nr_close, {unsigned_of(reading)});
+    call(nr_close, {unsigned_of(file)});
+}
+
 }  // namespace
 
 int main() {

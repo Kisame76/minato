@@ -1,7 +1,8 @@
 // The files of /proc and /sys that the runtime writes for the guest (ADR-0033, decision 8): what bionic,
 // ART and apps read there about the process and the device. Each opens as a regular file that holds what
 // Linux would show at that moment; the links of /proc/self/fd name what the guest's descriptors refer to.
-// /proc/self/maps and smaps name the main stack, the guest's ELF objects and the files it maps.
+// /proc/self/maps and smaps name the main stack, the guest's ELF objects and the files it maps; /proc/self/map_files
+// lists those files' mappings as links, the one folder of /proc the runtime lists itself.
 // Also /linkerconfig/apex.libraries.config.txt, which linkerconfig writes at boot on Android (ADR-0033 e2b3).
 #pragma once
 
@@ -13,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace apkrt::descriptors {
 class Description;
@@ -73,7 +75,22 @@ void remap(std::uint64_t from, std::uint64_t old_length, std::uint64_t to, std::
 /// openat of `path`, an absolute guest path in normal form: for a file the runtime writes, the guest's
 /// new descriptor or -errno; nullopt for every other path. A thread's comm, stat and status (/proc/self/comm,
 /// /proc/self/task/<tid>/...) are served for every living guest thread; its comm opens for writing too.
+/// /proc/self/map_files opens as a folder listed_entries() lists; one of its links answers EPERM, as following it does
+/// on Linux without CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE (ELOOP with O_NOFOLLOW; O_PATH | O_NOFOLLOW, which opens
+/// the link itself on Linux, is not served).
 std::optional<long> open(std::string_view path, int linux_flags);
+
+/// An entry of a folder of /proc that the runtime lists itself, as getdents64 gives it: name, DT_* type and inode.
+struct ListedEntry {
+    std::string name;
+    unsigned char type = 0;
+    std::uint64_t inode = 0;
+};
+
+/// For a folder of /proc that open() listed itself (/proc/self/map_files, at its open, as Linux's readdir lists the
+/// mappings at that moment): its entries, "." and ".." first; nullptr for every other description. getdents64 reads
+/// them from the description's stream_position (under its stream_mutex), which lseek sets.
+const std::vector<ListedEntry> *listed_entries(const descriptors::Description &description);
 
 /// write or writev of `count` pieces to `description`: for a comm file open() opened, Linux's comm_write, which
 /// renames the thread (at most 15 bytes of each piece, the whole piece counted), EBADF when it was opened read-only,
@@ -95,12 +112,18 @@ std::optional<int> descriptor_entry(std::string_view path);
 /// access and stat answer with ENOENT, so those names behave as they do for open(). `follow` is false for lstat
 /// and true for stat: /proc/self is a symlink by lstat and the process directory by stat. Nullopt for a path
 /// that is not under /proc, which the host file system answers; also for a followed symlink (exe, cwd, root,
-/// fd/<n>), whose target the host resolves and which only lstat names here.
+/// fd/<n>), whose target the host resolves and which only lstat names here. `refused` marks a link of
+/// /proc/self/map_files followed, which only a process with CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE may follow:
+/// EPERM.
 struct StatEntry {
-    enum class Type { absent, regular, directory, symlink };
+    enum class Type { absent, regular, directory, symlink, refused };
     Type type = Type::absent;
     std::uint32_t mode = 0;  // the permission bits; the type bits come from `type`
     std::uint32_t nlink = 1;
+    std::int64_t size = 0;  // procfs gives 0, a link of map_files 64
+    // root's rather than the process's (map_files and its links, as Android shows them to an app that is not
+    // debuggable: task_dump_owner); the other entries keep ADR-0039's owner, the process
+    bool root_owned = false;
 };
 std::optional<StatEntry> stat_entry(std::string_view path, bool follow);
 

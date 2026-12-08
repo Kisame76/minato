@@ -3,7 +3,8 @@
 // the host and gives the guest that file, so that reads, seeks, fstat and mmap work as on any file. The
 // formats are Linux 6.6's, the kernel of Android 15's emulator: fs/proc/array.c (stat, status), fs/proc/base.c
 // (cmdline), fs/proc/task_mmu.c (maps), drivers/base/cpu.c (possible, online), arch/arm64/kernel/cpuinfo.c
-// (cpuinfo), fs/proc/fd.c and the anonymous inodes (the links of fd/).
+// (cpuinfo), fs/proc/fd.c and the anonymous inodes (the links of fd/). /proc/self/map_files is fs/proc/base.c's too,
+// a folder the runtime lists itself.
 #include "proc.h"
 
 #include "descriptors.h"
@@ -59,7 +60,8 @@ struct FileMapping {
     std::uint64_t offset = 0;
     std::uint32_t major = 0, minor = 0;
     std::uint64_t inode = 0;
-    bool shared = false;  // MAP_SHARED
+    bool shared = false;    // MAP_SHARED
+    bool writable = false;  // its descriptor was open for writing (FMODE_WRITE): its map_files link is 0600
 };
 
 struct State {
@@ -587,7 +589,8 @@ struct Label {
     std::uint64_t offset = 0;
     std::uint32_t major = 0, minor = 0;
     std::uint64_t inode = 0;
-    bool shared = false;  // a MAP_SHARED file's
+    bool shared = false;    // a MAP_SHARED file's
+    bool writable = false;  // a file's open for writing (FileMapping::writable)
 };
 
 std::vector<Label> guest_labels() {
@@ -601,7 +604,7 @@ std::vector<Label> guest_labels() {
         for (const auto &mapping : current.files) {
             labels.push_back({.begin = mapping.begin, .end = mapping.end, .name = mapping.path, .file = true,
                               .offset = mapping.offset, .major = mapping.major, .minor = mapping.minor,
-                              .inode = mapping.inode, .shared = mapping.shared});
+                              .inode = mapping.inode, .shared = mapping.shared, .writable = mapping.writable});
         }
     }
     for (const auto &object : dl::mapped_objects()) {
@@ -912,7 +915,98 @@ long open_written(const std::string &contents, std::string name, int linux_flags
     return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
 }
 
+// --- /proc/self/map_files ------------------------------------------------------------------------------
+
+/// A link of /proc/self/map_files: a piece of /proc/self/maps that maps a file, Linux's vma with a vm_file.
+struct MapFilesLink {
+    std::uint64_t begin, end;
+    std::string path;
+    bool writable;
+};
+
+/// proc_map_files_readdir's links: one per piece of maps with a file, in address order, as maps cuts and merges them.
+std::vector<MapFilesLink> map_files_links() {
+    const auto labels = guest_labels();
+    std::vector<MapFilesLink> links;
+    for (const auto &piece : pieces_of(labels)) {
+        if (piece.label != nullptr && piece.label->file) {
+            links.push_back({piece.begin, piece.end, piece.label->name, piece.label->writable});
+        }
+    }
+    return links;
+}
+
+/// The link `name` names, as proc_map_files_lookup finds it: dname_to_vma_addr reads "start-end" in hex of either case
+/// and refuses a leading zero (a lone "0" aside) and anything after the end, then find_exact_vma wants a mapping of a
+/// file with exactly that range. Nullopt for every other name, which Linux answers with ENOENT.
+std::optional<MapFilesLink> map_files_link(std::string_view name) {
+    const auto dash = name.find('-');
+    if (dash == std::string_view::npos) return std::nullopt;
+    const auto parse = [](std::string_view digits) -> std::optional<std::uint64_t> {
+        if (digits.size() > 1 && digits.front() == '0') return std::nullopt;
+        std::uint64_t value = 0;
+        const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value, 16);
+        if (error != std::errc{} || end != digits.data() + digits.size()) return std::nullopt;
+        return value;
+    };
+    const auto begin = parse(name.substr(0, dash)), end = parse(name.substr(dash + 1));
+    if (!begin || !end) return std::nullopt;
+    for (auto &link : map_files_links()) {
+        if (link.begin == *begin && link.end == *end) return std::move(link);
+    }
+    return std::nullopt;
+}
+
+/// The name of a link of /proc/self/map_files: "%lx-%lx", without the padding maps gives its ranges.
+std::string map_files_name(const MapFilesLink &link) {
+    return std::format("{:x}-{:x}", link.begin, link.end);
+}
+
+/// /proc/self/map_files opened: its entries as Linux's readdir lists them at that moment, "." and ".." (dir_emit_dots)
+/// and a DT_LNK per link. The host descriptor is /dev/null's, which only carries the description.
+struct ListedDirectory final : descriptors::Description {
+    ListedDirectory(int host, bool nonblocking, std::vector<ListedEntry> listed)
+        : Description(host, false, false, nonblocking), entries(std::move(listed)) {}
+    const std::vector<ListedEntry> entries;
+};
+
+/// The inode a /proc entry shows in getdents64: procfs gives each a number of its own; FNV-1a of the name, not 0.
+std::uint64_t listed_inode(std::string_view name) {
+    std::uint64_t hash = 14695981039346656037u;
+    for (const char c : name) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211u;
+    return hash != 0 ? hash : 1;
+}
+
+/// openat of /proc/self/map_files (`entry` "map_files") or of one of its links ("map_files/<name>").
+long open_map_files(std::string_view entry, std::string name, int linux_flags) {
+    constexpr int access_mode = 03, nonblock = 04000, no_follow = 0100000, cloexec = 02000000;
+    constexpr unsigned char dt_dir = 4, dt_lnk = 10;
+    if (entry != "map_files") {
+        // A link: following it is proc_map_files_get_link's, which wants CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE in
+        // the initial user namespace; an app has neither.
+        if (!map_files_link(entry.substr(std::string_view("map_files/").size()))) return -sys::linux_errno::enoent;
+        return (linux_flags & no_follow) != 0 ? -sys::linux_errno::eloop : -sys::linux_errno::eperm;
+    }
+    if ((linux_flags & access_mode) != 0) return -sys::linux_errno::eisdir;
+    std::vector<ListedEntry> listed{{".", dt_dir, listed_inode(name)}, {"..", dt_dir, listed_inode("..")}};
+    for (const auto &link : map_files_links()) {
+        auto link_name = map_files_name(link);
+        const auto inode = listed_inode(link_name);
+        listed.push_back({std::move(link_name), dt_lnk, inode});
+    }
+    const int host = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (host < 0) return -sys::to_linux_errno(errno);
+    auto description = std::make_shared<ListedDirectory>(host, (linux_flags & nonblock) != 0, std::move(listed));
+    description->written_path = std::move(name);
+    return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
+}
+
 }  // namespace
+
+const std::vector<ListedEntry> *listed_entries(const descriptors::Description &description) {
+    const auto *listed = dynamic_cast<const ListedDirectory *>(&description);
+    return listed != nullptr ? &listed->entries : nullptr;
+}
 
 void set_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t start) {
     auto &current = state();
@@ -961,11 +1055,14 @@ void map_file(std::uint64_t begin, std::uint64_t end, int fd, std::uint64_t offs
     struct stat status{};
     ::fstat(description->host(), &status);
     const auto device = static_cast<std::uint32_t>(status.st_dev);
+    // The host descriptor has the guest's access mode (sys_openat): opened for writing, its map_files link is 0600.
+    const int access = ::fcntl(description->host(), F_GETFL);
+    const bool writable = access >= 0 && (access & O_ACCMODE) != O_RDONLY;
     auto &current = state();
     const std::lock_guard lock(current.mutex);
     forget(current, begin, end);
     insert(current, {.begin = begin, .end = end, .path = *path, .offset = offset, .major = (device >> 24) & 0xff,
-                     .minor = device & 0xff'ffff, .inode = status.st_ino, .shared = shared});
+                     .minor = device & 0xff'ffff, .inode = status.st_ino, .shared = shared, .writable = writable});
 }
 
 void unmap(std::uint64_t begin, std::uint64_t end) {
@@ -1029,6 +1126,9 @@ std::optional<long> open(std::string_view path, int linux_flags) {
         contents = dl::apex_libraries_config();
     } else if (const auto entry = own_entry(path)) {
         name = std::format("/proc/{}/{}", ::getpid(), *entry);  // /proc/self is a link to it
+        if (*entry == "map_files" || entry->starts_with("map_files/")) {
+            return open_map_files(*entry, std::move(name), linux_flags);
+        }
         if (const auto file = thread_entry(*entry)) {
             // One thread's comm, stat or status (proc_tid_base_stuff; comm is also the process directory's, the
             // main thread's). A thread that does not live has no directory: ENOENT, as for another file in it.
@@ -1085,6 +1185,14 @@ std::optional<long> read_link(std::string_view path, char *buffer, std::size_t s
     if (const auto target = process_link(*entry)) {
         const auto length = std::min(size, target->size());
         std::memcpy(buffer, target->data(), length);
+        return static_cast<long>(length);
+    }
+    if (constexpr std::string_view map_files = "map_files/"; entry->starts_with(map_files)) {
+        // proc_pid_readlink with the link's proc_get_link, map_files_get_link: the file's path, without a capability.
+        const auto link = map_files_link(entry->substr(map_files.size()));
+        if (!link) return -sys::linux_errno::enoent;
+        const auto length = std::min(size, link->path.size());
+        std::memcpy(buffer, link->path.data(), length);
         return static_cast<long>(length);
     }
     if (!entry->starts_with("fd/")) return std::nullopt;
@@ -1147,6 +1255,17 @@ std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
         return StatEntry{};
     }
     if (*entry == "exe" || *entry == "cwd" || *entry == "root") return follow ? std::nullopt : std::optional(link_rwx);
+    // map_files: the owner's folder, 0500, two links as proc_pident_instantiate gives a folder; a link of it 0400, or
+    // 0600 for a file open for writing (proc_map_files_instantiate by f_mode), size 64, and refused when followed.
+    // Root's, both: task_dump_owner gives a process that is not dumpable, as an app that is not debuggable is,
+    // root's entries [verified for the folder: map-files-test on the emulator, 2026-12-08].
+    if (*entry == "map_files") return StatEntry{Type::directory, 0500, 2, 0, true};
+    if (constexpr std::string_view map_files = "map_files/"; entry->starts_with(map_files)) {
+        const auto link = map_files_link(entry->substr(map_files.size()));
+        if (!link) return StatEntry{};
+        if (follow) return StatEntry{Type::refused};
+        return StatEntry{Type::symlink, link->writable ? 0600u : 0400u, 1, 64, true};
+    }
     if (entry->starts_with("fd/")) {
         if (follow) return std::nullopt;  // the host resolves a descriptor link's target; lstat names it here
         const auto fd = descriptor_entry(path);

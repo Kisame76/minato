@@ -1,0 +1,17 @@
+I/map-files-test: the folder by lstat: directory 0500, links 2, root's
+I/map-files-test: the folder by stat: directory 0500, links 2, root's
+I/map-files-test: the folder by access(R_OK | X_OK): allowed
+I/map-files-test: the folder opened with O_DIRECTORY: a descriptor
+I/map-files-test: the folder's descriptor read: EISDIR
+I/map-files-test: its list: entries
+I/map-files-test: each name: start-end in lowercase hex without leading zeros, start below end, once, ascending
+I/map-files-test: each name: starts a range of /proc/self/maps
+I/map-files-test: each range of /proc/self/maps with a path: starts a name
+I/map-files-test: libc.so's entry by lstat: symlink 0400, links 1, size 64
+I/map-files-test: libc.so's entry by readlink: the path its maps line names
+I/map-files-test: libc.so's entry by stat: EPERM
+I/map-files-test: libc.so's entry opened: EPERM
+I/map-files-test: a name with a leading zero by lstat: ENOENT
+I/map-files-test: an anonymous range by lstat: ENOENT
+I/map-files-test: an unknown name by lstat: ENOENT
+I/map-files-test: done

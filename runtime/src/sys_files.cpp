@@ -512,8 +512,9 @@ LinuxStat anonymous_inode() {
     return result;
 }
 
-/// The LinuxStat for a /proc entry proc::stat_entry named: its type and Android's permission bits and link
-/// count, owned as android_owner has /proc (the process). procfs regular files report size 0, as here.
+/// The LinuxStat for a /proc entry proc::stat_entry named: its type and Android's permission bits, link count and
+/// size, owned as android_owner has /proc (the process), or root's for a `root_owned` one. procfs regular files
+/// report size 0, as here.
 LinuxStat proc_stat(const proc::StatEntry &entry, std::string_view path) {
     using Type = proc::StatEntry::Type;
     LinuxStat result{};
@@ -522,8 +523,9 @@ LinuxStat proc_stat(const proc::StatEntry &entry, std::string_view path) {
                                                              : S_IFREG;
     result.mode = type | entry.mode;
     result.nlink = entry.nlink;
+    result.size = entry.size;
     result.blksize = procfs_block_size;
-    const Owner owner = android_owner(path);
+    const Owner owner = entry.root_owned ? Owner{} : android_owner(path);
     result.uid = owner.uid;
     result.gid = owner.gid;
     return result;
@@ -626,6 +628,12 @@ long sys_fstat(int fd, std::uint64_t buffer) {
     }
     if (description->implied_directory) {
         *as_pointer<LinuxStat>(buffer) = implied_directory_status(description->written_path);
+        return 0;
+    }
+    if (proc::listed_entries(*description) != nullptr) {  // a folder of /proc the runtime lists: as stat names it
+        const auto entry = proc::stat_entry(description->written_path, true);
+        if (!entry || entry->type != proc::StatEntry::Type::directory) return -linux_errno::enoent;
+        *as_pointer<LinuxStat>(buffer) = proc_stat(*entry, description->written_path);
         return 0;
     }
     struct stat status;
@@ -1023,8 +1031,41 @@ const dirent *next_entry(descriptors::Description &description) {
     return entry;
 }
 
+/// Writes one struct linux_dirent64 at `output + used`, its d_off `next`, and adds its size to `used`; false, writing
+/// nothing, when it does not fit in `size`.
+bool put_entry(char *output, std::uint64_t &used, std::uint64_t size, std::uint64_t inode, std::int64_t next,
+               unsigned char type, std::string_view name) {
+    const std::size_t record = (dirent_header + name.size() + 1 + 7) & ~std::size_t{7};
+    if (used + record > size) return false;
+    char *const out = output + used;
+    std::memset(out, 0, record);
+    const auto length = static_cast<std::uint16_t>(record);
+    std::memcpy(out, &inode, 8);
+    std::memcpy(out + 8, &next, 8);
+    std::memcpy(out + 16, &length, 2);
+    out[18] = static_cast<char>(type);  // DT_* values agree
+    std::memcpy(out + dirent_header, name.data(), name.size());
+    used += record;
+    return true;
+}
+
 long get_directory_entries(descriptors::Description &description, std::uint64_t buffer, std::uint64_t size) {
     const std::lock_guard lock(description.stream_mutex);
+    // A folder of /proc the runtime lists itself (proc::listed_entries): its entries from the position on.
+    if (const auto *entries = proc::listed_entries(description)) {
+        auto *const output = as_pointer<char>(buffer);
+        std::uint64_t used = 0;
+        // lseek sets no negative position: the cast keeps its value
+        while (static_cast<std::size_t>(description.stream_position) < entries->size()) {
+            const auto &entry = (*entries)[static_cast<std::size_t>(description.stream_position)];
+            if (!put_entry(output, used, size, entry.inode, description.stream_position + 1, entry.type, entry.name)) {
+                if (used == 0) return -linux_errno::einval;
+                break;
+            }
+            ++description.stream_position;
+        }
+        return static_cast<long>(used);
+    }
     if (description.stream == nullptr) {
         struct stat status;
         if (::fstat(description.host(), &status) != 0) return -to_linux_errno(errno);
@@ -1052,24 +1093,12 @@ long get_directory_entries(descriptors::Description &description, std::uint64_t 
             if (errno != 0 && used == 0) return -to_linux_errno(errno);
             break;
         }
-        const std::size_t name_length = std::strlen(entry->d_name);
-        const std::size_t record = (dirent_header + name_length + 1 + 7) & ~std::size_t{7};
-        if (used + record > size) {
+        if (!put_entry(output, used, size, entry->d_ino, description.stream_position + 1, entry->d_type,
+                       entry->d_name)) {
             ::seekdir(directory, before);  // it stays for the next call
             if (used == 0) return -linux_errno::einval;
             break;
         }
-        char *const out = output + used;
-        std::memset(out, 0, record);
-        const std::uint64_t inode = entry->d_ino;
-        const std::int64_t next = description.stream_position + 1;
-        const auto length = static_cast<std::uint16_t>(record);
-        std::memcpy(out, &inode, 8);
-        std::memcpy(out + 8, &next, 8);
-        std::memcpy(out + 16, &length, 2);
-        out[18] = static_cast<char>(entry->d_type);  // DT_* values agree
-        std::memcpy(out + dirent_header, entry->d_name, name_length);
-        used += record;
         ++description.stream_position;
     }
     return static_cast<long>(used);
@@ -1078,7 +1107,8 @@ long get_directory_entries(descriptors::Description &description, std::uint64_t 
 /// lseek on a directory getdents64 reads from: positions count entries.
 std::optional<long> seek_stream(descriptors::Description &description, std::int64_t offset, int whence) {
     const std::lock_guard lock(description.stream_mutex);
-    if (description.stream == nullptr) return std::nullopt;
+    const bool listed = proc::listed_entries(description) != nullptr;
+    if (description.stream == nullptr && !listed) return std::nullopt;
     std::int64_t target;
     switch (whence) {
         case SEEK_SET: target = offset; break;
@@ -1086,6 +1116,10 @@ std::optional<long> seek_stream(descriptors::Description &description, std::int6
         default: return -linux_errno::einval;
     }
     if (target < 0) return -linux_errno::einval;
+    if (listed) {  // generic_file_llseek: any position; one past the entries lists nothing
+        description.stream_position = target;
+        return description.stream_position;
+    }
     ::rewinddir(description.stream);
     description.stream_position = 0;
     while (description.stream_position < target && next_entry(description) != nullptr) {
@@ -1291,10 +1325,13 @@ namespace {
 
 long faccessat_unnoted(int directory, std::uint64_t path, int mode, int flags) {
     // The /proc names the runtime serves and the directories /proc, /proc/self, /proc/self/task; a name under
-    // /proc it does not serve is ENOENT, as for open(). The process is the owner, so grant by the owner bits.
+    // /proc it does not serve is ENOENT, as for open(), a link of map_files followed EPERM. The process is the owner
+    // (map_files: proc_fd_permission grants it what the owner bits give, though root owns it), so grant by the owner
+    // bits.
     if (const auto absolute = guest_absolute(directory, path)) {
         if (const auto entry = proc::stat_entry(*absolute, (flags & linux_at_symlink_nofollow) == 0)) {
             if (entry->type == proc::StatEntry::Type::absent) return -linux_errno::enoent;
+            if (entry->type == proc::StatEntry::Type::refused) return -linux_errno::eperm;
             if ((mode & 07) == 0) return 0;  // F_OK: the name is there
             return (mode & 07 & ~((entry->mode >> 6) & 07)) == 0 ? 0 : -linux_errno::eacces;
         }
@@ -1358,11 +1395,13 @@ long newfstatat_unnoted(int directory, std::uint64_t path, std::uint64_t buffer,
     const bool empty = path == 0 || *as_pointer<const char>(path) == '\0';
     if (empty && (flags & linux_at_empty_path)) return sys_fstat(directory, buffer);
     // The /proc names the runtime serves and the directories /proc, /proc/self, /proc/self/task, with
-    // Android's type, mode and link count; a name under /proc it does not serve is ENOENT, as for open().
+    // Android's type, mode and link count; a name under /proc it does not serve is ENOENT, as for open(), a link of
+    // map_files followed EPERM.
     const bool follow = (flags & linux_at_symlink_nofollow) == 0;
     if (const auto absolute = guest_absolute(directory, path)) {
         if (const auto entry = proc::stat_entry(*absolute, follow)) {
             if (entry->type == proc::StatEntry::Type::absent) return -linux_errno::enoent;
+            if (entry->type == proc::StatEntry::Type::refused) return -linux_errno::eperm;
             *as_pointer<LinuxStat>(buffer) = proc_stat(*entry, *absolute);
             return 0;
         }
@@ -1946,6 +1985,8 @@ long read_or_write(int fd, bool writing, const iovec *vectors, int count, Plain 
     // An inotify instance is open for reading only (vfs_write's EBADF), and reads whole events.
     if (description->kind() == Description::Kind::inotify && writing) return -linux_errno::ebadf;
     if (count == 0) return 0;  // Linux moves nothing; Darwin answers EINVAL for no vectors
+    // A folder of /proc the runtime lists (map_files): generic_read_dir's EISDIR. A write finds it opened read-only.
+    if (!writing && proc::listed_entries(*description) != nullptr) return -linux_errno::eisdir;
     if (description->kind() == Description::Kind::inotify) return inotify::read(*description, vectors, count);
     if (writing) {
         if (auto *file = memfd::as_file(*description)) return memfd::write(*file, vectors, count, -1);
@@ -2002,6 +2043,10 @@ long sys_writev(int fd, std::uint64_t vectors, int count) {
 
 long sys_pread64(int fd, std::uint64_t buffer, std::uint64_t size, std::int64_t offset) {
     return with_description(fd, [&](Description &description) {
+        // A listed folder of /proc: ksys_pread64's EINVAL for a negative offset, then generic_read_dir's EISDIR.
+        if (proc::listed_entries(description) != nullptr) {
+            return offset < 0 ? -linux_errno::einval : -linux_errno::eisdir;
+        }
         const long moved = result_or_error(::pread(description.host(), as_pointer<void>(buffer), size, offset));
         if (moved > 0 && offset >= 0) {
             const auto bytes = static_cast<std::uint64_t>(moved);
@@ -2024,6 +2069,11 @@ long sys_pwrite64(int fd, std::uint64_t buffer, std::uint64_t size, std::int64_t
 
 long sys_preadv(int fd, std::uint64_t vectors, int count, std::int64_t offset) {
     return with_description(fd, [&](Description &description) {
+        // A listed folder of /proc: EINVAL for a negative offset, 0 for no vectors, else generic_read_dir's EISDIR.
+        if (proc::listed_entries(description) != nullptr) {
+            if (offset < 0) return -linux_errno::einval;
+            return count == 0 ? 0L : -linux_errno::eisdir;
+        }
         const long moved =
             result_or_error(::preadv(description.host(), as_pointer<const iovec>(vectors), count, offset));
         if (moved > 0 && offset >= 0) {
