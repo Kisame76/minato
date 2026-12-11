@@ -5587,6 +5587,58 @@ TEST(proc_self_map_files_names_each_file_mapping_and_gives_its_path_by_readlink_
     call(nr_close, {unsigned_of(file)});
 }
 
+TEST(the_folders_of_proc_open_and_list_what_the_runtime_serves_in_them) {
+    // opendir of /proc, the process's folder, its task and a thread's task/<tid>, which an app opens as Android 15's
+    // kernel lets it (proc-owner-test: "opened ok" with O_DIRECTORY for each). readdir lists "." and "..", then the
+    // entries: /proc its files and then self and the process, task a folder per thread, a thread's folder its comm,
+    // stat and status; a write mode is EISDIR, as for every folder.
+    const Scratch scratch;
+    static apkrt::threads::GuestThread main_thread{}, other{};
+    const auto pid = static_cast<std::int32_t>(::getpid());
+    const bool add_main = !apkrt::threads::comm(pid);
+    if (add_main) {
+        main_thread.tid = pid;
+        apkrt::threads::add(main_thread);
+    }
+    other.tid = apkrt::threads::new_tid();
+    apkrt::threads::add(other);
+    const auto list = [](const std::string &path) {  // name -> type, or {"error": errno}
+        std::map<std::string, unsigned> listed;
+        const auto folder = open_guest(at_fdcwd, path.c_str(), o_rdonly | o_directory | o_cloexec);
+        if (folder < 0) return std::map<std::string, unsigned>{{"error", static_cast<unsigned>(-folder)}};
+        alignas(8) static char buffer[16 * 1024];
+        for (long size; (size = call(nr_getdents64, {unsigned_of(folder), address(buffer), sizeof buffer})) > 0;) {
+            for (const auto &one : entries_of(buffer, size)) listed[one.name] = one.type;
+        }
+        call(nr_close, {unsigned_of(folder)});
+        return listed;
+    };
+    const auto self = std::to_string(pid);
+    auto proc = list("/proc");
+    CHECK(proc["."] == DT_DIR && proc[".."] == DT_DIR && proc["self"] == DT_LNK && proc[self] == DT_DIR);
+    CHECK(proc["cpuinfo"] == DT_REG && proc["meminfo"] == DT_REG);
+    for (const std::string &folder : {std::string("/proc/self"), "/proc/" + self}) {
+        auto own = list(folder);
+        CHECK(own["."] == DT_DIR && own["task"] == DT_DIR && own["map_files"] == DT_DIR);
+        CHECK(own["stat"] == DT_REG && own["status"] == DT_REG && own["comm"] == DT_REG && own["exe"] == DT_LNK);
+        CHECK(!own.contains("error") && !own.contains("fd"));  // fd: not a folder the runtime lists
+    }
+    auto task = list("/proc/self/task");
+    CHECK(task[std::to_string(other.tid)] == DT_DIR && task[self] == DT_DIR && task.size() >= 4);
+    auto thread = list(std::format("/proc/self/task/{}", other.tid));
+    CHECK(thread.size() == 5 && thread["comm"] == DT_REG && thread["stat"] == DT_REG && thread["status"] == DT_REG);
+    CHECK(list("/proc/self/task/999999") == (std::map<std::string, unsigned>{{"error", enoent}}));
+    CHECK(open_guest(at_fdcwd, "/proc/self/task", o_wronly | o_cloexec) == -eisdir);
+    const auto folder = open_guest(at_fdcwd, "/proc/self", o_rdonly | o_directory | o_cloexec);
+    LinuxStat status{};
+    CHECK(call(nr_fstat, {unsigned_of(folder), address(&status)}) == 0 && status.mode == (S_IFDIR | 0555));
+    char byte = 0;
+    CHECK(call(nr_read, {unsigned_of(folder), address(&byte), 1}) == -eisdir);
+    call(nr_close, {unsigned_of(folder)});
+    apkrt::threads::forget(other);
+    if (add_main) apkrt::threads::forget(main_thread);
+}
+
 }  // namespace
 
 int main() {

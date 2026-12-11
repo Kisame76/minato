@@ -87,8 +87,9 @@ struct ListedEntry {
     std::uint64_t inode = 0;
 };
 
-/// For a folder of /proc that open() listed itself (/proc/self/map_files, at its open, as Linux's readdir lists the
-/// mappings at that moment): its entries, "." and ".." first; nullptr for every other description. getdents64 reads
+/// For a folder of /proc that open() listed itself, at its open (/proc, the process's folder, its task, a thread's
+/// task/<tid>, and map_files with the mappings at that moment, as Linux's readdir lists them): its entries, "." and
+/// ".." first; nullptr for every other description. getdents64 reads
 /// them from the description's stream_position (under its stream_mutex), which lseek sets.
 const std::vector<ListedEntry> *listed_entries(const descriptors::Description &description);
 

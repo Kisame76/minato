@@ -1985,7 +1985,8 @@ long read_or_write(int fd, bool writing, const iovec *vectors, int count, Plain 
     // An inotify instance is open for reading only (vfs_write's EBADF), and reads whole events.
     if (description->kind() == Description::Kind::inotify && writing) return -linux_errno::ebadf;
     if (count == 0) return 0;  // Linux moves nothing; Darwin answers EINVAL for no vectors
-    // A folder of /proc the runtime lists (map_files): generic_read_dir's EISDIR. A write finds it opened read-only.
+    // A folder of /proc the runtime lists (proc::listed_entries): generic_read_dir's EISDIR. A write finds it opened
+    // read-only.
     if (!writing && proc::listed_entries(*description) != nullptr) return -linux_errno::eisdir;
     if (description->kind() == Description::Kind::inotify) return inotify::read(*description, vectors, count);
     if (writing) {

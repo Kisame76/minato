@@ -977,9 +977,70 @@ std::uint64_t listed_inode(std::string_view name) {
     return hash != 0 ? hash : 1;
 }
 
+/// The guest's new descriptor of a folder of /proc the runtime lists, `listed` ("." and ".." first), named `name`;
+/// EISDIR for an open with a write mode, as Linux's may_open gives a folder. The host descriptor is /dev/null's,
+/// which only carries the description.
+long open_listed(std::vector<ListedEntry> listed, std::string name, int linux_flags) {
+    constexpr int access_mode = 03, nonblock = 04000, cloexec = 02000000;
+    if ((linux_flags & access_mode) != 0) return -sys::linux_errno::eisdir;
+    const int host = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (host < 0) return -sys::to_linux_errno(errno);
+    auto description = std::make_shared<ListedDirectory>(host, (linux_flags & nonblock) != 0, std::move(listed));
+    description->written_path = std::move(name);
+    return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
+}
+
+/// The folders of /proc that open() lists besides map_files: /proc, the process's folder (/proc/self, /proc/<pid>),
+/// its task and a living thread's task/<tid>. Each lists "." and "..", then what the runtime serves in it, in the
+/// order Linux's readdir gives: /proc its files of the system, then self and the process (proc_root_readdir, then
+/// proc_pid_readdir); the process's folder in tgid_base_stuff's order and a thread's in tid_base_stuff's, without an
+/// entry stat_entry finds absent; task the threads by number. nullopt for another path, else the folder's name (the
+/// pid's for self) and its entries.
+std::optional<std::pair<std::string, std::vector<ListedEntry>>> served_folder(std::string_view path) {
+    constexpr unsigned char dt_dir = 4, dt_reg = 8, dt_lnk = 10;
+    const auto pid = std::to_string(::getpid());
+    const auto entry = own_entry(path);
+    std::string name;
+    std::vector<std::pair<std::string, unsigned char>> names;
+    if (path == "/proc") {
+        name = "/proc";
+        names = {{"cpuinfo", dt_reg}, {"meminfo", dt_reg}, {"self", dt_lnk}, {pid, dt_dir}};
+    } else if (path == "/proc/self" || path == "/proc/" + pid) {
+        name = "/proc/" + pid;
+        for (const std::string_view each :
+             {"task", "map_files", "environ", "auxv", "status", "personality", "comm", "syscall", "cmdline", "stat",
+              "maps", "mem", "cwd", "root", "exe", "mountstats", "smaps", "pagemap", "stack", "io"}) {
+            const auto served = stat_entry(name + "/" + std::string(each), false);
+            if (!served || served->type == StatEntry::Type::absent) continue;
+            const auto type = served->type == StatEntry::Type::directory ? dt_dir
+                              : served->type == StatEntry::Type::symlink ? dt_lnk
+                                                                          : dt_reg;
+            names.emplace_back(std::string(each), type);
+        }
+    } else if (entry && *entry == "task") {
+        name = "/proc/" + pid + "/task";
+        std::vector<std::int32_t> tids;
+        apkrt::threads::for_each([&](apkrt::threads::GuestThread &thread) { tids.push_back(thread.tid); });
+        std::sort(tids.begin(), tids.end());
+        for (const auto tid : tids) names.emplace_back(std::to_string(tid), dt_dir);
+    } else if (const auto thread = entry ? thread_entry(*entry) : std::nullopt; thread && thread->second.empty()) {
+        if (!apkrt::threads::comm(thread->first)) return std::nullopt;  // a thread that is gone: open's ENOENT
+        name = std::format("/proc/{}/task/{}", pid, thread->first);
+        names = {{"status", dt_reg}, {"comm", dt_reg}, {"stat", dt_reg}};
+    } else {
+        return std::nullopt;
+    }
+    std::vector<ListedEntry> listed{{".", dt_dir, listed_inode(name)}, {"..", dt_dir, listed_inode("..")}};
+    for (auto &[each, type] : names) {
+        const auto inode = listed_inode(name + "/" + each);
+        listed.push_back({std::move(each), type, inode});
+    }
+    return std::pair{std::move(name), std::move(listed)};
+}
+
 /// openat of /proc/self/map_files (`entry` "map_files") or of one of its links ("map_files/<name>").
 long open_map_files(std::string_view entry, std::string name, int linux_flags) {
-    constexpr int access_mode = 03, nonblock = 04000, no_follow = 0100000, cloexec = 02000000;
+    constexpr int no_follow = 0100000;
     constexpr unsigned char dt_dir = 4, dt_lnk = 10;
     if (entry != "map_files") {
         // A link: following it is proc_map_files_get_link's, which wants CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE in
@@ -987,18 +1048,13 @@ long open_map_files(std::string_view entry, std::string name, int linux_flags) {
         if (!map_files_link(entry.substr(std::string_view("map_files/").size()))) return -sys::linux_errno::enoent;
         return (linux_flags & no_follow) != 0 ? -sys::linux_errno::eloop : -sys::linux_errno::eperm;
     }
-    if ((linux_flags & access_mode) != 0) return -sys::linux_errno::eisdir;
     std::vector<ListedEntry> listed{{".", dt_dir, listed_inode(name)}, {"..", dt_dir, listed_inode("..")}};
     for (const auto &link : map_files_links()) {
         auto link_name = map_files_name(link);
         const auto inode = listed_inode(link_name);
         listed.push_back({std::move(link_name), dt_lnk, inode});
     }
-    const int host = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
-    if (host < 0) return -sys::to_linux_errno(errno);
-    auto description = std::make_shared<ListedDirectory>(host, (linux_flags & nonblock) != 0, std::move(listed));
-    description->written_path = std::move(name);
-    return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
+    return open_listed(std::move(listed), std::move(name), linux_flags);
 }
 
 }  // namespace
@@ -1124,6 +1180,8 @@ std::optional<long> open(std::string_view path, int linux_flags) {
         contents = meminfo();
     } else if (path == "/linkerconfig/apex.libraries.config.txt") {
         contents = dl::apex_libraries_config();
+    } else if (auto folder = served_folder(path)) {
+        return open_listed(std::move(folder->second), std::move(folder->first), linux_flags);
     } else if (const auto entry = own_entry(path)) {
         name = std::format("/proc/{}/{}", ::getpid(), *entry);  // /proc/self is a link to it
         if (*entry == "map_files" || entry->starts_with("map_files/")) {
