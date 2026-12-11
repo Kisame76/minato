@@ -1,0 +1,52 @@
+I/proc-owner-test-debuggable: FLAG_DEBUGGABLE: set
+I/proc-owner-test-debuggable: PR_GET_DUMPABLE: 1
+I/proc-owner-test-debuggable: /proc: dir 0555 root's; access R|X allowed; opened ok
+I/proc-owner-test-debuggable: /proc/cpuinfo: file 0444 root's; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/meminfo: file 0444 root's; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self: link 0777 root's
+I/proc-owner-test-debuggable: /proc/self by stat: dir 0555 the app's own; access R|X allowed; opened ok
+I/proc-owner-test-debuggable: /proc/<pid>: dir 0555 the app's own; access R|X allowed; opened ok
+I/proc-owner-test-debuggable: /proc/self/stat: file 0444 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/maps: file 0444 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/smaps: file 0444 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/cmdline: file 0444 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/status: file 0444 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/comm: file 0644 the app's own; access R allowed, W allowed; opened for reading ok, for writing ok
+I/proc-owner-test-debuggable: /proc/self/task: dir 0555 the app's own; access R|X allowed; opened ok
+I/proc-owner-test-debuggable: /proc/self/task/<tid>: dir 0555 the app's own; access R|X allowed; opened ok
+I/proc-owner-test-debuggable: /proc/self/task/<tid>/comm: file 0644 the app's own; access R allowed, W allowed; opened for reading ok, for writing ok
+I/proc-owner-test-debuggable: /proc/self/task/<tid>/stat: file 0444 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/task/<tid>/status: file 0444 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/exe: link 0777 the app's own
+I/proc-owner-test-debuggable: /proc/self/cwd: link 0777 the app's own
+I/proc-owner-test-debuggable: /proc/self/root: link 0777 the app's own
+I/proc-owner-test-debuggable: /proc/self/map_files: dir 0500 the app's own; access R|X allowed; opened ok
+I/proc-owner-test-debuggable: /proc/self/fd/<n>: link 0500 the app's own
+I/proc-owner-test-debuggable: /proc/self/environ: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/auxv: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/personality: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/syscall: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/stack: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/pagemap: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/io: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/mountstats: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-debuggable: /proc/self/mem: file 0600 the app's own; access R allowed, W allowed; opened for reading ok
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): 0, PR_GET_DUMPABLE 1
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/status file 0444 the app's own
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/task/<tid> dir 0555 the app's own
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/map_files dir 0500 the app's own
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/exe link 0777 the app's own
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/environ opened ok
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/comm opened for writing ok
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/task/<tid>/comm opened for writing ok
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): 0, PR_GET_DUMPABLE 0
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/status file 0444 root's
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/task/<tid> dir 0555 the app's own
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/map_files dir 0500 root's
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/exe link 0777 root's
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/environ opened EACCES
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/comm opened for writing EACCES
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/task/<tid>/comm opened for writing ok
+I/proc-owner-test-debuggable: PR_SET_DUMPABLE(2): EINVAL
+I/proc-owner-test-debuggable: the start's value set back: 0, PR_GET_DUMPABLE 1
+I/proc-owner-test-debuggable: done

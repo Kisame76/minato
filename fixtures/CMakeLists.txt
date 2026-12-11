@@ -389,6 +389,8 @@ add_executable(proc-size-test suite/proc-size-test.c)
 add_executable(proc-status-test suite/proc-status-test.c)
 # thread-proc-test: one thread's comm, stat and status under /proc/self/task, and a new thread's comm.
 add_executable(thread-proc-test suite/thread-proc-test.c)
+# proc-dumpable-test: PR_GET_DUMPABLE and PR_SET_DUMPABLE, and who owns the process's /proc entries either way.
+add_executable(proc-dumpable-test suite/proc-dumpable-test.c)
 # sensors-test: libandroid's sensor manager and an event queue without sensors.
 add_executable(sensors-test suite/sensors-test.c)
 target_link_libraries(sensors-test PRIVATE android)

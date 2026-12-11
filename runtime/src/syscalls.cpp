@@ -545,6 +545,8 @@ long sys_clock_nanosleep(int linux_clock, int flags, std::uint64_t request, std:
 // --- Process ------------------------------------------------------------------------------------------
 
 // prctl options (include/uapi/linux/prctl.h).
+constexpr int pr_get_dumpable = 3;
+constexpr int pr_set_dumpable = 4;
 constexpr int pr_set_name = 15;
 constexpr int pr_get_name = 16;
 constexpr int pr_set_tagged_addr_ctrl = 55;
@@ -555,6 +557,14 @@ constexpr std::size_t task_name_size = 16;  // TASK_COMM_LEN
 long sys_prctl(int option, std::uint64_t argument, std::uint64_t address, std::uint64_t vma_name) {
     const auto subcommand = argument;
     switch (option) {
+        case pr_get_dumpable:
+            // The process's dumpable flag (proc.h), which decides who owns its /proc entries.
+            return apkrt::proc::dumpable();
+        case pr_set_dumpable:
+            // kernel/sys.c: SUID_DUMP_DISABLE (0) or SUID_DUMP_USER (1) only, else EINVAL.
+            if (argument != 0 && argument != 1) return -linux_errno::einval;
+            apkrt::proc::set_dumpable(static_cast<int>(argument));
+            return 0;
         case pr_set_name: {
             // The thread's comm (threads.h), which its /proc files and PR_GET_NAME show, and its host name.
             char name[task_name_size] = {};

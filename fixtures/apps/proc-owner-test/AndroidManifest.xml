@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Who owns an app's own /proc entries, and what access and open give it there (proc-owner-test): an app that is
+     neither debuggable nor profileable from the shell, which zygote leaves not dumpable. Its twins
+     proc-owner-test-debuggable and proc-owner-test-profileable run the same code. Android 15's log is
+     fixtures/expected/proc-owner-test.logcat (tools/android-reference.sh). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.procowner" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="@string/app_name"
+      android:name="io.github.kisame76.minato.test.procowner.ProcOwnerApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

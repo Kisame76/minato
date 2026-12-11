@@ -39,6 +39,9 @@ often its cause comes, such as ART's log of a failed resolution (minato-resolve)
 With --never <text>, once or more, no line of the process's log may hold this text: a class's methods that must all
 be written, which the managers' generator logs once each as "Unwritten: <class>.<method>" (ADR-0045 decision 3).
 
+With --gap <text>, once or more, the app's lines that start with this text after "<app>: " are left out of both logs
+before they are compared, Android's and the process's: a known gap, which the check names in its list and comment.
+
 With --status <n>, the run must end by itself with status n, where every other run ends with 0: an app whose exception
 no thread catches ends with SIGKILL from Android's handler, 137 (128 + 9) through apk-run's session (ADR-0039,
 crash-test).
@@ -161,6 +164,7 @@ def main():
     status = 0
     once = []
     never = []
+    gaps = []
     environment = []
     log_file = None
     while args[:1] in (["--log"], ["--apk-inspect"], ["--restart"], ["--lifecycle"], ["--until"], ["--drawn"],
@@ -168,7 +172,7 @@ def main():
                        ["--in-order"], ["--obb"], ["--packs"], ["--pick"], ["--pick-photo"], ["--pick-save"],
                        ["--pick-tree"], ["--export-dir"], ["--shares"], ["--sensor-script"], ["--grant-location"],
                        ["--location-script"], ["--device-profile"], ["--odex"], ["--status"], ["--once"], ["--never"],
-                       ["--env"], ["--webview-fake"],
+                       ["--env"], ["--webview-fake"], ["--gap"],
                        ["--split"]):
         if args[0] == "--restart":
             restart, args = True, args[1:]
@@ -212,6 +216,8 @@ def main():
             once, args = once + [args[1]], args[2:]
         elif len(args) > 1 and args[0] == "--never":
             never, args = never + [args[1]], args[2:]
+        elif len(args) > 1 and args[0] == "--gap":
+            gaps, args = gaps + [args[1]], args[2:]
         elif len(args) > 1 and args[0] == "--status":
             status, args = int(args[1]), args[2:]
         elif args[0] == "--drawn":
@@ -308,7 +314,7 @@ def main():
         sys.exit(1)
     if expected.endswith(".logcat"):
         marks = certificate_mask.marks(apk_inspect, apk) if apk_inspect else {}
-        compare_log(app, result, expected, marks, until, status)
+        compare_log(app, result, expected, marks, until, status, gaps)
         return
 
     with open(expected, encoding="utf-8") as handle:
@@ -355,17 +361,23 @@ def until_line(lines, app, until):
     return lines
 
 
-def compare_log(app, result, expected, marks, until=None, status=0):
+def compare_log(app, result, expected, marks, until=None, status=0, gaps=()):
     """The process's log lines with the app's tag against Android's, in order, with the APK's proven certificates
     marked (certificate_mask's marks); the device's lines are shown. With `until`, both up to their first line
-    "<app>: <until>". The run must have ended with `status`."""
+    "<app>: <until>". The run must have ended with `status`. A line whose text after "<app>: " starts with one of
+    `gaps` is left out of both."""
+    def known_gap(line):
+        text = line.split(f"/{app}: ", 1)[1] if f"/{app}: " in line else ""
+        return any(text.startswith(gap) for gap in gaps)
+
     with open(expected, encoding="utf-8") as handle:
-        wanted = until_line(handle.read().splitlines(), app, until)
+        wanted = [line for line in until_line(handle.read().splitlines(), app, until) if not known_gap(line)]
     log = certificate_mask.mask(result.stderr, marks).splitlines()
     # A WebView's console messages, which Android logs under chromium, are the app's lines when Android's have one.
     console = any(line.startswith("I/chromium: [INFO:CONSOLE(") for line in wanted)
     got = until_line([line for line in log if re.match(rf"^[VDIWEF]/{re.escape(app)}: ", line)
                       or (console and line.startswith("I/chromium: [INFO:CONSOLE("))], app, until)
+    got = [line for line in got if not known_gap(line)]
     device = [line for line in log if re.match(rf"^[VDIWEF]/{re.escape(app)}-device: ", line)]
     if result.returncode == status and got == wanted:
         print(f"{app} logged what Android 15 logs, {len(got)} lines" + (f", and ended with status {status}" if status else ""))

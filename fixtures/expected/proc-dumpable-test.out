@@ -1,0 +1,35 @@
+PR_SET_DUMPABLE(1): 0, PR_GET_DUMPABLE 1
+  /proc/self by lstat: root's 0777
+  /proc/self by stat: mine 0555
+  /proc/self/task: mine 0555
+  /proc/self/task/<tid>: mine 0555
+  /proc/self/status: mine 0444
+  /proc/self/comm: mine 0644
+  /proc/self/task/<tid>/comm: mine 0644
+  /proc/self/exe: mine 0777
+  /proc/self/fd/<n>: mine 0500
+  /proc/self/environ: mine 0400
+  /proc/self/status: access R ok; opened for reading ok
+  /proc/self/comm: access W ok; opened for writing ok
+  the other thread's task comm: access W ok; opened for writing ok
+  /proc/self/environ: access R ok; opened for reading ok
+  pthread_setname_np of the other thread: 0; pthread_getname_np: 0 (the name given)
+PR_SET_DUMPABLE(0): 0, PR_GET_DUMPABLE 0
+  /proc/self by lstat: root's 0777
+  /proc/self by stat: mine 0555
+  /proc/self/task: mine 0555
+  /proc/self/task/<tid>: mine 0555
+  /proc/self/status: root's 0444
+  /proc/self/comm: root's 0644
+  /proc/self/task/<tid>/comm: root's 0644
+  /proc/self/exe: root's 0777
+  /proc/self/fd/<n>: root's 0500
+  /proc/self/environ: root's 0400
+  /proc/self/status: access R ok; opened for reading ok
+  /proc/self/comm: access W EACCES; opened for writing EACCES
+  the other thread's task comm: access W ok; opened for writing ok
+  /proc/self/environ: access R EACCES; opened for reading EACCES
+  pthread_setname_np of the other thread: 0; pthread_getname_np: 0 (the name given)
+PR_SET_DUMPABLE(2): EINVAL
+PR_SET_DUMPABLE(1) again: 0, PR_GET_DUMPABLE 1
+done

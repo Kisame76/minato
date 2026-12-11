@@ -1206,8 +1206,23 @@ final class ManifestPackage {
                 case "activity-alias": mActivities.add(parseAlias(parser)); break;
                 case "service": mServices.add(parseService(parser)); break;
                 case "provider": mProviders.add(parseProvider(parser)); break;
+                case "profileable": parseProfileable(parser, ai); break;
                 default: break;
             }
+        }
+    }
+
+    // <profileable android:shell="true"> in <application>, as ParsingPackageUtils.parseProfileable: profiling from the
+    // shell stays off unless the tag asks for it. ActivityThread.main makes such a process dumpable, as zygote's
+    // PROFILE_FROM_SHELL does.
+    private void parseProfileable(XmlResourceParser parser, ApplicationInfo ai) {
+        TypedArray sa = resources.obtainAttributes(parser, R.styleable.AndroidManifestProfileable);
+        try {
+            if (sa.getBoolean(R.styleable.AndroidManifestProfileable_shell, false)) {
+                ai.privateFlags |= ApplicationInfo.PRIVATE_FLAG_PROFILEABLE_BY_SHELL;
+            }
+        } finally {
+            sa.recycle();
         }
     }
 

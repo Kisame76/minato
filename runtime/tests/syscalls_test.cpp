@@ -1138,7 +1138,8 @@ TEST(files_belong_to_whom_android_15_gives_them) {
     CHECK(owner("/system") == "0:0");
     CHECK(owner("/dev/null") == "0:0");
 
-    // fstat finds the owner by the descriptor's file; a pipe and the files of /proc/self belong to the process.
+    // fstat finds the owner by the descriptor's file; a pipe belongs to the process, the files of /proc/self as
+    // task_dump_owner gives them: root's while the process is not dumpable (an app's start), the process's after.
     const auto fd = open_guest(at_fdcwd, "/data/user/0/io.example/new", o_creat | o_wronly, 0600);
     LinuxStat status{};
     CHECK(call(nr_fstat, {unsigned_of(fd), address(&status)}) == 0 && status.uid == 10100 && status.gid == 10100);
@@ -1152,7 +1153,10 @@ TEST(files_belong_to_whom_android_15_gives_them) {
           status.gid == 10100);
     for (const int end : ends) call(nr_close, {unsigned_of(end)});
     const auto proc = open_guest(at_fdcwd, "/proc/self/stat", o_rdonly);
+    CHECK(call(nr_fstat, {unsigned_of(proc), address(&status)}) == 0 && status.uid == 0 && status.gid == 0);
+    CHECK(call(nr_prctl, {4, 1, 0, 0, 0}) == 0);  // PR_SET_DUMPABLE 1
     CHECK(call(nr_fstat, {unsigned_of(proc), address(&status)}) == 0 && status.uid == 10100 && status.gid == 10100);
+    CHECK(call(nr_prctl, {4, 0, 0, 0, 0}) == 0);
     call(nr_close, {unsigned_of(proc)});
 }
 
@@ -5585,6 +5589,174 @@ TEST(proc_self_map_files_names_each_file_mapping_and_gives_its_path_by_readlink_
     call(nr_close, {unsigned_of(folder)});
     call(nr_close, {unsigned_of(reading)});
     call(nr_close, {unsigned_of(file)});
+}
+
+TEST(prctl_dumpable_starts_at_0_and_takes_only_0_or_1) {
+    // kernel/sys.c: PR_GET_DUMPABLE (3) gives the mm's flag, PR_SET_DUMPABLE (4) takes SUID_DUMP_DISABLE (0) or
+    // SUID_DUMP_USER (1) and answers EINVAL to anything else. An app's process starts at 0, as zygote's
+    // SpecializeCommon leaves it for an app uid; a debuggable or shell-profileable app is at 1 when its code runs
+    // [verified: proc-owner-test on the emulator, 2026-12-09].
+    constexpr std::uint64_t pr_get_dumpable = 3, pr_set_dumpable = 4;
+    CHECK(call(nr_prctl, {pr_get_dumpable, 0, 0, 0, 0}) == 0);
+    CHECK(call(nr_prctl, {pr_set_dumpable, 1, 0, 0, 0}) == 0);
+    CHECK(call(nr_prctl, {pr_get_dumpable, 0, 0, 0, 0}) == 1);
+    CHECK(call(nr_prctl, {pr_set_dumpable, 2, 0, 0, 0}) == -einval);  // SUID_DUMP_ROOT is the sysctl's alone
+    CHECK(call(nr_prctl, {pr_get_dumpable, 0, 0, 0, 0}) == 1);
+    CHECK(call(nr_prctl, {pr_set_dumpable, 0, 0, 0, 0}) == 0);
+    CHECK(call(nr_prctl, {pr_get_dumpable, 0, 0, 0, 0}) == 0);
+}
+
+TEST(the_process_s_proc_entries_are_root_s_until_it_is_dumpable_but_its_0555_folders_are_its_own) {
+    // Linux 6.6's task_dump_owner (fs/proc/base.c), as proc-owner-test shows it on the emulator for a release app
+    // (dumpable 0) and a debuggable or shell-profileable one (1), 2026-12-09: an entry of the process's folder is the
+    // app's while the process is dumpable, root's else, but a folder of mode exactly 0555 (the process's, task,
+    // task/<tid>) is the app's either way; /proc, its system files and the link /proc/self are root's always. Access
+    // and open go by that owner's bits, with the process's exceptions: its threads' task/<tid>/comm reads and writes
+    // for it whoever owns it (proc_tid_comm_permission, which pthread_setname_np of another thread uses), and
+    // map_files lets it in (proc_fd_permission); /proc/<pid>/comm has no such op. The files that are the owner's alone
+    // (environ, auxv, mem, ...) are root's and refused while the process is not dumpable; once it is, the runtime
+    // serves environ and auxv and has none of the others.
+    constexpr std::uint64_t pr_set_dumpable = 4, r = 4, w = 2, x = 1;
+    const Scratch scratch;
+    const MainStack stack;  // a start's stack, which environ and auxv read
+    static apkrt::threads::GuestThread main_thread{}, other{};
+    const auto pid = static_cast<std::int32_t>(::getpid());
+    const bool add_main = !apkrt::threads::comm(pid);
+    if (add_main) {
+        main_thread.tid = pid;
+        apkrt::threads::add(main_thread);
+        CHECK(apkrt::threads::set_comm(pid, "proc-owner"));
+    }
+    other.tid = apkrt::threads::new_tid();
+    apkrt::threads::add(other);
+    CHECK(apkrt::threads::set_comm(other.tid, "worker"));
+    const std::string task = std::format("/proc/self/task/{}", other.tid);
+    LinuxStat status{};
+    const auto owner = [&status](const std::string &path, bool follow = false) {  // "uid:gid mode"
+        const auto result = call(nr_newfstatat, {at_fdcwd, address(path.c_str()), address(&status),
+                                                 follow ? 0 : at_symlink_nofollow});
+        if (result != 0) return "error " + std::to_string(-result);
+        return std::format("{}:{} {:o}", status.uid, status.gid, status.mode & 07777);
+    };
+    const auto access = [](const std::string &path, std::uint64_t mode) {
+        return call(nr_faccessat, {at_fdcwd, address(path.c_str()), mode});
+    };
+    const auto opened = [](const std::string &path, std::uint64_t flags) {  // 0 or -errno
+        const auto fd = open_guest(at_fdcwd, path.c_str(), flags | o_cloexec);
+        if (fd >= 0) call(nr_close, {unsigned_of(fd)});
+        return fd >= 0 ? std::int64_t{0} : fd;
+    };
+    const std::vector<std::string> files = {"/proc/self/stat",   "/proc/self/maps", "/proc/self/smaps",
+                                            "/proc/self/cmdline", "/proc/self/status", task + "/stat",
+                                            task + "/status"};
+    const std::vector<std::string> owners_alone = {"environ", "auxv", "personality", "syscall",
+                                                   "stack",   "pagemap", "io",       "mountstats"};
+    for (const std::uint64_t dumpable : {std::uint64_t{0}, std::uint64_t{1}}) {
+        CHECK(call(nr_prctl, {pr_set_dumpable, dumpable, 0, 0, 0}) == 0);
+        const std::string own = dumpable == 1 ? "10100:10100" : "0:0";
+        CHECK(owner("/proc") == "0:0 555");
+        CHECK(owner("/proc/cpuinfo") == "0:0 444" && owner("/proc/meminfo") == "0:0 444");
+        CHECK(owner("/proc/self") == "0:0 777");
+        CHECK(owner("/proc/self", true) == "10100:10100 555");
+        CHECK(owner(std::format("/proc/{}", pid), true) == "10100:10100 555");
+        CHECK(owner("/proc/self/task") == "10100:10100 555" && owner(task) == "10100:10100 555");
+        CHECK(access("/proc/self/task", r | x) == 0 && access(task, r | x) == 0);
+        for (const auto &file : files) {
+            CHECK(owner(file) == own + " 444");
+            CHECK(access(file, r) == 0 && access(file, w) == -eacces && opened(file, o_rdonly) == 0);
+        }
+        CHECK(owner("/proc/self/comm") == own + " 644" && owner(task + "/comm") == own + " 644");
+        for (const char *link : {"/proc/self/exe", "/proc/self/cwd", "/proc/self/root"}) {
+            CHECK(owner(link) == own + " 777");
+        }
+        CHECK(owner("/proc/self/map_files") == own + " 500" && access("/proc/self/map_files", r | x) == 0);
+        // /proc/<pid>/comm by its owner's bits alone; task/<tid>/comm reads and writes for the process's threads.
+        CHECK(access("/proc/self/comm", r) == 0 && opened("/proc/self/comm", o_rdonly) == 0);
+        CHECK(access("/proc/self/comm", w) == (dumpable == 1 ? 0 : -eacces));
+        CHECK(opened("/proc/self/comm", o_wronly) == (dumpable == 1 ? 0 : -eacces));
+        CHECK(access(task + "/comm", r | w) == 0);
+        const auto comm = open_guest(at_fdcwd, (task + "/comm").c_str(), o_wronly | o_cloexec);
+        const std::string name = "renamed-" + std::to_string(dumpable);
+        CHECK(comm >= 0 && write_text(comm, name) == static_cast<std::int64_t>(name.size()));
+        call(nr_close, {unsigned_of(comm)});
+        CHECK(apkrt::threads::comm(other.tid) == name);
+        for (const auto &entry : owners_alone) {
+            const std::string path = "/proc/self/" + entry;
+            if (dumpable == 0) {
+                CHECK(owner(path) == "0:0 400" && access(path, r) == -eacces && opened(path, o_rdonly) == -eacces);
+            } else if (entry == "environ" || entry == "auxv") {
+                CHECK(owner(path) == "10100:10100 400" && access(path, r) == 0 && opened(path, o_rdonly) == 0);
+                CHECK(opened(path, o_wronly) == -eacces);
+            } else {
+                CHECK(owner(path) == "error 2" && opened(path, o_rdonly) == -enoent);
+            }
+        }
+        CHECK(owner("/proc/self/mem") == (dumpable == 1 ? "error 2" : "0:0 600"));
+        if (dumpable == 0) CHECK(opened("/proc/self/mem", o_rdwr) == -eacces);
+    }
+    CHECK(call(nr_prctl, {pr_set_dumpable, 0, 0, 0, 0}) == 0);
+    apkrt::threads::forget(other);
+    if (add_main) apkrt::threads::forget(main_thread);
+}
+
+TEST(proc_self_environ_and_auxv_read_the_start_s_once_the_process_is_dumpable) {
+    // Linux 6.6 (fs/proc/base.c): environ reads the environment's strings as they are now, env_start to env_end
+    // (environ_read); auxv the vector the program started with, its pairs up to and with AT_NULL's (auxv_read). An
+    // app that is not dumpable gets EACCES for both (root's 0400 files).
+    constexpr std::uint64_t pr_set_dumpable = 4;
+    const MainStack stack;
+    // As Linux's exec lays the start out: argc, argv, envp and the auxiliary vector at the start's stack pointer.
+    const std::string strings_text = std::string("prog\0A=1\0B=2\0", 13);
+    char *const strings = reinterpret_cast<char *>(stack.high) - 128;
+    std::memcpy(strings, strings_text.data(), strings_text.size());
+    auto *const words = reinterpret_cast<std::uint64_t *>(stack.start);
+    words[0] = 1;  // argc
+    words[1] = address(strings);
+    words[2] = 0;
+    words[3] = address(strings + 5);
+    words[4] = address(strings + 9);
+    words[5] = 0;
+    const std::uint64_t vector[] = {6, page, 51, 4224, 0, 0};  // AT_PAGESZ, AT_MINSIGSTKSZ, AT_NULL
+    std::memcpy(words + 6, vector, sizeof vector);
+    words[12] = 0xdead;  // past AT_NULL: not the file's
+    apkrt::proc::set_main_stack(stack.low, stack.high, stack.start);
+    CHECK(read_guest_file("/proc/self/environ") == "error 13");
+    CHECK(read_guest_file("/proc/self/auxv") == "error 13");
+    CHECK(call(nr_prctl, {pr_set_dumpable, 1, 0, 0, 0}) == 0);
+    CHECK(read_guest_file("/proc/self/environ") == std::string("A=1\0B=2\0", 8));
+    CHECK(read_guest_file("/proc/self/auxv") == std::string(reinterpret_cast<const char *>(vector), sizeof vector));
+    strings[5] = 'C';  // as the environment is now
+    CHECK(read_guest_file("/proc/self/environ") == std::string("C=1\0B=2\0", 8));
+    CHECK(call(nr_prctl, {pr_set_dumpable, 0, 0, 0, 0}) == 0);
+}
+
+TEST(a_link_of_proc_self_fd_shows_how_its_file_is_open) {
+    // tid_fd_update_inode (fs/proc/fd.c): r-x for a file open for reading, -wx for writing, rwx for both, owned as
+    // the process's entries are (task_dump_owner with mode 0: root's while it is not dumpable). A pipe's ends go by
+    // their direction; eventfd, epoll and sockets are open for both [verified for a read-only file: proc-owner-test
+    // on the emulator, 2026-12-09].
+    const Scratch scratch;
+    LinuxStat status{};
+    const auto mode = [&status](std::int64_t fd) {
+        const std::string link = std::format("/proc/self/fd/{}", fd);
+        if (call(nr_newfstatat, {at_fdcwd, address(link.c_str()), address(&status), at_symlink_nofollow}) != 0) {
+            return 0u;
+        }
+        return status.mode & 07777;
+    };
+    const auto reading = open_guest(at_fdcwd, "./file", o_rdonly | o_creat | o_cloexec, 0600);
+    const auto writing = open_guest(at_fdcwd, "./file", o_wronly | o_cloexec);
+    const auto both = open_guest(at_fdcwd, "./file", o_rdwr | o_cloexec);
+    const auto proc = open_guest(at_fdcwd, "/proc/self/stat", o_rdonly | o_cloexec);
+    int ends[2];
+    guest_pipe(ends);
+    const auto counter = call(nr_eventfd2, {0, 0});
+    CHECK(mode(reading) == 0500 && mode(writing) == 0300 && mode(both) == 0700 && mode(proc) == 0500);
+    CHECK(mode(ends[0]) == 0500 && mode(ends[1]) == 0300 && mode(counter) == 0700);
+    CHECK(status.uid == 0);  // root's while the process is not dumpable
+    for (const auto fd : {reading, writing, both, proc, std::int64_t{ends[0]}, std::int64_t{ends[1]}, counter}) {
+        call(nr_close, {unsigned_of(fd)});
+    }
 }
 
 TEST(the_folders_of_proc_open_and_list_what_the_runtime_serves_in_them) {

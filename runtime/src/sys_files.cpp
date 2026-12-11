@@ -327,7 +327,8 @@ constexpr std::uint32_t ext_data_rw_gid = 1078;  // AID_EXT_DATA_RW
 
 /// The owner Android 15 gives the file at the guest path `path` (ADR-0039 decision 3) [verified: the emulator,
 /// 2026-10-01]: an app's code folder under /data/app belongs to system, the rest of /data to the app, external
-/// storage to the app with the group ext_data_rw, /proc's files to the process, and everything else to root. The
+/// storage to the app with the group ext_data_rw, /proc's files as task_dump_owner gives them (proc::stat_entry's
+/// `own`: the process's while it is dumpable), and everything else to root. The
 /// folders match without regard to ASCII case: on a host that ignores case (the Mac's file system, so the
 /// Simulator's), /data/APP/... is the same file as /data/app/....
 Owner android_owner(std::string_view path) {
@@ -361,8 +362,11 @@ Owner android_owner(std::string_view path) {
     // [verified: ls -la on the emulator, 2026-10-07], so the app reads them and changes nothing there.
     if (is("/data/resource-cache")) return {system_uid, system_uid, 0771};
     if (below("/data/resource-cache")) return {system_uid, system_uid, 0644};
-    if (below("/data") || below("/proc")) return {app_uid, app_uid};
+    if (below("/data")) return {app_uid, app_uid};
     if (below("/storage") || below("/sdcard")) return {app_uid, ext_data_rw_gid};
+    // /proc's entries as proc::stat_entry owns them (task_dump_owner): the process's own while it is dumpable, the
+    // folders of mode 0555 always, the rest root's; so fstat of an open /proc file shows what stat shows.
+    if (const auto entry = proc::stat_entry(path, false); entry && entry->own) return {app_uid, app_uid};
     return {};
 }
 
@@ -513,9 +517,9 @@ LinuxStat anonymous_inode() {
 }
 
 /// The LinuxStat for a /proc entry proc::stat_entry named: its type and Android's permission bits, link count and
-/// size, owned as android_owner has /proc (the process), or root's for a `root_owned` one. procfs regular files
+/// size, the app's uid and gid for an entry the process owns, root's else (task_dump_owner). procfs regular files
 /// report size 0, as here.
-LinuxStat proc_stat(const proc::StatEntry &entry, std::string_view path) {
+LinuxStat proc_stat(const proc::StatEntry &entry) {
     using Type = proc::StatEntry::Type;
     LinuxStat result{};
     const std::uint32_t type = entry.type == Type::directory ? S_IFDIR
@@ -525,9 +529,8 @@ LinuxStat proc_stat(const proc::StatEntry &entry, std::string_view path) {
     result.nlink = entry.nlink;
     result.size = entry.size;
     result.blksize = procfs_block_size;
-    const Owner owner = entry.root_owned ? Owner{} : android_owner(path);
-    result.uid = owner.uid;
-    result.gid = owner.gid;
+    result.uid = entry.own ? app_uid : 0;
+    result.gid = entry.own ? app_uid : 0;
     return result;
 }
 
@@ -633,7 +636,7 @@ long sys_fstat(int fd, std::uint64_t buffer) {
     if (proc::listed_entries(*description) != nullptr) {  // a folder of /proc the runtime lists: as stat names it
         const auto entry = proc::stat_entry(description->written_path, true);
         if (!entry || entry->type != proc::StatEntry::Type::directory) return -linux_errno::enoent;
-        *as_pointer<LinuxStat>(buffer) = proc_stat(*entry, description->written_path);
+        *as_pointer<LinuxStat>(buffer) = proc_stat(*entry);
         return 0;
     }
     struct stat status;
@@ -1325,15 +1328,15 @@ namespace {
 
 long faccessat_unnoted(int directory, std::uint64_t path, int mode, int flags) {
     // The /proc names the runtime serves and the directories /proc, /proc/self, /proc/self/task; a name under
-    // /proc it does not serve is ENOENT, as for open(), a link of map_files followed EPERM. The process is the owner
-    // (map_files: proc_fd_permission grants it what the owner bits give, though root owns it), so grant by the owner
-    // bits.
+    // /proc it does not serve is ENOENT, as for open(), a link of map_files followed EPERM. Grant what stat_entry
+    // grants: the bits of the owner task_dump_owner gives (the process's or root's), with the process's own exceptions
+    // (its threads' task/<tid>/comm, map_files).
     if (const auto absolute = guest_absolute(directory, path)) {
         if (const auto entry = proc::stat_entry(*absolute, (flags & linux_at_symlink_nofollow) == 0)) {
             if (entry->type == proc::StatEntry::Type::absent) return -linux_errno::enoent;
             if (entry->type == proc::StatEntry::Type::refused) return -linux_errno::eperm;
             if ((mode & 07) == 0) return 0;  // F_OK: the name is there
-            return (mode & 07 & ~((entry->mode >> 6) & 07)) == 0 ? 0 : -linux_errno::eacces;
+            return (static_cast<std::uint32_t>(mode) & 07 & ~entry->granted) == 0 ? 0 : -linux_errno::eacces;
         }
         if ((flags & linux_at_symlink_nofollow) == 0) {  // a followed /proc symlink: the target's access
             if (const auto fd = proc::descriptor_entry(*absolute)) {  // fd/<n> -> the open descriptor
@@ -1402,7 +1405,7 @@ long newfstatat_unnoted(int directory, std::uint64_t path, std::uint64_t buffer,
         if (const auto entry = proc::stat_entry(*absolute, follow)) {
             if (entry->type == proc::StatEntry::Type::absent) return -linux_errno::enoent;
             if (entry->type == proc::StatEntry::Type::refused) return -linux_errno::eperm;
-            *as_pointer<LinuxStat>(buffer) = proc_stat(*entry, *absolute);
+            *as_pointer<LinuxStat>(buffer) = proc_stat(*entry);
             return 0;
         }
         if (follow) {  // a followed /proc symlink answers its target, as the kernel re-walks it

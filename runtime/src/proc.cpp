@@ -363,6 +363,9 @@ std::string stat_line(const std::optional<std::pair<std::int32_t, ThreadView>> &
 /// and a file another thread creates in between would get the wrong mode.
 std::atomic<std::uint32_t> process_umask{022};
 
+/// The process's dumpable flag (dumpable()): 0 at the start, as zygote leaves an app's process.
+std::atomic<int> process_dumpable{0};
+
 /// What an Android 15 app process shows where the runtime has no value of its own: no capabilities, the app's
 /// seccomp filter, and the emulator kernel's lines, as the emulator's /proc/<pid>/status of an app process
 /// shows them (Android 15, 2026-12-03).
@@ -547,6 +550,56 @@ std::string cmdline() {
     std::size_t length = ::strnlen(text, readable);
     if (length < readable) ++length;  // with its NUL
     return std::string(text, std::min<std::uint64_t>(length, environment_end - begin));
+}
+
+/// [begin, end) of the process's own memory, read without faulting (vm_read_overwrite), as Linux's access_remote_vm
+/// reads another mm; nullopt when a page there is not readable.
+std::optional<std::string> read_memory(std::uint64_t begin, std::uint64_t end) {
+    std::string bytes(end - begin, '\0');
+    vm_size_t read = 0;
+    if (::vm_read_overwrite(::mach_task_self(), static_cast<vm_address_t>(begin), bytes.size(),
+                            reinterpret_cast<vm_address_t>(bytes.data()), &read) != KERN_SUCCESS ||
+        read != bytes.size()) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+/// /proc/self/environ: the environment's strings as they are now, from env_start to env_end (environ_read); empty
+/// before the start's stack is known, as for a process that has none yet, or when that memory is gone.
+std::string environment() {
+    auto &current = state();
+    std::unique_lock lock(current.mutex);
+    const auto begin = current.environment_begin, end = current.environment_end;
+    lock.unlock();
+    if (begin >= end) return {};
+    return read_memory(begin, end).value_or(std::string());
+}
+
+/// /proc/self/auxv: the auxiliary vector the program started with, its pairs up to and with AT_NULL's (auxv_read).
+/// The kernel keeps a copy (saved_auxv); the runtime reads the one its loader put above the start's envp, in the
+/// stack's top (at most 64 KB of it). Empty before the start's stack is known, or when no AT_NULL ends it there.
+std::string auxv() {
+    auto &current = state();
+    std::unique_lock lock(current.mutex);
+    const auto start = current.stack_start, high = current.stack_high;
+    lock.unlock();
+    if (start == 0 || high <= start) return {};
+    const auto top = read_memory(start, std::min<std::uint64_t>(high, start + 64 * 1024) & ~std::uint64_t{7});
+    if (!top) return {};
+    const auto word = [&top](std::size_t index) {
+        std::uint64_t value = 0;
+        std::memcpy(&value, top->data() + index * sizeof value, sizeof value);
+        return value;
+    };
+    const std::size_t count = top->size() / sizeof(std::uint64_t);
+    if (count == 0 || word(0) >= count) return {};
+    std::size_t index = 1 + word(0) + 1;                   // argc, argv and its null
+    while (index < count && word(index) != 0) ++index;     // envp
+    const std::size_t first = ++index;                     // past envp's null
+    while (index + 1 < count && word(index) != 0) index += 2;
+    if (index + 1 >= count) return {};
+    return top->substr(first * sizeof(std::uint64_t), (index + 2 - first) * sizeof(std::uint64_t));
 }
 
 // --- /proc/self/maps -----------------------------------------------------------------------------------
@@ -869,11 +922,13 @@ std::optional<std::string> descriptor_target(int fd) {
 }
 
 /// A comm file of /proc: reads show the thread's name at the open, as the guest reads it at once; a write renames
-/// the thread (write_comm), when it was opened for writing.
+/// the thread (write_comm), when it was opened for writing. `access` is the guest's access mode (O_RDONLY, O_WRONLY or
+/// O_RDWR, the same numbers on Linux and Darwin), which its link in /proc/self/fd shows.
 struct CommFile final : descriptors::Description {
-    CommFile(int host, bool nonblocking, std::int32_t thread, bool can_write)
-        : Description(host, false, false, nonblocking), tid(thread), writable(can_write) {}
+    CommFile(int host, bool nonblocking, std::int32_t thread, int access_mode)
+        : Description(host, false, false, nonblocking), tid(thread), access(access_mode), writable(access_mode != 0) {}
     const std::int32_t tid;
+    const int access;
     const bool writable;
 };
 
@@ -907,12 +962,49 @@ long open_written(const std::string &contents, std::string name, int linux_flags
     const bool nonblocking = (linux_flags & nonblock) != 0;
     std::shared_ptr<descriptors::Description> description;
     if (comm_tid != 0) {
-        description = std::make_shared<CommFile>(host, nonblocking, comm_tid, access != 0);
+        description = std::make_shared<CommFile>(host, nonblocking, comm_tid, access);
     } else {
         description = std::make_shared<descriptors::Description>(host, false, false, nonblocking);
     }
     description->written_path = std::move(name);
     return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
+}
+
+/// The mode of a link of /proc/self/fd (tid_fd_update_inode, fs/proc/fd.c): r-x for a file open for reading, -wx for
+/// one open for writing, rwx for both. Linux opens eventfd, timerfd, epoll and sockets for both, inotify for reading
+/// (inotify_init1's O_RDONLY); a pipe's end goes by its direction, a comm file by the guest's open, another file the
+/// runtime wrote is read-only, and every other file goes by its host descriptor, which the runtime opens with the
+/// guest's access mode (an O_PATH one, which Linux shows without these bits, is the host's read-only open).
+std::uint32_t fd_link_mode(const descriptors::Description &description) {
+    using Kind = descriptors::Description::Kind;
+    using PipeEnd = descriptors::Description::PipeEnd;
+    int access = O_RDWR;
+    if (const auto *comm = dynamic_cast<const CommFile *>(&description)) {
+        access = comm->access;
+    } else if (description.kind() == Kind::inotify) {
+        access = O_RDONLY;
+    } else if (description.kind() != Kind::file) {
+        access = O_RDWR;
+    } else if (description.pipe_end() != PipeEnd::none) {
+        access = description.pipe_end() == PipeEnd::reading ? O_RDONLY : O_WRONLY;
+    } else if (!description.written_path.empty() && memfd::as_file(description) == nullptr) {
+        access = O_RDONLY;
+    } else if (const int flags = ::fcntl(description.host(), F_GETFL); flags >= 0) {
+        access = flags & O_ACCMODE;
+    }
+    return access == O_RDONLY ? 0500u : access == O_WRONLY ? 0300u : 0700u;
+}
+
+/// The mode of an entry of the process's folder that is the owner's alone in tgid_base_stuff: 0400 (S_IRUSR), mem
+/// 0600, as the emulator's readdir of /proc/self lists them (no patch_state, seccomp_cache or ksm entries there);
+/// nullopt for another entry.
+std::optional<std::uint32_t> ptrace_file_mode(std::string_view entry) {
+    if (entry == "mem") return 0600u;
+    for (const std::string_view name :
+         {"environ", "auxv", "personality", "syscall", "stack", "pagemap", "io", "mountstats"}) {
+        if (entry == name) return 0400u;
+    }
+    return std::nullopt;
 }
 
 // --- /proc/self/map_files ------------------------------------------------------------------------------
@@ -1088,6 +1180,14 @@ void set_umask(std::uint32_t mask) {
     process_umask = mask & 0777;
 }
 
+int dumpable() {
+    return process_dumpable.load(std::memory_order_relaxed);
+}
+
+void set_dumpable(int value) {
+    process_dumpable.store(value == 1 ? 1 : 0, std::memory_order_relaxed);
+}
+
 void set_main_thread(pthread_t thread, std::string_view program) {
     auto &current = state();
     const std::lock_guard lock(current.mutex);
@@ -1197,7 +1297,29 @@ std::optional<long> open(std::string_view path, int linux_flags) {
             }
             const std::pair<std::int32_t, ThreadView> one{file->first, *view};
             contents = comm ? view->comm + "\n" : file->second == "stat" ? stat_line(one) : status(one);
-            if (comm) return open_written(*contents, std::move(name), linux_flags, file->first);
+            if (comm) {
+                // /proc/<pid>/comm has no permission op of its own: root's 0644 refuses the app a write while the
+                // process is not dumpable. task/<tid>/comm opens for its threads either way (stat_entry's granted).
+                constexpr int access_mode = 03;
+                if (*entry == "comm" && (linux_flags & access_mode) != 0 && dumpable() != 1) {
+                    return -sys::linux_errno::eacces;
+                }
+                return open_written(*contents, std::move(name), linux_flags, file->first);
+            }
+        }
+        if (ptrace_file_mode(*entry)) {
+            // Root's while the process is not dumpable: generic_permission refuses the app uid, before the ptrace
+            // check (an O_PATH open only names the file). Once it is dumpable the runtime serves environ and auxv;
+            // the others stay absent.
+            constexpr int o_path = 010000000;
+            if (dumpable() != 1) {
+                if ((linux_flags & o_path) == 0) return -sys::linux_errno::eacces;
+                contents = std::string();
+            } else if (*entry == "environ") {
+                contents = environment();
+            } else if (*entry == "auxv") {
+                contents = auxv();
+            }
         }
         if (*entry == "stat") contents = stat_line();
         if (*entry == "maps") contents = maps();
@@ -1279,24 +1401,33 @@ std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
     using Type = StatEntry::Type;
     constexpr std::string_view proc = "/proc";
     if (path != proc && !path.starts_with("/proc/")) return std::nullopt;  // the host answers non-/proc paths
-    const StatEntry regular{Type::regular, 0444, 1};
-    const StatEntry link_rwx{Type::symlink, 0777, 1};  // exe, cwd, root, and /proc/self by lstat
-    const StatEntry link_fd{Type::symlink, 0700, 1};   // /proc/<pid>/fd/<n>
-    const auto directory = [](std::uint32_t nlink) { return StatEntry{Type::directory, 0555, nlink}; };
+    // Root's: /proc, its files of the system and the link /proc/self; generic_permission gives the app the others'
+    // bits.
+    const auto roots = [](Type type, std::uint32_t mode, std::uint32_t nlink) {
+        return StatEntry{type, mode, nlink, 0, false, mode & 07};
+    };
+    // The process's own (task_dump_owner): the app's while the process is dumpable, root's else, but a folder of mode
+    // exactly 0555 is the app's either way ("all per process world readable and executable directories").
+    const bool dumpable_now = dumpable() == 1;
+    const auto owns = [dumpable_now](Type type, std::uint32_t mode, std::uint32_t nlink, std::int64_t size = 0) {
+        const bool own = dumpable_now || (type == Type::directory && mode == 0555);
+        return StatEntry{type, mode, nlink, size, own, own ? (mode >> 6) & 07 : mode & 07};
+    };
+    const auto directory = [&owns](std::uint32_t nlink) { return owns(Type::directory, 0555, nlink); };
     // /proc: a directory. Its link count on Linux is the process count (per system, 376 on the AVD); the runtime
     // shows one process, so a small structural count, which no caller reads and the fixture does not assert.
-    if (path == proc) return directory(3);
-    if (path == "/proc/cpuinfo" || path == "/proc/meminfo") return regular;
+    if (path == proc) return roots(Type::directory, 0555, 3);
+    if (path == "/proc/cpuinfo" || path == "/proc/meminfo") return roots(Type::regular, 0444, 1);
     const auto entry = own_entry(path);  // the part under /proc/self/ or /proc/<pid>/, else nullopt
     if (!entry) {
         // /proc/self and /proc/<pid> themselves. /proc/self is a symlink to the pid unless followed; the process
         // directory counts two plus its subdirectories (task, fd, fdinfo, map_files, ns, net, attr) on Linux 6.6.
-        if (path == "/proc/self") return follow ? directory(9) : link_rwx;
+        if (path == "/proc/self") return follow ? directory(9) : roots(Type::symlink, 0777, 1);
         if (path == std::format("/proc/{}", ::getpid())) return directory(9);
         return StatEntry{};  // another /proc path the runtime does not serve
     }
     if (*entry == "stat" || *entry == "maps" || *entry == "smaps" || *entry == "cmdline" || *entry == "status") {
-        return regular;
+        return owns(Type::regular, 0444, 1);
     }
     if (*entry == "task") {
         long threads = 0;
@@ -1308,28 +1439,48 @@ std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
         // plus its subdirectories (fd, fdinfo, ns, net, attr); nothing for a thread that does not live.
         if (!apkrt::threads::comm(file->first)) return StatEntry{};
         if (file->second.empty()) return directory(7);
-        if (file->second == "comm") return StatEntry{Type::regular, 0644, 1};
-        if (file->second == "stat" || file->second == "status") return regular;
+        if (file->second == "comm") {
+            // proc_tid_comm_permission: a thread's task/<tid>/comm reads and writes for the process whoever owns it,
+            // for pthread_setname_np of another thread; /proc/<pid>/comm ("comm" itself) has no such op.
+            auto comm = owns(Type::regular, 0644, 1);
+            if (*entry != "comm") comm.granted |= 06;
+            return comm;
+        }
+        if (file->second == "stat" || file->second == "status") return owns(Type::regular, 0444, 1);
         return StatEntry{};
     }
-    if (*entry == "exe" || *entry == "cwd" || *entry == "root") return follow ? std::nullopt : std::optional(link_rwx);
-    // map_files: the owner's folder, 0500, two links as proc_pident_instantiate gives a folder; a link of it 0400, or
-    // 0600 for a file open for writing (proc_map_files_instantiate by f_mode), size 64, and refused when followed.
-    // Root's, both: task_dump_owner gives a process that is not dumpable, as an app that is not debuggable is,
-    // root's entries [verified for the folder: map-files-test on the emulator, 2026-12-08].
-    if (*entry == "map_files") return StatEntry{Type::directory, 0500, 2, 0, true};
+    if (*entry == "exe" || *entry == "cwd" || *entry == "root") {
+        return follow ? std::nullopt : std::optional(owns(Type::symlink, 0777, 1));
+    }
+    // map_files: the owner's folder, 0500, two links as proc_pident_instantiate gives a folder, which lets the process
+    // in whoever owns it (proc_fd_permission); a link of it 0400, or 0600 for a file open for writing
+    // (proc_map_files_instantiate by f_mode), size 64, and refused when followed.
+    if (*entry == "map_files") {
+        auto folder = owns(Type::directory, 0500, 2);
+        folder.granted = 07;
+        return folder;
+    }
     if (constexpr std::string_view map_files = "map_files/"; entry->starts_with(map_files)) {
         const auto link = map_files_link(entry->substr(map_files.size()));
         if (!link) return StatEntry{};
         if (follow) return StatEntry{Type::refused};
-        return StatEntry{Type::symlink, link->writable ? 0600u : 0400u, 1, 64, true};
+        return owns(Type::symlink, link->writable ? 0600u : 0400u, 1, 64);
     }
     if (entry->starts_with("fd/")) {
         if (follow) return std::nullopt;  // the host resolves a descriptor link's target; lstat names it here
         const auto fd = descriptor_entry(path);
-        return fd && descriptors::get(*fd) ? std::optional(link_fd) : std::optional(StatEntry{});
+        const auto description = fd ? descriptors::get(*fd) : nullptr;
+        if (!description) return StatEntry{};
+        return owns(Type::symlink, fd_link_mode(*description), 1);
     }
-    return StatEntry{};  // an entry under the process directory the runtime does not serve (status, environ, ...)
+    // The owner's own files (environ, auxv, mem, ...): root's while the process is not dumpable, so access and open
+    // answer EACCES; once it is, environ and auxv are served and the rest is absent, as the runtime has no contents.
+    if (const auto mode = ptrace_file_mode(*entry)) {
+        if (!dumpable_now) return owns(Type::regular, *mode, 1);
+        if (*entry == "environ" || *entry == "auxv") return owns(Type::regular, *mode, 1);
+        return StatEntry{};
+    }
+    return StatEntry{};  // an entry under the process directory the runtime does not serve
 }
 
 std::optional<std::string> symlink_path(std::string_view path) {

@@ -51,6 +51,7 @@ import android.content.ComponentName;
 import android.content.IContentProvider;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.ComponentInfo;
 import android.content.pm.IPackageManager;
 import android.content.pm.PackageManager;
@@ -89,6 +90,7 @@ import android.provider.SettingsProvider;
 import android.security.net.config.NetworkSecurityConfigProvider;
 import android.system.ErrnoException;
 import android.system.Os;
+import android.system.OsConstants;
 import android.text.TextFlags;
 import android.util.ArrayMap;
 import android.util.DisplayMetrics;
@@ -492,6 +494,13 @@ public final class ActivityThread {
         if (!pkg.packageName.equals(packageName)) {
             throw new IllegalArgumentException("ActivityThread.main: " + apk + " is " + pkg.packageName + "'s, not "
                     + packageName + "'s");
+        }
+        // As zygote's SpecializeCommon before RuntimeInit: the process starts not dumpable (the runtime's 0), and a
+        // debuggable app (DEBUG_ENABLE_PTRACE's EnableDebugger) or one the shell may profile (PROFILE_FROM_SHELL)
+        // becomes dumpable, so that its /proc entries are its own rather than root's, before the app's first class.
+        ApplicationInfo bound = pkg.applicationInfo(0);
+        if ((bound.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0 || bound.isProfileableByShell()) {
+            Os.prctl(OsConstants.PR_SET_DUMPABLE, 1, 0, 0, 0);
         }
         // As RuntimeInit.applicationInit before main (step c2e): ART's target SDK and the app's disabled compat
         // changes, before the app's first class runs. Then handleBindApplication's first steps: libcore's

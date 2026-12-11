@@ -74,7 +74,10 @@ void remap(std::uint64_t from, std::uint64_t old_length, std::uint64_t to, std::
 
 /// openat of `path`, an absolute guest path in normal form: for a file the runtime writes, the guest's
 /// new descriptor or -errno; nullopt for every other path. A thread's comm, stat and status (/proc/self/comm,
-/// /proc/self/task/<tid>/...) are served for every living guest thread; its comm opens for writing too.
+/// /proc/self/task/<tid>/...) are served for every living guest thread; its comm opens for writing too, but
+/// /proc/self/comm only while the process is dumpable (root's 0644 else, as stat_entry has it). The files only the
+/// process's ptrace check opens (environ, auxv, mem and the like) answer EACCES while it is not dumpable, as their
+/// owner is root; once it is, environ and auxv open with what Linux's environ_read and auxv_read give.
 /// /proc/self/map_files opens as a folder listed_entries() lists; one of its links answers EPERM, as following it does
 /// on Linux without CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE (ELOOP with O_NOFOLLOW; O_PATH | O_NOFOLLOW, which opens
 /// the link itself on Linux, is not served).
@@ -107,24 +110,38 @@ std::optional<long> read_link(std::string_view path, char *buffer, std::size_t s
 /// nullopt for every other path.
 std::optional<int> descriptor_entry(std::string_view path);
 
+/// The process's dumpable flag, which prctl's PR_GET_DUMPABLE gives and PR_SET_DUMPABLE sets (Linux's get_dumpable
+/// of the mm): 0 at the start, as zygote leaves an app's process (SpecializeCommon), 1 once ActivityThread finds the
+/// app debuggable or profileable by the shell, as zygote's EnableDebugger and PROFILE_FROM_SHELL set it. It decides
+/// who owns the process's entries of /proc (stat_entry, task_dump_owner). set_dumpable takes 0 or 1.
+int dumpable();
+void set_dumpable(int value);
+
 /// For access() and stat()/lstat(): what Android 15 shows for a path under /proc that the runtime serves (the
 /// names open() and read_link() serve) or one of the directories /proc, /proc/self and /proc/self/task -- its
-/// file type, permission bits and link count. `absent` marks a /proc path the runtime does not serve, which
-/// access and stat answer with ENOENT, so those names behave as they do for open(). `follow` is false for lstat
-/// and true for stat: /proc/self is a symlink by lstat and the process directory by stat. Nullopt for a path
-/// that is not under /proc, which the host file system answers; also for a followed symlink (exe, cwd, root,
-/// fd/<n>), whose target the host resolves and which only lstat names here. `refused` marks a link of
-/// /proc/self/map_files followed, which only a process with CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE may follow:
-/// EPERM.
+/// file type, permission bits, link count and owner, and what access grants the process. `absent` marks a /proc
+/// path the runtime does not serve, which access and stat answer with ENOENT, so those names behave as they do for
+/// open(). `follow` is false for lstat and true for stat: /proc/self is a symlink by lstat and the process directory
+/// by stat. Nullopt for a path that is not under /proc, which the host file system answers; also for a followed
+/// symlink (exe, cwd, root, fd/<n>), whose target the host resolves and which only lstat names here. `refused` marks
+/// a link of /proc/self/map_files followed, which only a process with CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE may
+/// follow: EPERM.
+///
+/// The owner is Linux 6.6's task_dump_owner (fs/proc/base.c) for the process's own entries: the app's uid while the
+/// process is dumpable, root's else, but a folder of mode exactly 0555 (the process's folder, task, task/<tid>) is the
+/// app's either way. /proc, its files of the system and the link /proc/self are root's always (root.c, self.c).
+/// `granted` is what generic_permission gives the app uid on that owner (the owner's bits, else the others'), with
+/// the process's exceptions: its threads' task/<tid>/comm reads and writes for it whoever owns it
+/// (proc_tid_comm_permission; /proc/<pid>/comm has none), and map_files lets it in (proc_fd_permission). [verified:
+/// proc-owner-test on the emulator, 2026-12-09, for a release, a debuggable and a shell-profileable app]
 struct StatEntry {
     enum class Type { absent, regular, directory, symlink, refused };
     Type type = Type::absent;
     std::uint32_t mode = 0;  // the permission bits; the type bits come from `type`
     std::uint32_t nlink = 1;
-    std::int64_t size = 0;  // procfs gives 0, a link of map_files 64
-    // root's rather than the process's (map_files and its links, as Android shows them to an app that is not
-    // debuggable: task_dump_owner); the other entries keep ADR-0039's owner, the process
-    bool root_owned = false;
+    std::int64_t size = 0;      // procfs gives 0, a link of map_files 64
+    bool own = false;           // the app's uid and gid own it, else root's
+    std::uint32_t granted = 0;  // the R, W and X bits (4, 2, 1) access grants the process
 };
 std::optional<StatEntry> stat_entry(std::string_view path, bool follow);
 
