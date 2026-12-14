@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The module walk test (module-walk-test): its JNI library finds the process's modules by the in-memory routes a
+     resolver takes without a syscall (dl_iterate_phdr, the auxiliary vector, DT_DEBUG's r_debug and its link_map list,
+     dlsym and dladdr), asks which module gives it sigaction, and recovers from a SIGSEGV it causes under a handler of
+     its own; it logs what each step found, in forms and agreements only. The launcher activity is the framework's own
+     android.app.Activity, so that `am start` starts the process on Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.modulewalk" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="Module Walk Test" android:extractNativeLibs="true"
+      android:name="io.github.kisame76.minato.test.modulewalk.ModuleWalkApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

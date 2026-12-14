@@ -1,0 +1,44 @@
+I/module-walk-test: list first: linker64 system
+I/module-walk-test: app_process64: listed system, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH VERSYM DEBUG, pointers link-time
+I/module-walk-test: linker64: listed system, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH SONAME, pointers link-time
+I/module-walk-test: linker64: fnv scan __loader_dlopen found, no dlsym
+I/module-walk-test: [vdso]: listed bracketed, elf yes, dynamic yes, STRTAB SYMTAB HASH VERSYM SONAME, pointers link-time
+I/module-walk-test: [vdso]: fnv scan __kernel_clock_gettime found, no dlsym
+I/module-walk-test: libc.so: listed apex, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH VERSYM SONAME, pointers link-time
+I/module-walk-test: libc.so: fnv scan malloc found, dlsym's
+I/module-walk-test: libdl.so: listed apex, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH VERSYM SONAME, pointers link-time
+I/module-walk-test: libdl.so: fnv scan dlopen found, dlsym's
+I/module-walk-test: libm.so: listed apex, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH VERSYM SONAME, pointers link-time
+I/module-walk-test: libm.so: fnv scan sin found, dlsym's
+I/module-walk-test: liblog.so: listed system, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH VERSYM SONAME, pointers link-time
+I/module-walk-test: liblog.so: fnv scan __android_log_print found, dlsym's
+I/module-walk-test: libsigchain.so: listed apex, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH VERSYM SONAME, pointers link-time
+I/module-walk-test: libsigchain.so: fnv scan AddSpecialSignalHandlerFn found, dlsym's
+I/module-walk-test: libart.so: listed apex, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH VERSYM SONAME, pointers link-time
+I/module-walk-test: libart.so: fnv scan JNI_CreateJavaVM found, no dlsym
+I/module-walk-test: libmodule-walk-test.so: listed app, elf yes, dynamic yes, STRTAB SYMTAB GNU_HASH VERSYM, pointers link-time
+I/module-walk-test: libmodule-walk-test.so: fnv scan module_walk_marker found, dlsym's
+I/module-walk-test: auxv AT_BASE: linker64 entry, elf yes
+I/module-walk-test: auxv AT_SYSINFO_EHDR: [vdso] entry, elf yes
+I/module-walk-test: auxv AT_PHDR: program entry's
+I/module-walk-test: program DT_DEBUG: set
+I/module-walk-test: dlsym _r_debug: null
+I/module-walk-test: r_debug: version 1, state 0, map set, brk set, ldbase zero
+I/module-walk-test: link_map app_process64: addr same, ld same
+I/module-walk-test: link_map linker64: addr same, ld same
+I/module-walk-test: link_map [vdso]: addr same, ld same
+I/module-walk-test: link_map liblog.so: addr same, ld same
+I/module-walk-test: link_map libc.so: addr same, ld same
+I/module-walk-test: link_map libm.so: addr same, ld same
+I/module-walk-test: link_map libdl.so: addr same, ld same
+I/module-walk-test: link_map libsigchain.so: addr same, ld same
+I/module-walk-test: link_map libart.so: addr same, ld same
+I/module-walk-test: link_map libmodule-walk-test.so: addr same, ld same
+I/module-walk-test: link_map: ends, back links agree, first app_process64 system
+I/module-walk-test: dladdr malloc: libc.so apex, base the entry's, symbol same
+I/module-walk-test: dladdr own: libmodule-walk-test.so app, base the entry's, symbol same
+I/module-walk-test: sigaction from libsigchain.so
+I/module-walk-test: signal from libsigchain.so
+I/module-walk-test: probe siglongjmp: SIGSEGV code 1, address same, back
+I/module-walk-test: probe resume: SIGSEGV code 1, address same, value the handler's
+I/module-walk-test: done
