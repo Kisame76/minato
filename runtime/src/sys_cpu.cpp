@@ -94,23 +94,6 @@ void remove_tree(const fs::path &root) {
     fs::remove_all(root, ignored);
 }
 
-/// The folders of processes that are gone: the exit handler does not run when the process ends with _exit (every
-/// runtime run does, process::exit), when iOS kills the app or when a signal does. Processes that start at the same
-/// time sweep the same folders; nothing in another's leftover costs this process its own folder.
-void sweep(const fs::path &parent) {
-    std::error_code error;
-    std::vector<fs::path> stale;
-    for (fs::directory_iterator entry(parent, error), end; !error && entry != end; entry.increment(error)) {
-        const std::string name = entry->path().filename().string();
-        if (!name.starts_with(prefix)) continue;
-        const long pid = std::strtol(name.c_str() + prefix.size(), nullptr, 10);
-        if (pid > 0 && pid != ::getpid() && ::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) {
-            stale.push_back(entry->path());
-        }
-    }
-    for (const auto &folder : stale) remove_tree(folder);
-}
-
 bool write_cluster(const fs::path &root, int first, int last, int khz) {
     const fs::path policy = root / "cpufreq" / std::format("policy{}", first);
     std::string members;
@@ -158,10 +141,33 @@ void seal(const fs::path &root) {
 
 }  // namespace
 
+// The folders of processes that are gone: the exit handler does not run when the process ends with _exit (every
+// runtime run does, process::exit), when iOS kills the app or when a signal does. Processes that start at the same
+// time sweep the same folders; nothing in another's leftover costs this process its own folder.
+Swept sweep_gone(const std::string &parent, std::string_view folder_prefix) {
+    std::error_code error;
+    std::vector<fs::path> stale;
+    Swept swept;
+    for (fs::directory_iterator entry(parent, error), end; !error && entry != end; entry.increment(error)) {
+        const std::string name = entry->path().filename().string();
+        if (!name.starts_with(folder_prefix)) continue;
+        const long pid = std::strtol(name.c_str() + folder_prefix.size(), nullptr, 10);
+        if (pid <= 0 || pid == ::getpid()) continue;
+        if (::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) {
+            stale.push_back(entry->path());
+        } else {
+            ++swept.kept;
+        }
+    }
+    for (const auto &folder : stale) remove_tree(folder);
+    swept.removed = static_cast<int>(stale.size());
+    return swept;
+}
+
 std::string make_in(const std::string &parent) {
     try {
         std::error_code error;
-        sweep(parent);
+        static_cast<void>(sweep_gone(parent, prefix));
         const fs::path root = fs::path(parent) / std::format("{}{}", prefix, ::getpid());
         remove_tree(root);
         fs::create_directories(root, error);

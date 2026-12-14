@@ -275,10 +275,10 @@ TEST(a_start_stack_that_does_not_fit_is_refused) {
     CHECK_THROWS(apkrt::loader::LoadError, apkrt::loader::build_start_stack(start, stack), "start stack");
 }
 
-/// The container of a static program with a thread pointer read, two uses of x18 and a syscall
-/// between them: its stub area holds a thread pointer island, an x18 island, a syscall veneer and
-/// another x18 island, in this order. Unsigned.
-std::vector<std::byte> x18_program_container() {
+/// A static program with a thread pointer read, two uses of x18 and a syscall between them, with its section headers
+/// at the end of the file as linkers put them. Its container's stub area holds a thread pointer island, an x18
+/// island, a syscall veneer and another x18 island, in this order.
+std::vector<std::byte> x18_program_elf() {
     namespace elf = apk::testing;
     constexpr std::uint32_t code[] = {
         0xd53b'd040,  // 0x200 mrs x0, TPIDR_EL0
@@ -292,7 +292,12 @@ std::vector<std::byte> x18_program_container() {
     builder.segments({{elf::pt_load, elf::r | elf::x, 0, 0, 0x214, 0x214, 0x4000}});
     std::memcpy(builder.bytes.data() + 0x200, code, sizeof code);
     builder.sections({{".text", elf::sht_progbits, elf::shf_alloc | elf::shf_execinstr, 0x200, 0x200, sizeof code}});
-    return apk::container::convert(builder.bytes, {.install_name = "@rpath/program.dylib"}).bytes;
+    return builder.bytes;
+}
+
+/// x18_program_elf converted into a container. Unsigned.
+std::vector<std::byte> x18_program_container() {
+    return apk::container::convert(x18_program_elf(), {.install_name = "@rpath/program.dylib"}).bytes;
 }
 
 /// Signs `container` ad hoc and writes it as <name>.dylib into the scratch directory.
@@ -470,6 +475,54 @@ TEST(the_islands_of_a_loaded_container_are_found_by_pc) {
     CHECK(apkrt::islands::island_at(*container, header + table[0].stub + 4 * table[0].words) == nullptr);
     CHECK(apkrt::islands::container_at(header + info.stubs + info.stubs_size) == nullptr);
     CHECK(apkrt::islands::container_at(header + info.image_offset) == nullptr);
+}
+
+// An app reads its libraries' files at the paths dl_iterate_phdr and /proc/self/maps name, as crash reporters and
+// in-memory resolvers do: Android maps each LOAD segment from the file, so the file's segment bytes are the mapped
+// bytes. A container's ELF file holds its image's bytes as the container loads them, before relocation.
+TEST(a_container_gives_the_elf_file_its_image_was_loaded_from) {
+    const auto original = x18_program_elf();
+    const auto path = write_signed(
+        "elf-file", apk::container::convert(original, {.install_name = "@rpath/elf-file.dylib"}).bytes);
+    const auto file = apkrt::loader::elf_file(path);
+    const auto image = apkrt::loader::load(path);
+    // The one LOAD segment, file offset 0 and address 0, of 0x214 bytes: the ELF header and program headers as
+    // linked, the code as converted (its thread pointer read, x18 uses and syscall).
+    CHECK(file.bytes.size() == 0x214);
+    if (file.bytes.size() != 0x214) return;
+    CHECK(std::memcmp(file.bytes.data(), reinterpret_cast<const void *>(image.bias), 0x214) == 0);
+    CHECK(std::memcmp(file.bytes.data(), original.data(), 0x200) == 0);
+    CHECK(std::memcmp(file.bytes.data() + 0x200, original.data() + 0x200, 0x14) != 0);
+    // The file runs on to the end of the section header table, as the original does.
+    CHECK(file.size == original.size());
+
+    // Several LOAD segments, each at its file offset with the bytes at its address; data unrelocated.
+    const auto runs = write_signed("elf-file-runs", runs_container("elf-file-runs", 0xc300));
+    const auto runs_file = apkrt::loader::elf_file(runs);
+    const auto runs_image = apkrt::loader::load(runs);
+    CHECK(runs_file.bytes.size() == 0x310);
+    if (runs_file.bytes.size() != 0x310) return;
+    struct Load {
+        std::size_t offset;
+        std::uint64_t address;
+        std::size_t size;
+    };
+    for (const auto &load : {Load{0x2c0, 0x42c0, 0x40}, Load{0x300, 0xc300, 0x10}, Load{0x200, 0x8200, 0x20},
+                             Load{0, 0, 0x200}}) {
+        CHECK(std::memcmp(runs_file.bytes.data() + load.offset,
+                          reinterpret_cast<const void *>(runs_image.bias + load.address), load.size) == 0);
+    }
+    std::uint64_t unrelocated = 0;
+    std::memcpy(&unrelocated, runs_file.bytes.data() + 0x1a0, sizeof unrelocated);
+    CHECK(unrelocated == 0xc300);
+
+    // A file that is no container is refused: the ELF original itself.
+    const auto elf_path = scratch / "elf-file-original.so";
+    std::ofstream(elf_path, std::ios::binary)
+        .write(reinterpret_cast<const char *>(original.data()), static_cast<std::streamsize>(original.size()));
+    CHECK_THROWS(apkrt::loader::LoadError, apkrt::loader::elf_file(elf_path.string()), "not a container dylib");
+    CHECK_THROWS(apkrt::loader::LoadError, apkrt::loader::elf_file((scratch / "elf-file-absent.so").string()),
+                 "cannot read it");
 }
 
 }  // namespace

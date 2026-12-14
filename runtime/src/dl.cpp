@@ -7,18 +7,23 @@
 #include "process_exit.h"
 #include "session.h"
 #include "signals.h"
+#include "sys_cpu.h"
 #include "vfs.h"
 
+#include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/param.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <format>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -390,7 +395,7 @@ std::uint32_t scudo_region_log2() {
     return chosen;
 }
 
-std::optional<Found> library_at(const State &state, std::string path) {
+std::optional<Found> library_at(const std::vector<Directory> &directories, std::string path) {
     std::string real = path;
     for (const auto &[link, target] : system_links) {
         if (path == link) real = target;
@@ -403,17 +408,137 @@ std::optional<Found> library_at(const State &state, std::string path) {
     // its container is staged beside libc's (ADR-0035 item 3). The guest still sees the library as libc.so: `real` is
     // unchanged, and the container's SONAME is libc.so.
     if (file == "libc.so.dylib" && scudo_region_log2() == 28) {
-        for (const auto &entry : state.directories) {
+        for (const auto &entry : directories) {
             if (entry.guest == directory && std::filesystem::exists(entry.host / "libc-bigregions.so.dylib")) {
                 file = "libc-bigregions.so.dylib";
                 break;
             }
         }
     }
-    for (const auto &entry : state.directories) {
+    for (const auto &entry : directories) {
         if (entry.guest == directory && std::filesystem::exists(entry.host / file)) return Found{real, entry.host / file};
     }
     return std::nullopt;
+}
+
+std::optional<Found> library_at(const State &state, std::string path) {
+    return library_at(state.directories, std::move(path));
+}
+
+/// What the last sweep of make_library_files_folder did, for its line (log_library_folders_sweep).
+struct SweepRecord {
+    std::mutex mutex;
+    bool swept = false;   // a sweep ran
+    bool logged = false;  // its line went out
+    sys_cpu::Swept counts;
+};
+
+SweepRecord &sweep_record() {
+    static SweepRecord record;
+    return record;
+}
+
+/// The runtime's folder of library files (offer_library_file): make_library_files_folder in the host's temporary
+/// folder, made at the start (add_directory); removed at exit by the process that made it, when it exits through
+/// exit().
+const std::string &library_files_folder() {
+    static const std::string made = [] {
+        char temporary[PATH_MAX] = {};
+        if (::confstr(_CS_DARWIN_USER_TEMP_DIR, temporary, sizeof temporary) == 0) return std::string();
+        const std::string root = make_library_files_folder(temporary);
+        if (!root.empty()) {
+            static const std::string kept = root;  // for the exit handler
+            static const pid_t maker = ::getpid();
+            // A forked child inherits the handler: its exit leaves the folder to the process that made it.
+            std::atexit([] {
+                std::error_code ignored;
+                if (::getpid() == maker) std::filesystem::remove_all(kept, ignored);
+            });
+        }
+        return root;
+    }();
+    return made;
+}
+
+/// Writes `elf` into a new file at `path`, 0644 as Android's libraries are, its zeros past the segments as a hole;
+/// false (and no file) when it cannot.
+bool write_library_file(const std::string &path, const loader::ElfFile &elf) {
+    const int file = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (file < 0) return false;
+    bool written = ::fchmod(file, 0644) == 0;  // whatever the umask took away
+    for (std::size_t at = 0; written && at < elf.bytes.size();) {
+        const auto count = ::write(file, elf.bytes.data() + at, elf.bytes.size() - at);
+        if (count < 0 && errno == EINTR) continue;
+        written = count > 0;
+        if (written) at += static_cast<std::size_t>(count);
+    }
+    written = written && ::ftruncate(file, static_cast<off_t>(elf.size)) == 0;
+    written = ::close(file) == 0 && written;
+    if (!written) ::unlink(path.c_str());
+    return written;
+}
+
+/// The library folders as offer_library_file sees them, and the files it has written: kept apart from State, so the
+/// hook never waits for dl's lock, which a library's constructor holds while it may wait for a thread that opens a
+/// library's file. Lock order: dl's lock, then this one; vfs's lock is never held around either.
+struct LibraryFiles {
+    std::mutex mutex;
+    std::vector<Directory> directories;           // State::directories, copied as they are added
+    std::map<std::string, std::string> written;  // container -> its file, "" for none
+};
+
+LibraryFiles &library_files() {
+    static auto *files = new LibraryFiles;  // never destroyed: exit handlers and other threads may still look up
+    return *files;
+}
+
+/// vfs's missing-library hook (vfs.h): when a library folder holds the container of the library at the guest path
+/// `guest` (library_at, which takes the runtime APEX's names of libc.so, libm.so and libdl.so too), mounts there the
+/// ELF file loader::elf_file makes of the container, so the guest opens, stats, reads and maps the library at the
+/// path dl_iterate_phdr, dladdr and /proc/self/maps name, as Android has it. Each container's file is written once,
+/// into library_files_folder(), and kept until exit; a container that gives no file is not tried again. A path no
+/// library folder holds stays missing.
+void offer_library_file(std::string_view guest) {
+    auto &files = library_files();
+    std::string file;
+    {
+        const std::lock_guard lock(files.mutex);
+        const auto found = library_at(files.directories, std::string(guest));
+        if (!found) return;
+        const auto container = found->container.string();
+        if (const auto known = files.written.find(container); known != files.written.end()) {
+            file = known->second;
+        } else {
+            const auto &folder = library_files_folder();
+            if (folder.empty()) return;
+            try {
+                const auto elf = loader::elf_file(container);
+                file = std::format("{}/{}-{}", folder, files.written.size(), base_name(guest));
+                if (!write_library_file(file, elf)) file.clear();
+            } catch (const std::exception &) {  // LoadError, or no memory for the bytes
+                file.clear();
+            }
+            files.written.emplace(container, file);
+        }
+    }
+    if (!file.empty()) vfs::mount(guest, file);
+}
+
+/// Adds a library folder to State's and to offer_library_file's, and hands vfs the hook, once; with dl's lock held.
+void add_directory(State &state, Directory directory) {
+    state.directories.push_back(directory);
+    auto &files = library_files();
+    {
+        const std::lock_guard lock(files.mutex);
+        files.directories.push_back(std::move(directory));
+    }
+    // At the start, with the first library folder: the hook, and the folder of library files, whose sweep then runs at
+    // every start, whether or not this run opens a library's file.
+    static std::once_flag once;
+    std::call_once(once, [] {
+        static_cast<void>(library_files_folder());
+        vfs::set_missing_library_hook(&offer_library_file);
+    });
 }
 
 /// A library file on `space`'s folders, LD_LIBRARY_PATH's part first, as linker64's open_library_on_paths looks.
@@ -1406,11 +1531,48 @@ std::string apex_libraries_config() {
     return text;
 }
 
+std::string make_library_files_folder(const std::string &parent) {
+    constexpr std::string_view prefix = "minato-libs-";
+    try {
+        const auto swept = sys_cpu::sweep_gone(parent, prefix);
+        {
+            // For the program's start, which names it in a real session, so a device run's log shows whether kill
+            // tells a gone process there (log_library_folders_sweep).
+            auto &record = sweep_record();
+            const std::lock_guard lock(record.mutex);
+            record.swept = true;
+            record.counts = swept;
+        }
+        const auto root = std::filesystem::path(parent) / std::format("{}{}", prefix, ::getpid());
+        std::error_code error;
+        std::filesystem::remove_all(root, error);  // a folder an earlier process of this id left
+        if (!std::filesystem::create_directories(root, error) || error) return {};
+        return root.string();
+    } catch (const std::exception &) {
+        return {};  // an allocation or a format failure: no folder
+    }
+}
+
+void log_library_folders_sweep() noexcept {
+    if (::getenv("MINATO_LOADER_LOG") == nullptr) return;
+    auto &record = sweep_record();
+    const std::lock_guard lock(record.mutex);
+    if (!record.swept || record.logged) return;
+    record.logged = true;
+    char line[96];
+    const int length = std::snprintf(line, sizeof line, "I/apkrt   : lib folders swept %d kept %d\n",
+                                     record.counts.removed, record.counts.kept);
+    if (length > 0) {
+        const auto count = std::min(static_cast<std::size_t>(length), sizeof line - 1);
+        static_cast<void>(::write(STDERR_FILENO, line, count));
+    }
+}
+
 void add_library_directory(std::string_view guest_directory, const std::filesystem::path &host_directory) {
     auto &state = ::apkrt::dl::state();
     const std::lock_guard lock(state.mutex);
     // Where the guest's links lead, as a mount's path: the search meets the folder by that name (vfs::absolute).
-    state.directories.push_back({vfs::absolute(guest_directory, "/"), host_directory});
+    add_directory(state, {vfs::absolute(guest_directory, "/"), host_directory});
 }
 
 void load_program(const std::filesystem::path &container, const loader::Image &image, const char *const argv[],
@@ -1424,7 +1586,9 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
         const auto path = vfs::absolute(state.program_name, vfs::working_directory());
         // The containers next to the program's are the library files in its directory.
         const auto slash = path.rfind('/');
-        state.directories.push_back({slash == 0 ? std::string("/") : path.substr(0, slash), container.parent_path()});
+        add_directory(state, {slash == 0 ? std::string("/") : path.substr(0, slash), container.parent_path()});
+        // The sweep's line, now that the first library folder has swept and a real session has set its log.
+        log_library_folders_sweep();
         state.library_path = library_path(state, envp);
         linker::watch_resolves(envp);
         make_namespaces(state);

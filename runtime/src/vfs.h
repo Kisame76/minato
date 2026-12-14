@@ -90,4 +90,11 @@ std::optional<std::string> mount_point(std::string_view guest);
 std::string working_directory();
 void set_working_directory(std::string_view guest);
 
+/// The hook for a library file the guest names where no mount holds one: dl.cpp's, which mounts the ELF file of the
+/// library's container there (loader::elf_file), as Android has its libraries as files at the paths dl_iterate_phdr,
+/// dladdr and /proc/self/maps name. locate() and host_path() call it, with no lock held, for a guest path in normal
+/// form that ends in ".so" when no mount is at that very path and no host file lies where a mount covers it; a
+/// mount() the hook makes there is what the lookup then finds. One hook for the process; nullptr removes it.
+void set_missing_library_hook(void (*hook)(std::string_view guest));
+
 }  // namespace apkrt::vfs

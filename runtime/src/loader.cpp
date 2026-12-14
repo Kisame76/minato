@@ -20,7 +20,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace apkrt::loader {
 namespace {
@@ -401,6 +405,138 @@ void relocate(const Image &image) {
     if (relr != 0) {
         apply_relr({reinterpret_cast<const std::uint64_t *>(image.bias + relr), relr_size / 8}, image.bias, writable);
     }
+}
+
+ElfFile elf_file(const std::string &path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw LoadError(std::format("{}: cannot read it", path));
+    const std::string container((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto fits = [&](std::uint64_t at, std::uint64_t count) {
+        return at <= container.size() && count <= container.size() - at;
+    };
+    const auto not_a_container = [&] {
+        return LoadError(std::format("{}: not a container dylib", path));
+    };
+    mach_header_64 header{};
+    if (!fits(0, sizeof header)) throw not_a_container();
+    std::memcpy(&header, container.data(), sizeof header);
+    if (header.magic != MH_MAGIC_64) throw not_a_container();
+
+    // The segments' addresses and file ranges, and __apk_info, from the load commands.
+    struct Segment {
+        std::uint64_t address, memory_size, offset, file_size;
+    };
+    std::vector<Segment> segments;
+    std::uint64_t text_address = 0;
+    apk_container_info info{};
+    bool has_info = false;
+    std::uint64_t at = sizeof header;
+    for (std::uint32_t index = 0; index < header.ncmds; ++index) {
+        load_command command{};
+        if (!fits(at, sizeof command)) throw not_a_container();
+        std::memcpy(&command, container.data() + at, sizeof command);
+        if (command.cmdsize < sizeof command || !fits(at, command.cmdsize)) throw not_a_container();
+        if (command.cmd == LC_SEGMENT_64 && command.cmdsize >= sizeof(segment_command_64)) {
+            segment_command_64 segment{};
+            std::memcpy(&segment, container.data() + at, sizeof segment);
+            segments.push_back({segment.vmaddr, segment.vmsize, segment.fileoff, segment.filesize});
+            if (std::strncmp(segment.segname, APK_CONTAINER_SEGMENT, sizeof segment.segname) == 0) {
+                text_address = segment.vmaddr;
+            }
+            for (std::uint32_t number = 0; number < segment.nsects; ++number) {
+                const auto where = at + sizeof segment + std::uint64_t{number} * sizeof(section_64);
+                if (where + sizeof(section_64) > at + command.cmdsize) throw not_a_container();
+                section_64 section{};
+                std::memcpy(&section, container.data() + where, sizeof section);
+                if (std::strncmp(section.segname, APK_CONTAINER_SEGMENT, sizeof section.segname) == 0 &&
+                    std::strncmp(section.sectname, APK_CONTAINER_SECTION, sizeof section.sectname) == 0 &&
+                    section.size >= offsetof(apk_container_info, runs) && fits(section.offset, section.size)) {
+                    std::memcpy(&info, container.data() + section.offset,
+                                std::min<std::uint64_t>(section.size, sizeof info));
+                    has_info = std::memcmp(info.magic, APK_CONTAINER_MAGIC, sizeof info.magic) == 0;
+                }
+            }
+        }
+        at += command.cmdsize;
+    }
+    if (!has_info) throw not_a_container();
+
+    // `count` bytes of the image from the ELF address `address` into `out`: each Mach-O segment's file bytes, zeros
+    // past them (a segment's zero-filled tail).
+    const auto copy_image = [&](std::uint64_t address, std::uint64_t count, char *out) {
+        if (address < info.min_vaddr) {
+            throw LoadError(std::format("{}: ELF address {:#x} below the image", path, address));
+        }
+        std::uint64_t from = text_address + info.image_offset + (address - info.min_vaddr);
+        while (count > 0) {
+            const auto segment = std::find_if(segments.begin(), segments.end(), [&](const Segment &candidate) {
+                return from >= candidate.address && from - candidate.address < candidate.memory_size;
+            });
+            if (segment == segments.end()) {
+                throw LoadError(std::format("{}: ELF address {:#x} outside the container's segments", path, address));
+            }
+            const auto inside = from - segment->address;
+            const auto left = std::min(count, segment->memory_size - inside);
+            if (inside < segment->file_size) {
+                const auto stored = std::min(left, segment->file_size - inside);
+                if (!fits(segment->offset + inside, stored)) throw not_a_container();
+                std::memcpy(out, container.data() + segment->offset + inside, stored);
+                std::memset(out + stored, 0, left - stored);
+            } else {
+                std::memset(out, 0, left);
+            }
+            out += left;
+            from += left;
+            count -= left;
+        }
+    };
+
+    // The program headers, which the image holds where a LOAD segment maps them (info.phdr).
+    constexpr std::uint32_t pt_load = 1;
+    constexpr std::uint64_t phdr_size = 56;  // Elf64_Phdr
+    if (info.phdr == 0 || info.phentsize < phdr_size || info.phnum == 0 || info.phnum > 0xffff) {
+        throw LoadError(std::format("{}: no LOAD segment holds the program headers", path));
+    }
+    std::string headers(std::uint64_t{info.phnum} * info.phentsize, '\0');
+    copy_image(info.phdr, headers.size(), headers.data());
+    struct Load {
+        std::uint64_t offset, address, file_size;
+    };
+    std::vector<Load> loads;
+    std::uint64_t size = 0;
+    constexpr std::uint64_t largest = std::uint64_t{1} << 32;
+    for (std::uint32_t index = 0; index < info.phnum; ++index) {
+        const char *entry = headers.data() + std::uint64_t{index} * info.phentsize;
+        std::uint32_t type = 0;
+        std::uint64_t offset = 0, address = 0, file_size = 0;
+        std::memcpy(&type, entry, sizeof type);
+        std::memcpy(&offset, entry + 8, sizeof offset);
+        std::memcpy(&address, entry + 16, sizeof address);
+        std::memcpy(&file_size, entry + 32, sizeof file_size);
+        if (type != pt_load || file_size == 0) continue;
+        if (offset > largest || file_size > largest - offset) {
+            throw LoadError(std::format("{}: a LOAD segment's file range is too large", path));
+        }
+        loads.push_back({offset, address, file_size});
+        size = std::max(size, offset + file_size);
+    }
+    ElfFile file{std::string(size, '\0'), size};
+    for (const auto &load : loads) copy_image(load.address, load.file_size, file.bytes.data() + load.offset);
+
+    // Up to the end of the section header table, zeros, when the ELF header names one past the segments.
+    constexpr std::size_t ehdr_size = 64;
+    if (file.bytes.size() >= ehdr_size && file.bytes.starts_with("\x7f" "ELF")) {
+        std::uint64_t section_headers = 0;
+        std::uint16_t entry_size = 0, entries = 0;
+        std::memcpy(&section_headers, file.bytes.data() + 0x28, sizeof section_headers);
+        std::memcpy(&entry_size, file.bytes.data() + 0x3a, sizeof entry_size);
+        std::memcpy(&entries, file.bytes.data() + 0x3c, sizeof entries);
+        const std::uint64_t table = std::uint64_t{entry_size} * entries;
+        if (section_headers != 0 && section_headers <= largest && table <= largest - section_headers) {
+            file.size = std::max(file.size, section_headers + table);
+        }
+    }
+    return file;
 }
 
 }  // namespace apkrt::loader

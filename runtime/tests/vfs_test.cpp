@@ -3,6 +3,8 @@
 #include "vfs.h"
 
 #include "check.h"
+#include "dl.h"
+#include "sys_cpu.h"
 
 #include <fcntl.h>
 #include <sys/mount.h>
@@ -14,8 +16,11 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -192,6 +197,139 @@ TEST(androids_links_lead_where_android_s_do) {
     CHECK(!apkrt::vfs::link_target("/system/etc/security"));
     CHECK(!apkrt::vfs::link_target("/data/data"));
     CHECK(!apkrt::vfs::link_target("/data/user/0/io.example"));
+    // Bionic's libraries live in the runtime APEX, with links to them in /system/lib64.
+    for (const char *library : {"libc.so", "libm.so", "libdl.so"}) {
+        const std::string link = std::string("/system/lib64/") + library;
+        const std::string target = std::string("/apex/com.android.runtime/lib64/bionic/") + library;
+        CHECK(apkrt::vfs::link_target(link) == target);
+        CHECK(absolute(link, "/") == target);
+        CHECK(absolute(link, "/", false) == link);
+    }
+    CHECK(!apkrt::vfs::link_target("/system/lib64/liblog.so"));
+}
+
+// The missing-library hook's calls, and the host file it mounts at each (vfs.h set_missing_library_hook).
+std::vector<std::string> offered;
+std::string offered_file;
+
+void mount_offered(std::string_view guest) {
+    offered.emplace_back(guest);
+    if (!offered_file.empty()) apkrt::vfs::mount(guest, offered_file);
+}
+
+TEST(a_missing_library_is_offered_to_the_hook_before_the_lookup) {
+    // dl's hook mounts the ELF file of a library's container where the guest looks for the library's file; the
+    // lookup then finds the mounted file, and the next lookup finds it without asking again.
+    apkrt::vfs::reset();
+    const std::string dir = temp_dir();
+    CHECK(!dir.empty());
+    const std::string system = dir + "/system", lib64 = dir + "/system/lib64";
+    CHECK(::mkdir(system.c_str(), 0755) == 0 && ::mkdir(lib64.c_str(), 0755) == 0);
+    offered_file = dir + "/libfoo-file";
+    for (const auto &file : {offered_file, lib64 + "/libthere.so"}) {
+        const int fd = ::open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+        CHECK(fd >= 0);
+        if (fd >= 0) ::close(fd);
+    }
+    offered.clear();
+    apkrt::vfs::mount("/system", system);
+    apkrt::vfs::set_missing_library_hook(&mount_offered);
+    CHECK(host_path("/system/lib64/libfoo.so") == offered_file);
+    CHECK(offered == std::vector<std::string>{"/system/lib64/libfoo.so"});
+    CHECK(host_path("/system/lib64/libfoo.so") == offered_file);
+    const auto location = apkrt::vfs::locate("/system/lib64/libfoo.so");
+    CHECK(location && location->folder == AT_FDCWD && location->path == offered_file);  // a mounted file
+    CHECK(offered.size() == 1);
+    // A library file that is there, and a file that is no library, are not offered.
+    CHECK(host_path("/system/lib64/libthere.so") == lib64 + "/libthere.so");
+    CHECK(apkrt::vfs::locate("/system/lib64/libthere.so").has_value());
+    CHECK(host_path("/system/lib64/libfoo.txt") == lib64 + "/libfoo.txt");
+    CHECK(offered.size() == 1);
+    // A library under no mount is offered too (the runtime APEX's, where /apex is not mounted), and stays missing when
+    // the hook mounts nothing.
+    offered_file.clear();
+    CHECK(!host_path("/apex/com.android.runtime/lib64/bionic/libc.so"));
+    CHECK(!apkrt::vfs::locate("/apex/com.android.runtime/lib64/bionic/libc.so"));
+    CHECK(offered.size() == 3 && offered.back() == "/apex/com.android.runtime/lib64/bionic/libc.so");
+    // Without the hook nothing is offered.
+    apkrt::vfs::set_missing_library_hook(nullptr);
+    CHECK(host_path("/system/lib64/libbar.so") == lib64 + "/libbar.so");
+    CHECK(offered.size() == 3);
+    apkrt::vfs::reset();
+    ::unlink((dir + "/libfoo-file").c_str());
+    ::unlink((lib64 + "/libthere.so").c_str());
+    ::rmdir(lib64.c_str());
+    ::rmdir(system.c_str());
+    ::rmdir(dir.c_str());
+}
+
+// The app makes its library folders, and so sweeps, before it sets MINATO_LOADER_LOG: the sweep keeps its counts and
+// the program's start (load_program) writes its line, once, and nothing when no sweep ran. Before the next test, whose
+// sweep runs in this process too.
+TEST(the_sweeps_line_comes_once_at_the_programs_start_and_not_at_the_sweep) {
+    const std::string dir = temp_dir();
+    CHECK(!dir.empty());
+    CHECK(::mkdir((dir + "/minato-libs-2147483646").c_str(), 0755) == 0);  // a gone process's
+    int ends[2];
+    CHECK(::pipe(ends) == 0);
+    const int saved = ::dup(STDERR_FILENO);
+    CHECK(saved >= 0);
+    CHECK(::dup2(ends[1], STDERR_FILENO) >= 0);
+    // No CHECK while stderr is the pipe: a failure message would go to the pipe, not the test's output.
+    ::setenv("MINATO_LOADER_LOG", "1", 1);
+    apkrt::dl::log_library_folders_sweep();  // no sweep yet: nothing
+    ::unsetenv("MINATO_LOADER_LOG");
+    const std::string quiet = apkrt::dl::make_library_files_folder(dir);  // as the app sweeps, the log still off
+    // Two more gone processes' and launchd's, which the sweep keeps (kill answers EPERM).
+    for (const char *name : {"/minato-libs-2147483645", "/minato-libs-2147483644", "/minato-libs-1"}) {
+        static_cast<void>(::mkdir((dir + name).c_str(), 0755));
+    }
+    ::setenv("MINATO_LOADER_LOG", "1", 1);
+    const std::string made = apkrt::dl::make_library_files_folder(dir);  // a sweep with the log on writes no line
+    static_cast<void>(::write(STDERR_FILENO, "start\n", 6));  // the program's start
+    apkrt::dl::log_library_folders_sweep();
+    apkrt::dl::log_library_folders_sweep();  // once
+    ::unsetenv("MINATO_LOADER_LOG");
+    CHECK(::dup2(saved, STDERR_FILENO) >= 0);
+    ::close(saved);
+    ::close(ends[1]);
+    std::string text;
+    char buffer[256];
+    for (ssize_t got; (got = ::read(ends[0], buffer, sizeof buffer)) > 0;) {
+        text.append(buffer, static_cast<std::size_t>(got));
+    }
+    ::close(ends[0]);
+    CHECK(!quiet.empty() && made == quiet);
+    CHECK(text == "start\nI/apkrt   : lib folders swept 2 kept 1\n");  // the last sweep's counts
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+TEST(the_library_files_folder_sweeps_the_folders_of_processes_since_gone) {
+    // Every run leaves its folder of library files (the runtime ends with _exit, iOS ends an app without its exit
+    // handlers): the next one removes those of processes that are gone and keeps those of running ones and the
+    // other kinds of folder, which their own sweeps handle.
+    const std::string dir = temp_dir();
+    CHECK(!dir.empty());
+    const std::string gone = dir + "/minato-libs-2147483646", running = dir + "/minato-libs-1",
+                      other = dir + "/minato-sys-cpu-2147483646";
+    for (const auto &folder : {gone, running, other}) CHECK(::mkdir(folder.c_str(), 0755) == 0);
+    CHECK(::close(::open((gone + "/0-libc.so").c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644)) == 0);
+    const std::string own = dir + "/minato-libs-" + std::to_string(::getpid());
+    CHECK(::mkdir(own.c_str(), 0755) == 0);  // an earlier process's of this id: neither swept nor kept, but made anew
+    const auto swept = apkrt::sys_cpu::sweep_gone(dir, "minato-libs-");
+    CHECK(swept.removed == 1 && swept.kept == 1);  // the gone one, launchd's
+    CHECK(::close(::open((own + "/0-libc.so").c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644)) == 0);
+    const std::string made = apkrt::dl::make_library_files_folder(dir);
+    CHECK(::access((own + "/0-libc.so").c_str(), F_OK) != 0);
+    CHECK(made == own);
+    CHECK(::access(made.c_str(), W_OK) == 0);
+    CHECK(::access(gone.c_str(), F_OK) != 0);
+    CHECK(::access(running.c_str(), F_OK) == 0);  // launchd's: kill answers EPERM, not ESRCH
+    CHECK(::access(other.c_str(), F_OK) == 0);
+    CHECK(apkrt::dl::make_library_files_folder("/dev/null/nowhere").empty());
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
 }
 
 TEST(a_long_path_takes_one_walk) {

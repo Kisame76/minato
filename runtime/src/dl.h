@@ -49,6 +49,17 @@ std::string apex_libraries_config();
 /// one of the guest's links (/data/user/0) names the folder at the link's target, which both names reach.
 void add_library_directory(std::string_view guest_directory, const std::filesystem::path &host_directory);
 
+/// The folder of the library files the guest opens at its libraries' paths (vfs's missing-library hook): sweeps the
+/// folders of processes since gone in `parent` (sys_cpu::sweep_gone) and keeps what the sweep did for
+/// log_library_folders_sweep, makes minato-libs-<pid> there and returns its path, or "" when it cannot (nothing is
+/// thrown).
+std::string make_library_files_folder(const std::string &parent);
+
+/// In a real session (MINATO_LOADER_LOG), the last sweep's line, "I/apkrt   : lib folders swept N kept M", once per
+/// process; nothing when no sweep ran. At the program's start (load_program): the app makes its library folders, and
+/// so sweeps, before it sets MINATO_LOADER_LOG.
+void log_library_folders_sweep() noexcept;
+
 /// Loads the libraries the program in `container` needs, breadth first, and links them, as linker64
 /// does at start. argv[0] is the program as it was started, e.g. ./name; its guest path is that
 /// against the working directory, and the containers next to the program's are the library files in

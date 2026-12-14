@@ -112,4 +112,19 @@ Image load(const std::string &path);
 /// Applies the relocations the program's PT_DYNAMIC lists.
 void relocate(const Image &image);
 
+/// The ELF file that a container stands for, as an app reads it when it opens the library's path (elf_file).
+struct ElfFile {
+    std::string bytes;       // from offset 0 to the end of the last LOAD segment's file bytes
+    std::uint64_t size = 0;  // the file's size: `bytes`, then zeros to the end of the section header table
+};
+
+/// The ELF file that the container at `path` stands for: every LOAD segment's file bytes at its p_offset, as the
+/// container holds them (the code as converted, the data unrelocated), so the file agrees with the loaded image as
+/// Android's file agrees with its mapping, and zeros elsewhere: the sections no segment loads (the section headers,
+/// .symtab, debug data) are not in a container. The file ends at the last segment's bytes, or at the end of the section
+/// header table the ELF header names when that lies further (zeros, so a reader sees SHT_NULL sections rather than a
+/// cut file). Reads the file, not a loaded image; throws LoadError when it is no container or its image does not hold
+/// the program headers.
+ElfFile elf_file(const std::string &path);
+
 }  // namespace apkrt::loader

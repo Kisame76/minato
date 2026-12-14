@@ -4,8 +4,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -61,13 +64,18 @@ struct Link {
 /// /data/user/0 is /data/data (app data isolation, Zygote.cpp), and /sdcard is /storage/self/primary, which is
 /// /storage/emulated/0. /system/etc/security/cacerts is a folder on Android 15 with the CA certificates of Conscrypt's
 /// APEX folder, which TrustedCertificateStore reads from SDK 34 on: the guest has them once, in Conscrypt's folder,
-/// and lstat and readlink show a link at the other name (ADR-0046 decision 4).
+/// and lstat and readlink show a link at the other name (ADR-0046 decision 4). Android 15 keeps libc.so, libm.so and
+/// libdl.so in the runtime APEX, with links to them in /system/lib64 (dl.cpp's system_links), where the library files
+/// the missing-library hook mounts are.
 const std::vector<Link> &links() {
     static const auto *table =
         new std::vector<Link>{{"/data/user/0", "/data/data"},
                               {"/sdcard", "/storage/self/primary"},
                               {"/storage/self/primary", "/storage/emulated/0"},
-                              {"/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts"}};
+                              {"/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts"},
+                              {"/system/lib64/libc.so", "/apex/com.android.runtime/lib64/bionic/libc.so"},
+                              {"/system/lib64/libm.so", "/apex/com.android.runtime/lib64/bionic/libm.so"},
+                              {"/system/lib64/libdl.so", "/apex/com.android.runtime/lib64/bionic/libdl.so"}};
     return *table;
 }
 
@@ -81,6 +89,7 @@ const Link *link_at(std::string_view guest) {
 
 std::mutex mutex;
 std::vector<Mount> mounts = devices();  // guarded by mutex
+std::atomic<void (*)(std::string_view)> missing_library_hook{nullptr};
 std::string cwd = "/";                  // guarded by mutex
 int next_live_id = 1;                   // guarded by mutex; the next live mount's id, never reused
 std::vector<int> retired_folders;       // guarded by mutex; unmounted live folders kept open until reset (tests),
@@ -101,7 +110,39 @@ std::string rebase(std::string_view path, std::string_view prefix, std::string_v
     return result;
 }
 
+/// The mount over `guest` with the longest guest path, or null; with mutex held.
+const Mount *deepest(std::string_view guest) {
+    const Mount *best = nullptr;
+    for (const auto &candidate : mounts) {
+        if (covers(candidate.guest, guest) && (best == nullptr || candidate.guest.size() > best->guest.size())) {
+            best = &candidate;
+        }
+    }
+    return best;
+}
+
+/// Gives the missing-library hook its turn at `guest`, a path in normal form, before a lookup: a ".so" path with no
+/// mount at it and no host file where a mount covers it (set_missing_library_hook). Called without the lock.
+void offer_missing_library(std::string_view guest) {
+    const auto hook = missing_library_hook.load();
+    if (hook == nullptr || !guest.ends_with(".so")) return;
+    std::optional<std::string> host;
+    {
+        const std::lock_guard lock(mutex);
+        const Mount *best = deepest(guest);
+        if (best != nullptr && best->guest == guest) return;  // a mounted file: the hook's earlier one, or another
+        if (best != nullptr) host = rebase(guest, best->guest, best->host);
+    }
+    struct stat status;
+    if (host && ::lstat(host->c_str(), &status) == 0) return;
+    hook(guest);
+}
+
 }  // namespace
+
+void set_missing_library_hook(void (*hook)(std::string_view guest)) {
+    missing_library_hook.store(hook);
+}
 
 std::string normalize(std::string_view absolute_path) {
     std::vector<std::string_view> parts;
@@ -245,13 +286,9 @@ int unmount(int id) {
 }
 
 std::optional<std::string> host_path(std::string_view guest) {
+    offer_missing_library(guest);
     const std::lock_guard lock(mutex);
-    const Mount *best = nullptr;
-    for (const auto &candidate : mounts) {
-        if (covers(candidate.guest, guest) && (best == nullptr || candidate.guest.size() > best->guest.size())) {
-            best = &candidate;
-        }
-    }
+    const Mount *best = deepest(guest);
     if (best == nullptr) return std::nullopt;
     return rebase(guest, best->guest, best->host);
 }
@@ -270,6 +307,7 @@ std::optional<std::string> guest_path(std::string_view host) {
 }
 
 std::optional<Location> locate(std::string_view guest) {
+    offer_missing_library(guest);
     const std::lock_guard lock(mutex);
     Mount *best = nullptr;
     for (auto &candidate : mounts) {
