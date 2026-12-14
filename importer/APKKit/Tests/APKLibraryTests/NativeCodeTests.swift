@@ -21,6 +21,7 @@ struct NativeCodeTests {
         var requiresELF = false
         /// Any format version: the app's converter writes APK_CONTAINER_VERSION.
         var containerVersion: UInt32 = 3
+        var converterStamp: String? = "converter-1"
 
         func convert(_ elf: URL, to container: URL) throws {
             if elf.lastPathComponent == refuses { throw ConversionRefused(reason: "the file has text relocations") }

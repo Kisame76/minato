@@ -24,6 +24,18 @@ struct LaunchDecisionTests {
             == .signFirst)
     }
 
+    /// Containers an older converter build made are converted again first, also in the same format, so that a fix in
+    /// the converter reaches every installed app; those the current build made start (ADR-0055 decision 5).
+    @Test func convertsTheContainersOfAnotherConverterBuildAgainFirst() throws {
+        let older = try Entry.entry(signedWith: "aa", convertedBy: "older")
+        let current = try Entry.entry(signedWith: "aa", convertedBy: "current")
+
+        #expect(LaunchDecision(entry: older, isUpdating: false, signer: .certificate(sha256: "aa"),
+                               containerVersion: Self.current, converterStamp: "current") == .signFirst)
+        #expect(LaunchDecision(entry: current, isUpdating: false, signer: .certificate(sha256: "aa"),
+                               containerVersion: Self.current, converterStamp: "current") == .start)
+    }
+
     @Test func startsAReadyAppSignedWithTheCurrentCertificate() throws {
         let entry = try Entry.entry(signedWith: "aa")
 

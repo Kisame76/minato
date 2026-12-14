@@ -253,6 +253,11 @@ targets:
       - name: Embed the guest system
         script: exec "$SRCROOT/tools/embed-guest-system.sh"
         basedOnDependencyAnalysis: false
+      # The digests of the code that decides a report and of the converter (ADR-0055 decision 5): a build that
+      # changes neither checks no app again and keeps every app's signed code.
+      - name: Write the check stamps
+        script: exec "$SRCROOT/tools/write-check-stamps.sh"
+        basedOnDependencyAnalysis: false
       - name: Embed fixture containers
         script: exec "$SRCROOT/tools/embed-fixtures.sh"
         basedOnDependencyAnalysis: false

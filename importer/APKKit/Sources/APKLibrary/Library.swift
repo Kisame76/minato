@@ -63,6 +63,14 @@ public actor Library {
     /// The installed Minato's identity, which each report records (`APKReport.checkedBy`); an entry another Minato
     /// checked is checked again (`recheckAll`, ADR-0055 decision 5). Nil until the app sets it.
     var checkStamp: String?
+    /// What a report records and `entriesToRecheck` compares: the build's stamp with the digests of the lists the
+    /// checks read, so that a new list of public libraries or a new export table checks the library again, as a new
+    /// analyzer does (ADR-0055 decision 5, amended 2026-12-14). Nil until the app sets the stamp.
+    var recheckStamp: String? {
+        checkStamp.map {
+            ([$0] + [listDigests.publicLibraries, listDigests.exportTable].compactMap { $0 }).joined(separator: " ")
+        }
+    }
     /// The free space of the volume a container's files are taken out on (iOS's figure for data the user asked for);
     /// a test gives its own.
     private let availableSpace: @Sendable (URL) throws -> UInt64
@@ -365,7 +373,7 @@ public actor Library {
                          discarding pickedCopy: URL?, progress: @Sendable (Double) -> Void) throws -> ImportResult {
         let fileManager = FileManager.default
         var report = new.report
-        report.checkedBy = checkStamp
+        report.checkedBy = recheckStamp
         let package = report.packageName
         var state: LibraryEntry.State = switch report.compatibility.status {
         case .ready: .ready
@@ -464,12 +472,14 @@ public actor Library {
         // (ADR-0032, decision 4): a NativeActivity app's, and a Java app's JNI libraries (ADR-0039 c5).
         var signedWith: String?
         var containerVersion: UInt32?
+        var convertedBy: String?
         if state == .ready {
             do {
                 let installed = try installNativeCode(of: report, from: new.archives, into: versionDirectory,
                                                       signing: signing)
                 signedWith = installed.signedWith
                 containerVersion = installed.containerVersion
+                convertedBy = installed.convertedBy
                 report.compatibility.issues += installed.findings
                 report.compatibility.checks = installed.checks
             } catch let refusal as RefusedLibrary {
@@ -543,6 +553,7 @@ public actor Library {
         entry.folder = folder
         entry.signedWith = signedWith
         entry.containerVersion = containerVersion
+        entry.convertedBy = convertedBy
         // The compiled code was the old version's folder's, and a compile that failed failed for the old code.
         entry.compiled = nil
         entry.compileFailed = nil

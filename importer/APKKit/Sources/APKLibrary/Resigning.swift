@@ -8,6 +8,14 @@ public protocol ContainerConverting: Sendable {
     /// The format version of the containers it writes (APK_CONTAINER_VERSION), which the entry records with the
     /// certificate, so that a container of an older format is converted again at the next tap.
     var containerVersion: UInt32 { get }
+    /// The build of the converter's code, which the entry records with the certificate, so that containers an older
+    /// converter made are converted again at the next tap even when their format version is the same; nil where the
+    /// converter does not say (ADR-0055 decision 5, amended 2026-12-14).
+    var converterStamp: String? { get }
+}
+
+extension ContainerConverting {
+    public var converterStamp: String? { nil }
 }
 
 /// What `resignAll` did.
@@ -54,6 +62,7 @@ extension Library {
         try record(id: id) {
             $0.signedWith = fingerprint
             $0.containerVersion = converter.containerVersion
+            $0.convertedBy = converter.converterStamp
         }
         return files.count
     }

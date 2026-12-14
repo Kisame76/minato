@@ -188,6 +188,7 @@ enum CodeSigning {
 struct SignerConverter: ContainerConverting, @unchecked Sendable {
     let signer: ContainerSigner
     var containerVersion: UInt32 { ContainerSigner.containerVersion }
+    var converterStamp: String? { LibraryModel.converterStamp }
 
     func convert(_ elf: URL, to container: URL) throws {
         do {

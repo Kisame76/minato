@@ -149,6 +149,8 @@ if(APK_HOST_BUILD)
   # tools/converter-fixture-check.sh with a stand-in converter: equal, too few, too many, no count, not built.
   add_test(NAME tools.converter_fixture_check
     COMMAND "${PROJECT_SOURCE_DIR}/tools/tests/converter_fixture_check_test.sh")
+  # tools/write-check-stamps.sh on a made tree: which source changes move the analysis and conversion stamps.
+  add_test(NAME tools.check_stamps COMMAND "${PROJECT_SOURCE_DIR}/tools/tests/check_stamps_test.sh")
   # tools/docs-check.sh (the public texts' checks in one command) on a fake tree with stand-in checks.
   add_test(NAME tools.docs_check COMMAND "${PROJECT_SOURCE_DIR}/tools/tests/docs_check_test.sh")
   # tools/swift-sil-check.sh on a package of its own: a race only the SIL passes find is RED and named.

@@ -34,6 +34,9 @@ public struct LibraryEntry: Sendable, Equatable, Codable, Identifiable {
     /// The format version of the converted libraries' containers (APK_CONTAINER_VERSION) when they were signed; nil
     /// while nothing is converted, and for an entry signed before the version was recorded.
     public var containerVersion: UInt32? = nil
+    /// The converter build that made the converted libraries' containers (`ContainerConverting.converterStamp`), with
+    /// `signedWith`; nil while nothing is converted, and for an entry converted before the stamp was recorded.
+    public var convertedBy: String? = nil
     /// The compiled code of this version (ADR-0053, M6 c): which boot class path its oat was made for, and the format
     /// version of its signed container; nil while the app is not compiled.
     public var compiled: CompiledCode? = nil

@@ -14,6 +14,7 @@ struct ResigningTests {
         var failOn: String?
         /// Any format version: the app's converter writes APK_CONTAINER_VERSION.
         var containerVersion: UInt32 = 3
+        var converterStamp: String? = "converter-1"
 
         func convert(_ elf: URL, to container: URL) throws {
             if elf.lastPathComponent == failOn { throw CocoaError(.fileWriteUnknown) }
@@ -50,8 +51,8 @@ struct ResigningTests {
         #expect(try await Library(paths: sandbox.paths).entries.first?.signedWith == "aa")
     }
 
-    /// The format version of the containers goes with the certificate, so that the next tap starts the app only while
-    /// the converter still writes that format.
+    /// The format version of the containers and the converter build that made them go with the certificate, so that
+    /// the next tap starts the app only while the converter still writes that format and is that build.
     @Test func recordsTheContainersFormatVersion() async throws {
         let sandbox = try LibraryTests.Sandbox()
         defer { sandbox.remove() }
@@ -64,6 +65,7 @@ struct ResigningTests {
 
         #expect(await library.entries.first?.containerVersion == converter.containerVersion)
         #expect(try await Library(paths: sandbox.paths).entries.first?.containerVersion == converter.containerVersion)
+        #expect(try await Library(paths: sandbox.paths).entries.first?.convertedBy == "converter-1")
     }
 
     /// An app without native code records the format too, at import and at a signing, so that its next taps start it

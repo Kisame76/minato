@@ -115,6 +115,68 @@ struct RecheckTests {
         #expect(Native.names(in: sandbox.paths.libraryDirectory(for: now)).contains("libactivity-test.so"))
     }
 
+    /// A new Minato that checks again finds the same libraries: they keep their containers and the record of who signed
+    /// them, so the next tap starts the app at once instead of converting and signing all of it again.
+    @Test func aRecheckKeepsTheSignedContainersOfUnchangedLibraries() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let library = try Library(paths: sandbox.paths)
+        await library.use(checkStamp: "old")
+        await library.use(checker: Checker())
+        let entry = try await Self.imported(library, in: sandbox)
+        let lib = sandbox.paths.libraryDirectory(for: entry)
+        let containers = Native.names(in: lib).filter { $0.hasSuffix(".dylib") }
+        #expect(entry.signedWith != nil && entry.convertedBy == "converter-1" && !containers.isEmpty)
+
+        await library.use(checkStamp: "new")
+        #expect(await library.recheckAll().checked == [entry.id])
+
+        let now = try await Self.current(library, entry.id)
+        #expect(now.report?.checkedBy == "new")
+        let kept = Native.names(in: sandbox.paths.libraryDirectory(for: now)).filter { $0.hasSuffix(".dylib") }
+        #expect(kept == containers)
+        #expect(now.signedWith == entry.signedWith)
+        #expect(now.containerVersion == entry.containerVersion)
+        #expect(now.convertedBy == entry.convertedBy)
+    }
+
+    /// A library that is not the same as before loses its container, and the app the record: the next tap converts
+    /// and signs it again.
+    @Test func aRecheckDropsTheRecordWhenALibraryChanged() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let library = try Library(paths: sandbox.paths)
+        await library.use(checkStamp: "old")
+        await library.use(checker: Checker())
+        let entry = try await Self.imported(library, in: sandbox)
+        let changed = sandbox.paths.libraryDirectory(for: entry).appendingPathComponent("libactivity-test.so")
+        try (Data(contentsOf: changed) + Data([0])).write(to: changed)
+
+        await library.use(checkStamp: "new")
+        _ = await library.recheckAll()
+
+        let now = try await Self.current(library, entry.id)
+        #expect(now.state == .ready)
+        #expect(now.signedWith == nil && now.containerVersion == nil && now.convertedBy == nil)
+        #expect(!FileManager.default.fileExists(atPath: changed.appendingPathExtension("dylib").path))
+    }
+
+    /// The stamp a report records holds the digests of the lists the checks read: a build whose code is the same but
+    /// whose guest exports other names checks the library again.
+    @Test func aNewListChecksAgainUnderTheSameStamp() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let library = try Library(paths: sandbox.paths)
+        await library.use(checkStamp: "build")
+        await library.use(publicLibraries: "libc.so\n")
+        let entry = try await Self.imported(library, in: sandbox)
+        #expect(await library.entriesToRecheck().isEmpty)
+
+        await library.use(publicLibraries: "libc.so\nlibm.so\n")
+
+        #expect(await library.entriesToRecheck() == [entry.id])
+    }
+
     @Test func anEntryCheckedByThisMinatoIsLeftAlone() async throws {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }

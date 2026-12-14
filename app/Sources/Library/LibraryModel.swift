@@ -241,10 +241,30 @@ final class LibraryModel {
     }
     #endif
 
-    /// This build's identity, which every report records (ADR-0055 decision 5): the LC_UUID of the image that holds the
-    /// app's code, its analyzer and its converter (Minato.debug.dylib in a Debug build), which every build changes. So
-    /// any new Minato, a release or a test build, checks the library again once.
-    nonisolated static let checkStamp: String = {
+    /// What every report records (ADR-0055 decision 5, amended 2026-12-14): the digest of the code that decides a
+    /// report, which the build writes into check-stamps.txt (tools/write-check-stamps.sh). A build that changes none
+    /// of it checks nothing again; the library adds the digests of its two lists. Without the file, this image's
+    /// LC_UUID, which every build changes, so that such a build checks the library again once, as before.
+    nonisolated static let checkStamp: String = buildStamps["analysis"] ?? imageUUID
+
+    /// The converter build that makes containers (ContainerConverting.converterStamp): the digest of the converter's
+    /// code from check-stamps.txt, or this image's LC_UUID without it.
+    nonisolated static let converterStamp: String = buildStamps["conversion"] ?? imageUUID
+
+    /// check-stamps.txt's "<name> <digest>" lines; empty without the file.
+    nonisolated static let buildStamps: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "check-stamps", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        var stamps: [String: String] = [:]
+        for line in text.split(separator: "\n") {
+            let fields = line.split(separator: " ")
+            if fields.count == 2, fields[1].count == 64 { stamps[String(fields[0])] = String(fields[1]) }
+        }
+        return stamps
+    }()
+
+    /// The LC_UUID of the image that holds the app's code (Minato.debug.dylib in a Debug build).
+    nonisolated static let imageUUID: String = {
         let header = #dsohandle.assumingMemoryBound(to: mach_header_64.self)
         var command = UnsafeRawPointer(header).advanced(by: MemoryLayout<mach_header_64>.size)
         for _ in 0..<header.pointee.ncmds {
@@ -434,7 +454,9 @@ final class LibraryModel {
         defer { isLaunching = false }
         var entry = entries.first { $0.id == tapped.id } ?? tapped
         var signer = currentSigner()
-        var decision = LaunchDecision(entry: entry, isUpdating: isUpdating(entry), signer: signer, containerVersion: ContainerSigner.containerVersion)
+        var decision = LaunchDecision(entry: entry, isUpdating: isUpdating(entry), signer: signer,
+                                      containerVersion: ContainerSigner.containerVersion,
+                                      converterStamp: Self.converterStamp)
         if decision == .waitForSigner {
             // A tap right after launch: the first look may still bring a signer without a tap, so the
             // setup sheet opens only if it does not. Meanwhile the app shows "Updating…".
@@ -443,7 +465,9 @@ final class LibraryModel {
             signingBeforeStart.remove(entry.id)
             entry = entries.first { $0.id == tapped.id } ?? entry
             signer = currentSigner()
-            decision = LaunchDecision(entry: entry, isUpdating: isUpdating(entry), signer: signer, containerVersion: ContainerSigner.containerVersion)
+            decision = LaunchDecision(entry: entry, isUpdating: isUpdating(entry), signer: signer,
+                                      containerVersion: ContainerSigner.containerVersion,
+                                      converterStamp: Self.converterStamp)
         }
         #if DEBUG
         SessionCheck.event("decision \(decision) signer \(signer.fingerprint ?? "none")")

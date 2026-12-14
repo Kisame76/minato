@@ -23,7 +23,8 @@ struct LaunchRequestTests {
     /// An entry as the library holds it, analysed from SampleAPK.
     static func entry(package: String = "org.example.game", state: LibraryEntry.State = .ready,
                       nativeActivity: Bool = true, signedWith: String? = "aa",
-                      containerVersion: UInt32? = LaunchDecisionTests.current) throws -> LibraryEntry {
+                      containerVersion: UInt32? = LaunchDecisionTests.current,
+                      convertedBy: String? = nil) throws -> LibraryEntry {
         let report = try APKAnalyzer.analyze(ZipArchive(data: SampleAPK.make(package: package, nativeActivity: nativeActivity)),
                                              preferredLanguages: ["en"])
         var entry = LibraryEntry(
@@ -32,6 +33,7 @@ struct LaunchRequestTests {
             source: SourceFile(fileName: "game.apk", size: 1, modifiedMilliseconds: 0), iconFile: nil, importedAt: Date())
         entry.signedWith = signedWith
         entry.containerVersion = containerVersion
+        entry.convertedBy = convertedBy
         entry.folder = "0123456789abcdef"
         return entry
     }

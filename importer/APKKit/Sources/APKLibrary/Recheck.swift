@@ -25,8 +25,8 @@ extension Library {
     /// The entries whose report another Minato made (ADR-0055 decision 5): its stamp differs from `checkStamp`, or it
     /// has none. Nothing while the app has set no stamp.
     public func entriesToRecheck() -> [String] {
-        guard let checkStamp else { return [] }
-        return entries.filter { $0.report != nil && $0.report?.checkedBy != checkStamp }.map(\.id)
+        guard let stamp = recheckStamp else { return [] }
+        return entries.filter { $0.report != nil && $0.report?.checkedBy != stamp }.map(\.id)
     }
 
     /// Checks again, entry by entry, every entry another Minato checked (`entriesToRecheck`). `starting` hears of each
@@ -46,15 +46,16 @@ extension Library {
     }
 
     /// Checks the entry again as an import of its installed APKs would (ADR-0055 decision 5): the analyzer over the APK
-    /// or the set, then, for a ready app, the converter's check of its libraries into a new lib/ of originals, which the
-    /// next tap signs, as after a certificate change. The new report, with this Minato's stamp, replaces the old one,
-    /// and the state follows it: Ready, Ready with degraded libraries, or Incompatible, which drops lib/ but keeps the
-    /// APKs, unlike an incompatible import: a Minato that refuses wrongly must not cost the app, the next one checks it
-    /// again. An entry without APKs (an incompatible import) only takes the stamp. Returns whether it was checked;
-    /// throws when its APKs cannot be read, and then nothing changes.
+    /// or the set, then, for a ready app, the converter's check of its libraries into a new lib/ of originals. When
+    /// every library there is the same as before, its containers and the record of who signed them stay, so the next
+    /// tap starts at once; otherwise the next tap signs them, as after a certificate change. The new report, with this
+    /// Minato's stamp, replaces the old one, and the state follows it: Ready, Ready with degraded libraries, or
+    /// Incompatible, which drops lib/ but keeps the APKs, unlike an incompatible import: a Minato that refuses wrongly
+    /// must not cost the app, the next one checks it again. An entry without APKs (an incompatible import) only takes
+    /// the stamp. Returns whether it was checked; throws when its APKs cannot be read, and then nothing changes.
     @discardableResult
     public func recheck(id: String) throws -> Bool {
-        guard let stamp = checkStamp, let entry = entries.first(where: { $0.id == id }),
+        guard let stamp = recheckStamp, let entry = entries.first(where: { $0.id == id }),
               let old = entry.report, old.checkedBy != stamp else { return false }
         guard entry.base != nil else {
             try record(id: id) { $0.report?.checkedBy = stamp }
@@ -78,10 +79,13 @@ extension Library {
             }
         }
         report.checkedBy = stamp
+        var keptContainers = false
         if report.compatibility.status == .ready {
             do {
                 let installed = try installNativeCode(of: report, from: archives,
-                                                      into: paths.versionDirectory(for: entry), signing: nil)
+                                                      into: paths.versionDirectory(for: entry), signing: nil,
+                                                      keepingContainers: true)
+                keptContainers = installed.keptContainers
                 report.compatibility.issues += installed.findings
                 report.compatibility.checks = installed.checks
             } catch let refusal as RefusedLibrary {
@@ -97,8 +101,13 @@ extension Library {
             case .needsSplits: .needsSplits
             case .incompatible: .incompatible
             }
-            entry.signedWith = nil
-            entry.containerVersion = nil
+            // Libraries that are the same as before keep their containers and the record of who signed them, so the
+            // next tap starts at once; otherwise it converts and signs them, as after a certificate change.
+            if !keptContainers || checked.compatibility.status != .ready {
+                entry.signedWith = nil
+                entry.containerVersion = nil
+                entry.convertedBy = nil
+            }
         }
         if checked.compatibility.status == .incompatible {
             try? FileManager.default.removeItem(at: paths.libraryDirectory(for: entry))

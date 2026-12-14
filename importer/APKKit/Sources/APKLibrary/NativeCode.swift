@@ -91,6 +91,11 @@ struct InstalledNativeCode {
     var signedWith: String?
     /// The containers' format version, with `signedWith`; nil without it.
     var containerVersion: UInt32? = nil
+    /// The converter build that made the containers, with `signedWith`.
+    var convertedBy: String? = nil
+    /// Whether every library in lib/ kept the container it had before (`keepingContainers`): then the entry's record
+    /// of who signed them still holds.
+    var keptContainers = false
     var degraded: [(library: String, reason: String)]
     /// The libraries that stay and call functions only a stub of Minato's defines.
     var stubCalls: [(library: String, reason: String)] = []
@@ -107,7 +112,7 @@ extension Library {
     /// certificate that signed them all; nil without one or when one could not be signed, and then only the
     /// originals stay, for the first tap to sign. Throws `RefusedLibrary` for a library that cannot run.
     func installNativeCode(of report: APKReport, from archives: [String?: ZipArchive], into versionDirectory: URL,
-                           signing: ImportSigning?) throws -> InstalledNativeCode {
+                           signing: ImportSigning?, keepingContainers: Bool = false) throws -> InstalledNativeCode {
         // Android's installer extracts only these and skips the others (NativeLibraryHelper).
         var libraries = report.nativeLibraries.filter { Self.isExtracted($0.name) }
         // Each name once: of one name in several APKs, the analysis keeps the copy Android installs (decision 8).
@@ -133,6 +138,7 @@ extension Library {
         var degradedNow: [(library: String, reason: String)] = []
         var stubsNow: [(library: String, reason: String)] = []
         var notCheckedNow: [(library: String, reason: String)] = []
+        var keptAll = false
         let checksNow: Compatibility.Checks? =
             listDigests.exportTable == nil && listDigests.publicLibraries == nil ? nil : listDigests
         do {
@@ -239,6 +245,23 @@ extension Library {
                     ($0.name, NativeFindings.stubReason($0.stubSymbols))
                 }
             }
+            // A check again (Recheck.swift) keeps the container of each library whose original is the same as before:
+            // the converter would make the same container again, so the next tap need not convert and sign it.
+            if keepingContainers {
+                keptAll = true
+                for library in libraries {
+                    let old = lib.appendingPathComponent(library.name)
+                    let new = partial.appendingPathComponent(library.name)
+                    let container = old.appendingPathExtension("dylib")
+                    guard FileManager.default.fileExists(atPath: container.path),
+                          let before = try? Data(contentsOf: old, options: .mappedIfSafe),
+                          let now = try? Data(contentsOf: new, options: .mappedIfSafe), before == now else {
+                        keptAll = false
+                        continue
+                    }
+                    try FileManager.default.moveItem(at: container, to: new.appendingPathExtension("dylib"))
+                }
+            }
             try? FileManager.default.removeItem(at: lib)
             try FileManager.default.moveItem(at: partial, to: lib)
         } catch {
@@ -247,8 +270,8 @@ extension Library {
         }
         let originals = libraries.map { lib.appendingPathComponent($0.name) }
         guard let signing else {
-            return InstalledNativeCode(signedWith: nil, degraded: degradedNow, stubCalls: stubsNow,
-                                   notChecked: notCheckedNow, checks: checksNow)
+            return InstalledNativeCode(signedWith: nil, keptContainers: keptAll, degraded: degradedNow,
+                                       stubCalls: stubsNow, notChecked: notCheckedNow, checks: checksNow)
         }
 
         // Every library is converted, also after one that could not be signed, so that none that cannot
@@ -273,7 +296,8 @@ extension Library {
                                    notChecked: notCheckedNow, checks: checksNow)
         }
         return InstalledNativeCode(signedWith: fingerprint, containerVersion: signing.converter.containerVersion,
-                                   degraded: degradedNow, stubCalls: stubsNow, notChecked: notCheckedNow, checks: checksNow)
+                                   convertedBy: signing.converter.converterStamp, degraded: degradedNow,
+                                   stubCalls: stubsNow, notChecked: notCheckedNow, checks: checksNow)
     }
 
     /// The longest library name Minato takes: lib/ holds <name>.dylib next to the library, which the converter writes
@@ -334,6 +358,7 @@ extension Library {
             entry.splits = []
             entry.signedWith = nil
             entry.containerVersion = nil
+            entry.convertedBy = nil
         }
         let version = paths.versionDirectory(for: entry)
         try? FileManager.default.removeItem(at: version.appendingPathComponent("lib"))
