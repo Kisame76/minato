@@ -778,6 +778,34 @@ long wait_ready(Socket &socket, bool writing, bool dont_wait, Call call) {
     return result;
 }
 
+/// wait_ready for a send on an AF_UNIX datagram or seqpacket socket, whose `call` answers EAGAIN while there is no
+/// room. Linux's unix_dgram_sendmsg sleeps until the receiver has taken enough (sock_alloc_send_pskb for the sender's
+/// buffer, unix_wait_for_peer for the receiver's queue); a wait in the sender's kqueue does not follow the receiver's
+/// queue. So a guest that waits tries again after a pause that grows from 1 ms to 16 ms, until SO_SNDTIMEO's end
+/// (EAGAIN) or a signal (EINTR).
+template <typename Call>
+long wait_for_room(Socket &socket, bool dont_wait, Call call) {
+    long result = 0;
+    const auto done = [&] {
+        do {
+            result = call();
+        } while (result == -linux_errno::eintr);
+        return result != -linux_errno::eagain || dont_wait;
+    };
+    auto &state = signals::current();
+    const std::int64_t deadline = deadline_of(socket, true);
+    std::int64_t pause = 1'000'000;
+    while (true) {
+        std::int64_t until = sys::monotonic_now() + pause;
+        if (deadline != sys::no_deadline) until = std::min(until, deadline);
+        const auto end = sys::wait_until(state, done, until);
+        if (end == sys::WaitEnd::done) return result;
+        if (end == sys::WaitEnd::signal) return -linux_errno::eintr;
+        if (deadline != sys::no_deadline && sys::monotonic_now() >= deadline) return -linux_errno::eagain;
+        pause = std::min<std::int64_t>(pause * 2, 16'000'000);
+    }
+}
+
 /// Whether a connect under way on `host` has ended, well or not.
 bool connect_ended(int host) {
     pollfd watched{host, POLLOUT, 0};
@@ -1389,22 +1417,31 @@ long send_message(Socket &socket, const LinuxMsghdr &message, int flags) {
     }
     long sent = 0;
     bool control_sent = control.bytes.empty();
-    while (true) {
-        const long result = wait_ready(socket, true, dont_wait, [&] {
-            host.msg_iov = rest.data();
-            host.msg_iovlen = static_cast<int>(rest.size());
-            host.msg_control = control_sent ? nullptr : control.bytes.data();
-            host.msg_controllen = control_sent ? 0 : static_cast<socklen_t>(control.bytes.size());
-            if (seqpacket) {
-                // The check and the send as one, so that a message never lands behind the other end's mark.
-                const std::lock_guard lock(socket.pair->mutex);
-                if (seqpacket_ended_locked(*socket.pair, socket.side, true)) return -linux_errno::epipe;
-                return sys::result_or_error(::sendmsg(socket.host(), &host, host_flags(flags)));
-            }
-            return in_folder(name.folder, [&] {
+    // Darwin answers ENOBUFS once the receiver's queue of an AF_UNIX datagram or seqpacket socket is full; Linux's
+    // unix_dgram_sendmsg answers EAGAIN when there is no room (logdw-test, Android 15: "full queue: EAGAIN after
+    // some"), or waits for it.
+    const bool unix_datagram = socket.family == af_unix && !stream;
+    const auto send_once = [&]() -> long {
+        host.msg_iov = rest.data();
+        host.msg_iovlen = static_cast<int>(rest.size());
+        host.msg_control = control_sent ? nullptr : control.bytes.data();
+        host.msg_controllen = control_sent ? 0 : static_cast<socklen_t>(control.bytes.size());
+        long answer;
+        if (seqpacket) {
+            // The check and the send as one, so that a message never lands behind the other end's mark.
+            const std::lock_guard lock(socket.pair->mutex);
+            if (seqpacket_ended_locked(*socket.pair, socket.side, true)) return -linux_errno::epipe;
+            answer = sys::result_or_error(::sendmsg(socket.host(), &host, host_flags(flags)));
+        } else {
+            answer = in_folder(name.folder, [&] {
                 return sys::result_or_error(::sendmsg(socket.host(), &host, host_flags(flags)));
             });
-        });
+        }
+        return unix_datagram && answer == -linux_errno::enobufs ? -linux_errno::eagain : answer;
+    };
+    while (true) {
+        const long result = unix_datagram ? wait_for_room(socket, dont_wait, send_once)
+                                          : wait_ready(socket, true, dont_wait, send_once);
         if (result < 0) {
             if (sent > 0) return sent;
             if (seqpacket) {

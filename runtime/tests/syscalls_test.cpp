@@ -4046,6 +4046,47 @@ TEST(af_unix_datagrams_are_limited_by_the_senders_buffer_alone) {
     call(nr_close, {unsigned_of(ends[1])});
 }
 
+TEST(a_full_af_unix_datagram_socket_answers_eagain_or_waits_for_room) {
+    // unix_dgram_sendmsg, for datagrams and seqpackets alike: EAGAIN to a sender that does not wait once there is no
+    // room (logdw-test, Android 15: "full queue: EAGAIN after some"; Darwin answers ENOBUFS), and a sender that waits
+    // sleeps until the receiver has taken some, or until SO_SNDTIMEO ends, with EAGAIN.
+    constexpr std::uint64_t nr_setsockopt = 208, sol_socket = 1, so_sndtimeo = 21, msg_dontwait = 0x40;
+    constexpr std::uint64_t sock_seqpacket = 5;
+    const std::vector<char> message(1000, 'q');
+    std::vector<char> received(message.size());
+    for (const std::uint64_t type : {sock_dgram, sock_seqpacket}) {
+        std::int32_t ends[2] = {-1, -1};
+        CHECK(call(nr_socketpair, {af_unix, type, 0, address(ends)}) == 0);
+        const auto send = [&](std::uint64_t flags) {
+            return call(nr_sendto, {unsigned_of(ends[0]), address(message.data()), message.size(), flags, 0, 0});
+        };
+        const auto wait_at_most = [&](std::int64_t seconds, std::int64_t microseconds) {
+            const struct {
+                std::int64_t seconds, microseconds;
+            } timeout{seconds, microseconds};
+            return call(nr_setsockopt,
+                        {unsigned_of(ends[0]), sol_socket, so_sndtimeo, address(&timeout), sizeof timeout});
+        };
+        int sent = 0;
+        while (sent < 100'000 && send(msg_dontwait) == 1000) ++sent;
+        CHECK(sent > 0 && sent < 100'000);
+        CHECK(send(msg_dontwait) == -eagain);
+        CHECK(wait_at_most(0, 100'000) == 0);
+        const auto started = std::chrono::steady_clock::now();
+        CHECK(send(0) == -eagain);
+        CHECK(std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(90));
+        CHECK(wait_at_most(5, 0) == 0);  // ends a send that waits on regardless, so that it fails instead of hanging
+        std::thread reader([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            call(nr_recvfrom, {unsigned_of(ends[1]), address(received.data()), received.size(), msg_dontwait, 0, 0});
+        });
+        CHECK(send(0) == 1000);
+        reader.join();
+        call(nr_close, {unsigned_of(ends[0])});
+        call(nr_close, {unsigned_of(ends[1])});
+    }
+}
+
 // SOCK_SEQPACKET socketpairs (ADR-0054 step a2): socket-test compares the most with Android 15; these are the cases
 // it does not show, from Linux 6.6's af_unix.c and datagram.c.
 constexpr std::uint64_t sock_seqpacket = 5, msg_dontwait = 0x40;
