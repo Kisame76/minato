@@ -883,6 +883,24 @@ TEST(a_stderr_write_is_named_by_its_bionic_format_and_tag_never_by_its_text) {
     // An app's own tag and text: shape and nothing else; a format that is only a conversion never matches.
     const auto own = writev({"MyGame", ": ", "level 3 loaded", "\n"});
     CHECK(own.shape == StderrShape::log && own.tag == 0 && own.format == 0);
+    // syslog's tag when the app named none is the program's name (getprogname()): marked as that, whole or after its
+    // last '/', and asked for only when no bionic tag fits.
+    static int asked = 0;
+    const auto program = +[] {
+        ++asked;
+        return std::string("/system/bin/app_process64");
+    };
+    Iovec named[4] = {{"app_process64", 13}, {": ", 2}, {"a line", 6}, {"\n", 1}};
+    CHECK(classify_stderr_write(true, reinterpret_cast<std::uint64_t>(named), 4, program).tag ==
+          apkrt::crash::tag_program);
+    named[0] = {"/system/bin/app_process64", 25};
+    CHECK(classify_stderr_write(true, reinterpret_cast<std::uint64_t>(named), 4, program).tag ==
+          apkrt::crash::tag_program);
+    named[0] = {"bin/app_process64", 17};
+    CHECK(classify_stderr_write(true, reinterpret_cast<std::uint64_t>(named), 4, program).tag == 0);
+    asked = 0;
+    named[0] = {"libc", 4};
+    CHECK(classify_stderr_write(true, reinterpret_cast<std::uint64_t>(named), 4, program).tag != 0 && asked == 0);
     // A bionic text one byte off at its end, another shape, a plain write: no format.
     CHECK(writev({"libc", ": ", "Access denied finding property \"x\"!", "\n"}).format == 0);
     CHECK(writev({"libc", ": ", "Access denied finding property \"x\"", "\r\n"}).shape == StderrShape::raw);
@@ -926,6 +944,8 @@ TEST(a_packet_to_logds_socket_is_named_as_bionics_stderr_write) {
     apkrt::crash::note_log_packet("MyGame", "level 3 loaded");
     const auto own = take_log_packet();
     CHECK(own.shape == StderrShape::log && own.tag == 0 && own.format == 0);
+    apkrt::crash::note_log_packet("io.example", "a line", +[] { return std::string("io.example"); });
+    CHECK(take_log_packet().tag == apkrt::crash::tag_program);
 }
 
 TEST(the_history_line_shows_a_paths_form_a_memory_reads_target_and_a_stderr_writes_format) {
@@ -950,6 +970,7 @@ TEST(the_history_line_shows_a_paths_form_a_memory_reads_target_and_a_stderr_writ
     const std::uint16_t access = format_numbered("Access denied finding property \"%s\"");
     record_syscall(history, 66, 92, {}, {.stderr_write = {StderrShape::log, 1, access}});
     record_syscall(history, 66, 40, {}, {.stderr_write = {StderrShape::log, 0, 0}});
+    record_syscall(history, 66, 41, {}, {.stderr_write = {StderrShape::log, apkrt::crash::tag_program, 0}});
     record_syscall(history, 66, 60, {}, {.stderr_write = {StderrShape::fatal, 0, 7}});
     record_syscall(history, 64, 6, {}, {.stderr_write = {StderrShape::raw}});
     apkrt::crash::FaultHistory fault;
@@ -960,9 +981,10 @@ TEST(the_history_line_shows_a_paths_form_a_memory_reads_target_and_a_stderr_writ
     const std::string libc_tag = apkrt::crash::bionic_log_formats[0].tag != nullptr
                                      ? apkrt::crash::bionic_log_formats[0].tag : "tag?";
     CHECK(line.ends_with(std::format(
-        " recent 11/11: 56@lib-fault/bare/shown-app=e2 48@lib-fault/app/shown=0 270@vm-self/lib-fault+0x40=56 "
+        " recent 12/12: 56@lib-fault/bare/shown-app=e2 48@lib-fault/app/shown=0 270@vm-self/lib-fault+0x40=56 "
         "270@vm-self/lib-IL2CPP+0x1000/x3=12 270@vm-self/unmapped=4 270@vm-other=e3 270@vm-self/-=e22 "
-        "66@stderr/log/{}/f{}=92 66@stderr/log/tag?/f?=40 66@stderr/fatal/f7=60 64@stderr/raw=6\n", libc_tag, access)));
+        "66@stderr/log/{}/f{}=92 66@stderr/log/tag?/f?=40 66@stderr/log/proc/f?=41 66@stderr/fatal/f7=60 "
+        "64@stderr/raw=6\n", libc_tag, access)));
     CHECK(line.find("MyGame") == std::string::npos);
     apkrt::crash::reset_modules();
 }

@@ -14,6 +14,7 @@
 #include "identity.h"
 #include "log_packet.h"
 #include "netlink.h"
+#include "proc.h"
 #include "signals.h"
 #include "syscalls.h"
 #include "vfs.h"
@@ -1268,7 +1269,7 @@ void drain_logd(int logd) {
         }
         const auto text = log_packet::text_of({packet, static_cast<std::size_t>(length)});
         if (!text) continue;
-        if (crash::history_enabled()) crash::note_log_packet(text->tag, text->message);
+        if (crash::history_enabled()) crash::note_log_packet(text->tag, text->message, proc::program_name);
         const std::string lines = log_packet::lines_of(*text);
         std::size_t at = 0;
         while (at < lines.size()) {

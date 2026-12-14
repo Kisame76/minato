@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace apkrt::crash {
@@ -267,9 +268,11 @@ MemoryTarget classify_address(std::uint64_t address, std::uint64_t thread_pointe
 /// A write to stderr by its shape: bionic's async-safe log falls back to writev(2, {tag, ": ", msg, "\n"}, 4) when
 /// logd's socket does not connect ("log"), async_safe_fatal writes writev(2, {msg, "\n"}, 2) before that ("fatal");
 /// any other write or writev to fd 2 is "raw". `tag` is the number of the first bionic_log_formats.h entry with the
-/// write's tag (0 for another tag or none), `format` the number of the bionic format the message matches (0 for none):
-/// the text itself is never kept.
+/// write's tag, tag_program for the program's name (syslog's tag when the app named none, bionic's getprogname()) and
+/// 0 for another tag or none; `format` the number of the bionic format the message matches (0 for none): the text
+/// itself is never kept.
 enum class StderrShape : std::uint8_t { none, log, fatal, raw };
+inline constexpr std::uint16_t tag_program = 0xffff;
 struct StderrWrite {
     StderrShape shape = StderrShape::none;
     std::uint16_t tag = 0;
@@ -278,13 +281,16 @@ struct StderrWrite {
 
 /// The shape, tag and format of a write (`vectored` false: write(2, buffer, count)) or writev (`vectored` true:
 /// writev(2, iov, count)) of the guest to fd 2, reading its vectors and texts with vm_read_overwrite (no fault).
-StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint64_t count);
+/// `program_name` gives the program's name (proc::program_name), which a tag of no bionic format is checked
+/// against, whole or after its last '/'; it is called only for such a tag.
+StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint64_t count,
+                                  std::string (*program_name)() = nullptr);
 
 /// A text packet the calling thread sent to logd's socket (sys_sockets.cpp, /dev/socket/logdw): bionic's async-safe log
 /// sends there what it writes to fd 2 when the socket does not connect, so the ring shows the send as that write, shape
 /// log with the tag's and the format's numbers. Kept for the thread until take_log_packet; the last of a send's
-/// packets counts.
-void note_log_packet(std::string_view tag, std::string_view message);
+/// packets counts. `program_name` as classify_stderr_write's.
+void note_log_packet(std::string_view tag, std::string_view message, std::string (*program_name)() = nullptr);
 
 /// The calling thread's packet since the last take (shape none for none), which the take clears.
 StderrWrite take_log_packet();
@@ -391,7 +397,8 @@ struct FaultHistory {
 /// "shown-none" before the module is named. process_vm_readv: "vm-self/<target>" or "vm-other" (another pid), the
 /// target of its first remote range "lib-fault+0x<vaddr>", "lib-<role>+0x<vaddr>", "stack", "mapped", "unmapped" or
 /// "-" (none read), then "/x<n>" for n remote ranges past one. A write or writev to fd 2: "stderr/log/<tag>/f<n>",
-/// "stderr/fatal/f<n>" or "stderr/raw", the tag one of bionic's ("libc") or "tag?", f<n> bionic_log_formats.h's entry
+/// "stderr/fatal/f<n>" or "stderr/raw", the tag one of bionic's ("libc"), "proc" for the program's name (syslog's
+/// tag when the app named none) or "tag?", f<n> bionic_log_formats.h's entry
 /// n, "f?" for none. " after <n>" follows <upto> when
 /// the thread made n more syscalls before the line (a held fault's handler); "recent -" without a history. Resolves
 /// the library over the lock-free registry; no allocation, no lock: async-signal-safe. Nothing is written for a pc in

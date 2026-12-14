@@ -1365,7 +1365,8 @@ void note_history(const apkrt_syscall_frame &frame, long result) {
     if (number == nr::process_vm_readv) {
         detail = memory_read_detail(frame);
     } else if ((number == nr::write || number == nr::writev) && static_cast<std::int32_t>(frame.x[31]) == 2) {
-        detail.stderr_write = apkrt::crash::classify_stderr_write(number == nr::writev, frame.x[1], frame.x[2]);
+        detail.stderr_write = apkrt::crash::classify_stderr_write(number == nr::writev, frame.x[1], frame.x[2],
+                                                                  apkrt::proc::program_name);
     } else if (number == nr::write || number == nr::writev || number == nr::sendto || number == nr::sendmsg ||
                number == nr::sendmmsg) {
         // A packet to logd's socket shows as the fd 2 write bionic makes of it where the socket does not connect.

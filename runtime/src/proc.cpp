@@ -1257,6 +1257,11 @@ const std::vector<ListedEntry> *listed_entries(const descriptors::Description &d
     return listed != nullptr ? &listed->entries() : nullptr;
 }
 
+std::string program_name() {
+    const std::string arguments = cmdline();
+    return arguments.substr(0, arguments.find('\0'));
+}
+
 void set_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t start) {
     auto &current = state();
     const std::lock_guard lock(current.mutex);

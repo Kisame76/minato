@@ -2806,11 +2806,13 @@ TEST(proc_self_cmdline_reads_the_arguments_as_they_are_now) {
     apkrt::proc::set_main_stack(stack.low, stack.high, stack.start);
     CHECK(read_guest_file("/proc/self/cmdline") == arguments);
     CHECK(read_guest_file(std::format("/proc/{}/cmdline", ::getpid()).c_str()) == arguments);
+    CHECK(apkrt::proc::program_name() == "/system/bin/app_process64");  // getprogname(), syslog's default tag
 
     // setArgv0: the block cleared, the name at its start; the NULs up to the old end stay part of the file.
     std::memset(strings, 0, arguments.size());
     std::memcpy(strings, "io.example", 10);
     CHECK(read_guest_file("/proc/self/cmdline") == "io.example" + std::string(arguments.size() - 10, '\0'));
+    CHECK(apkrt::proc::program_name() == "io.example");
 
     // setproctitle: the last byte of the arguments is no NUL now, so the file is the first string with its NUL,
     // which may reach into the environment, but not past its end.

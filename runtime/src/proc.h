@@ -126,6 +126,11 @@ std::optional<int> descriptor_entry(std::string_view path);
 int dumpable();
 void set_dumpable(int value);
 
+/// The program's name as bionic's getprogname() gives it, which syslog() takes as its tag when the app named none:
+/// the first string of the argument block as it is now (argv[0], which setArgv0 rewrites to the process's name as
+/// zygote does; /proc/self/cmdline's first string); empty before the start's stack is known.
+std::string program_name();
+
 /// For access() and stat()/lstat(): what Android 15 shows for a path under /proc that the runtime serves (the
 /// names open() and read_link() serve) or one of the directories /proc, /proc/self and /proc/self/task -- its
 /// file type, permission bits, link count and owner, and what access grants the process. `absent` marks a /proc

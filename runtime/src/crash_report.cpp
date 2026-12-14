@@ -866,7 +866,8 @@ void append_memory(char *out, std::size_t cap, std::size_t &at, const CallDetail
     }
 }
 
-/// "stderr/log/<tag>/f<n>", "stderr/fatal/f<n>" or "stderr/raw" for a write to fd 2 (crash_report.h).
+/// "stderr/log/<tag>/f<n>", "stderr/fatal/f<n>" or "stderr/raw" for a write to fd 2 (crash_report.h), the tag one
+/// of bionic's, "proc" for the program's name or "tag?".
 void append_stderr(char *out, std::size_t cap, std::size_t &at, const StderrWrite &write) {
     constexpr std::size_t formats = sizeof bionic_log_formats / sizeof bionic_log_formats[0];
     append(out, cap, at, "stderr/");
@@ -878,6 +879,8 @@ void append_stderr(char *out, std::size_t cap, std::size_t &at, const StderrWrit
         append(out, cap, at, "log/");
         if (write.tag >= 1 && write.tag <= formats && bionic_log_formats[write.tag - 1].tag != nullptr) {
             append(out, cap, at, bionic_log_formats[write.tag - 1].tag);
+        } else if (write.tag == tag_program) {
+            append(out, cap, at, "proc");
         } else {
             append(out, cap, at, "tag?");
         }
@@ -1360,6 +1363,18 @@ std::uint16_t tag_number(string_view tag) {
     return 0;
 }
 
+/// tag_number's number, or tag_program for the program's name, whole or after its last '/' (crash_report.h).
+std::uint16_t tag_of(string_view tag, std::string (*program_name)()) {
+    const std::uint16_t number = tag_number(tag);
+    if (number != 0 || tag.empty() || program_name == nullptr) return number;
+    const std::string name = program_name();
+    const string_view program = name;
+    if (program.empty()) return 0;
+    const std::size_t slash = program.rfind('/');
+    if (tag == program || (slash != string_view::npos && tag == program.substr(slash + 1))) return tag_program;
+    return 0;
+}
+
 struct GuestIovec {
     std::uint64_t base = 0;
     std::uint64_t length = 0;
@@ -1397,7 +1412,8 @@ std::uint16_t bionic_format_of(StderrShape shape, string_view tag, string_view m
     return best;
 }
 
-StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint64_t count) {
+StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint64_t count,
+                                  std::string (*program_name)()) {
     StderrWrite write{.shape = StderrShape::raw};
     if (!vectored || (count != 2 && count != 4)) return write;
     GuestIovec pieces[4];
@@ -1415,7 +1431,7 @@ StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint
             return write;
         }
         write.shape = StderrShape::log;
-        write.tag = tag_number(tag);
+        write.tag = tag_of(tag, program_name);
     } else {
         write.shape = StderrShape::fatal;
     }
@@ -1427,8 +1443,8 @@ namespace {
 thread_local StderrWrite last_log_packet;
 }  // namespace
 
-void note_log_packet(string_view tag, string_view message) {
-    last_log_packet = {.shape = StderrShape::log, .tag = tag_number(tag),
+void note_log_packet(string_view tag, string_view message, std::string (*program_name)()) {
+    last_log_packet = {.shape = StderrShape::log, .tag = tag_of(tag, program_name),
                        .format = bionic_format_of(StderrShape::log, tag, message)};
 }
 
