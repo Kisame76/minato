@@ -1,25 +1,30 @@
 I/elf-self-parse-test-stored: libc.so: listed apex dladdr same fbase elf maps same
 I/elf-self-parse-test-stored: libc.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test-stored: libc.so: write-open e30 rdwr-open e30 access-w e30 stat ok system:system 0644
 I/elf-self-parse-test-stored: libc.so: memory ehdr ok phnum same phdr at-phoff
 I/elf-self-parse-test-stored: libc.so: dynamic ok gnu-hash yes hash no symtab yes strtab yes
 I/elf-self-parse-test-stored: libc.so: malloc dlsym ok gnu ok hash absent
 I/elf-self-parse-test-stored: libm.so: listed apex dladdr same fbase elf maps same
 I/elf-self-parse-test-stored: libm.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test-stored: libm.so: write-open e30 rdwr-open e30 access-w e30 stat ok system:system 0644
 I/elf-self-parse-test-stored: libm.so: memory ehdr ok phnum same phdr at-phoff
 I/elf-self-parse-test-stored: libm.so: dynamic ok gnu-hash yes hash no symtab yes strtab yes
 I/elf-self-parse-test-stored: libm.so: sin dlsym ok gnu ok hash absent
 I/elf-self-parse-test-stored: libdl.so: listed apex dladdr same fbase elf maps same
 I/elf-self-parse-test-stored: libdl.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test-stored: libdl.so: write-open e30 rdwr-open e30 access-w e30 stat ok system:system 0644
 I/elf-self-parse-test-stored: libdl.so: memory ehdr ok phnum same phdr at-phoff
 I/elf-self-parse-test-stored: libdl.so: dynamic ok gnu-hash yes hash no symtab yes strtab yes
 I/elf-self-parse-test-stored: libdl.so: dlopen dlsym ok gnu ok hash absent
 I/elf-self-parse-test-stored: liblog.so: listed system dladdr same fbase elf maps same
 I/elf-self-parse-test-stored: liblog.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test-stored: liblog.so: write-open e30 rdwr-open e30 access-w e30 stat ok root:root 0644
 I/elf-self-parse-test-stored: liblog.so: memory ehdr ok phnum same phdr at-phoff
 I/elf-self-parse-test-stored: liblog.so: dynamic ok gnu-hash yes hash no symtab yes strtab yes
 I/elf-self-parse-test-stored: liblog.so: __android_log_print dlsym ok gnu ok hash absent
 I/elf-self-parse-test-stored: libelf-self-parse-test.so: listed apk dladdr same fbase elf maps apk-file
 I/elf-self-parse-test-stored: libelf-self-parse-test.so: open apk ok ehdr ok memory-equal yes
+I/elf-self-parse-test-stored: libelf-self-parse-test.so: write-open e13 rdwr-open e13 access-w e13 stat ok system:system 0644
 I/elf-self-parse-test-stored: libelf-self-parse-test.so: memory ehdr ok phnum same phdr at-phoff
 I/elf-self-parse-test-stored: libelf-self-parse-test.so: dynamic ok gnu-hash yes hash yes symtab yes strtab yes
 I/elf-self-parse-test-stored: libelf-self-parse-test.so: elf_self_parse_marker dlsym ok gnu ok hash ok

@@ -329,13 +329,26 @@ std::uint64_t to_linux_device(dev_t device) {
 }
 
 /// A file's owner and group, and Android's mode bits where the model has them (/data's own folders, ADR-0052), 0
-/// where the host's count.
+/// where the host's count. Where Android's owner goes by the file's type as well (an APEX's, whose image has its
+/// folders owned unlike its files), `typed` holds and the folder_ fields give a folder's (by_type).
 struct Owner {
     std::uint32_t uid = 0, gid = 0;
     mode_t mode = 0;
+    bool typed = false;
+    std::uint32_t folder_uid = 0, folder_gid = 0;
+    mode_t folder_mode = 0;
 };
 
+/// The owner and mode of a file of the host's type `host` where its owner goes by type (Owner::typed): the folder's
+/// for a folder, the host's mode for a link or another file that is not a regular one.
+Owner by_type(const Owner &owner, mode_t host) {
+    if (!owner.typed) return owner;
+    if (S_ISDIR(host)) return {.uid = owner.folder_uid, .gid = owner.folder_gid, .mode = owner.folder_mode};
+    return {.uid = owner.uid, .gid = owner.gid, .mode = S_ISREG(host) ? owner.mode : mode_t{0}};
+}
+
 constexpr std::uint32_t system_uid = 1000;       // AID_SYSTEM
+constexpr std::uint32_t shell_gid = 2000;        // AID_SHELL
 constexpr std::uint32_t ext_data_rw_gid = 1078;  // AID_EXT_DATA_RW
 
 /// The owner Android 15 gives the file at the guest path `path` (ADR-0039 decision 3) [verified: the emulator,
@@ -359,6 +372,12 @@ Owner android_owner(std::string_view path) {
     // device protected data, zygote's tmpfs and the user's folder in it (com_android_internal_os_Zygote.cpp); files
     // below keep the host's modes.
     const auto depth_below = [path](std::size_t folder) { return std::count(path.begin() + folder, path.end(), '/'); };
+    // Whether the path from the slash at `at` on is the folder `name` ("/lib") or lies below it.
+    const auto folder_at = [path](std::size_t at, std::string_view name) {
+        return at != std::string_view::npos && path.size() >= at + name.size() &&
+               ::strncasecmp(path.data() + at, name.data(), name.size()) == 0 &&
+               (path.size() == at + name.size() || path[at + name.size()] == '/');
+    };
     if (is("/data") || is("/data/app")) return {system_uid, system_uid, 0771};
     if (is("/data/user") || is("/data/user/0") || is("/data/data") || is("/data/user_de") || is("/data/user_de/0")) {
         return {0, 0, 0751};
@@ -369,6 +388,14 @@ Owner android_owner(std::string_view path) {
     }
     if (below("/data/app")) {
         const auto depth = depth_below(9);  // a ~~ folder, and the app's code folder in it
+        // The native libraries PackageManager extracts (extractNativeLibs) and their folders lib and lib/<abi>:
+        // system's with 0755, as NativeLibraryHelper's createNativeLibrarySubdir and extractNativeLibFromApk make
+        // them [verified: elf-self-parse-test's library line on the emulator, 2026-12-13].
+        std::size_t entry = 9;  // the slash before the ~~ folder, then its entry's, then the code folder's entry's
+        for (int folder = 0; folder < 2 && entry != std::string_view::npos; ++folder) {
+            entry = path.find('/', entry + 1);
+        }
+        if (folder_at(entry, "/lib")) return {system_uid, system_uid, 0755};
         return {system_uid, system_uid, depth == 1 ? mode_t{0771} : depth == 2 ? mode_t{0775} : mode_t{0}};
     }
     // Where SystemUI and idmap2 leave Monet's overlays (ADR-0043 f): system's, the folder 0771 and its files 0644
@@ -377,6 +404,20 @@ Owner android_owner(std::string_view path) {
     if (below("/data/resource-cache")) return {system_uid, system_uid, 0644};
     if (below("/data")) return {app_uid, app_uid};
     if (below("/storage") || below("/sdcard")) return {app_uid, ext_data_rw_gid};
+    // An APEX, as Android 15 mounts its image at /apex/<name>, with the owners soong's buildCannedFsConfig gives the
+    // image [verified: elf-self-parse-test's library lines on the emulator, 2026-12-13]: its root system's with 0755,
+    // what lies below its bin root's with the group shell and 0755, its other files system's with 0644 and its other
+    // folders root's with the group shell and 0755. A file of /apex itself, which is no image (apexd's lists), is
+    // root's.
+    if (path.size() > 6 && ::strncasecmp(path.data(), "/apex/", 6) == 0) {
+        const auto image_end = path.find('/', 6);
+        if (image_end == std::string_view::npos) {
+            return {.typed = true, .folder_uid = system_uid, .folder_gid = system_uid, .folder_mode = 0755};
+        }
+        if (folder_at(image_end, "/bin")) return {0, shell_gid, 0755};
+        return {.uid = system_uid, .gid = system_uid, .mode = 0644, .typed = true, .folder_uid = 0,
+                .folder_gid = shell_gid, .folder_mode = 0755};
+    }
     // /proc's entries as proc::stat_entry owns them (task_dump_owner): the process's own while it is dumpable, the
     // folders of mode 0555 always, the rest root's; so fstat of an open /proc file shows what stat shows.
     if (const auto entry = proc::stat_entry(path, false); entry && entry->own) return {app_uid, app_uid};
@@ -468,7 +509,7 @@ const ImpliedStorage *implied_storage_of(std::string_view guest) {
 
 /// What stat answers for a directory above the app's storage mounts that no mount covers, such as /storage/emulated/0:
 /// the guest sees it as a directory, as Android does; one of the storage parents above with its own mode and owner,
-/// else (another synthesised parent) android_owner's app-owned 0771.
+/// else (another synthesised parent) an APEX's folder's owner and mode, or android_owner's owner with 0771.
 LinuxStat implied_directory_status(const std::string &guest) {
     LinuxStat dir{};
     dir.nlink = 2;
@@ -479,14 +520,16 @@ LinuxStat implied_directory_status(const std::string &guest) {
         dir.gid = storage->gid;
         return dir;
     }
-    const Owner owner = android_owner(guest);
-    dir.mode = S_IFDIR | 0771;
+    const Owner found = android_owner(guest);
+    const Owner owner = by_type(found, S_IFDIR);
+    dir.mode = S_IFDIR | (found.typed ? owner.mode : mode_t{0771});
     dir.uid = owner.uid;
     dir.gid = owner.gid;
     return dir;
 }
 
 LinuxStat to_linux_stat(const struct stat &host, Owner owner) {
+    owner = by_type(owner, host.st_mode);
     LinuxStat result{};
     result.dev = to_linux_device(host.st_dev);
     result.ino = host.st_ino;
@@ -803,6 +846,7 @@ Owner owner_at(const HostPath &host) {
 /// the app uid and gid on a file of `owner`: the owner's when the app owns it, the group's when the app's gid is its
 /// group, the others' else.
 int granted(mode_t mode, Owner owner) {
+    owner = by_type(owner, mode);
     mode = mode_of(mode, owner);
     if (owner.uid == app_uid) return (mode >> 6) & 07;
     if (owner.gid == app_uid) return (mode >> 3) & 07;

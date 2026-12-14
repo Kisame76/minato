@@ -1512,6 +1512,26 @@ TEST(a_link_inside_one_mount_does_not_open_the_code) {
     CHECK(::stat((whole.host + "/data" + code.substr(5) + "/lib/arm64/libfoo.so").c_str(), &host) == 0);
 }
 
+// The native libraries PackageManager extracts and their folders lib and lib/<abi>: system's with 0755, as
+// NativeLibraryHelper makes them (elf-self-parse-test's library line on the emulator, 2026-12-13), whatever the host's
+// modes; the code folder's other files keep theirs, and the app writes none of them.
+TEST(an_apps_extracted_libraries_are_systems_with_0755) {
+    WholeData whole;
+    const std::string code = whole.code, host = whole.host + "/data" + whole.code.substr(5);
+    CHECK(std::system(("chmod 0444 '" + host + "/lib/arm64/libfoo.so' && chmod 0644 '" + host + "/base.apk' && " +
+                       "chmod 0700 '" + host + "/lib/arm64' '" + host + "/lib'")
+                          .c_str()) == 0);
+    for (const std::string &path : {code + "/lib", code + "/lib/arm64", code + "/lib/arm64/libfoo.so"}) {
+        LinuxStat status{};
+        CHECK(call(nr_newfstatat, {at_fdcwd, at(path), address(&status), 0}) == 0);
+        CHECK(status.uid == 1000 && status.gid == 1000 && (status.mode & 07777) == 0755);
+    }
+    LinuxStat status{};
+    CHECK(call(nr_newfstatat, {at_fdcwd, at(code + "/base.apk"), address(&status), 0}) == 0);
+    CHECK(status.uid == 1000 && status.gid == 1000 && (status.mode & 07777) == 0644);
+    CHECK(open_guest(at_fdcwd, (code + "/lib/arm64/libfoo.so").c_str(), o_wronly) == -eacces);
+}
+
 // An app's device protected data, which ContextImpl's createDeviceProtectedStorageContext names: Android 15's zygote
 // mounts a tmpfs on /data/user_de, root's with 0751, and makes /data/user_de/0 the same (app data isolation,
 // com_android_internal_os_Zygote.cpp), so that the app sees its own folder there, a mount of its own as GuestStart
@@ -1674,6 +1694,44 @@ TEST(the_systems_partitions_answer_erofs_as_on_android_15) {
     struct stat status;
     CHECK(::stat((system.host + "/system/etc/public.libraries.txt").c_str(), &status) == 0 &&
           (status.st_mode & 07777) == 0644 && status.st_mtime != 1'000'000'000);
+}
+
+// An APEX's owners as soong's buildCannedFsConfig gives its image, which Android 15 mounts at /apex/<name>
+// (elf-self-parse-test's library lines on the emulator, 2026-12-13): the image's root system's with 0755, its files
+// system's with 0644, its folders and what lies below bin root's with the group shell and 0755, a file of /apex
+// itself root's; whatever the host's modes, for stat, for fstat and for the permission checks.
+TEST(an_apexs_files_are_systems_and_its_folders_roots_as_soong_makes_them) {
+    constexpr std::uint64_t x_ok = 1;
+    System system;
+    const std::string image = system.host + "/apex/com.android.art", list = system.host + "/apex/apex-info-list.xml";
+    CHECK(std::system(("mkdir -p '" + image + "/lib64' '" + image + "/bin' && touch '" + image + "/lib64/libart.so' '" +
+                       image + "/bin/dalvikvm' '" + list + "' && chmod 0444 '" + image + "/lib64/libart.so' && " +
+                       "chmod 0700 '" + image + "/bin/dalvikvm' '" + image + "/lib64' && chmod 0640 '" + list + "'")
+                          .c_str()) == 0);
+    const struct {
+        const char *path;
+        std::uint32_t uid, gid, mode;
+    } expected[] = {
+        {"/apex/com.android.art", 1000, 1000, 040755},
+        {"/apex/com.android.art/lib64", 0, 2000, 040755},
+        {"/apex/com.android.art/lib64/libart.so", 1000, 1000, 0100644},
+        {"/apex/com.android.art/javalib/core-oj.jar", 1000, 1000, 0100644},
+        {"/apex/com.android.art/bin", 0, 2000, 040755},
+        {"/apex/com.android.art/bin/dalvikvm", 0, 2000, 0100755},
+        {"/apex/apex-info-list.xml", 0, 0, 0100640},
+    };
+    for (const auto &entry : expected) {
+        LinuxStat status{};
+        CHECK(call(nr_newfstatat, {at_fdcwd, at(entry.path), address(&status), 0}) == 0);
+        CHECK(status.uid == entry.uid && status.gid == entry.gid && status.mode == entry.mode);
+    }
+    const auto fd = open_guest(at_fdcwd, "/apex/com.android.art/lib64/libart.so", o_rdonly);
+    CHECK(fd >= 0);
+    LinuxStat status{};
+    CHECK(call(nr_fstat, {unsigned_of(fd), address(&status)}) == 0 && status.uid == 1000 && status.mode == 0100644);
+    call(nr_close, {unsigned_of(fd)});
+    CHECK(call(nr_faccessat, {at_fdcwd, at("/apex/com.android.art/bin/dalvikvm"), x_ok, 0}) == 0);
+    CHECK(call(nr_faccessat, {at_fdcwd, at("/apex/com.android.art/lib64/libart.so"), x_ok, 0}) == -eacces);
 }
 
 TEST(relative_paths_start_at_the_working_directory_or_a_directory_fd) {

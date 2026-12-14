@@ -3,7 +3,8 @@
 //   1. its name from dl_iterate_phdr, the name dladdr gives for one of its symbols and whether dladdr's base holds an
 //      ELF header, and the path /proc/self/maps shows for the mapping of that header;
 //   2. its file opened by that name (for a library inside an APK, "<apk>!/<entry>", the APK at the mapping's offset)
-//      and its ELF header read from the file, against the one in memory;
+//      and its ELF header read from the file, against the one in memory; what that file answers a write open, a
+//      read-write open and access(W_OK), and its owner, group and mode bits from stat (owners as root, system or app);
 //   3. the ELF header in memory read through process_vm_readv of the process itself, its program header count and
 //      where its program headers lie, against what dl_iterate_phdr gives;
 //   4. its dynamic section (PT_DYNAMIC): the GNU and the SysV hash tables, the symbol and the string table;
@@ -23,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
@@ -209,6 +211,24 @@ static const char *sysv_lookup(const struct Tables *tables, uintptr_t bias, cons
     return "missing";
 }
 
+// "ok", or the errno a call answered, as "e<number>".
+static void answer_of(char *out, size_t size, int error) {
+    snprintf(out, size, error == 0 ? "ok" : "e%d", error);
+}
+
+// An owner or group by its role: root, system (AID_SYSTEM), the app's own, else its number.
+static void role_of(char *out, size_t size, unsigned id, unsigned own) {
+    if (id == 0) {
+        snprintf(out, size, "root");
+    } else if (id == 1000) {
+        snprintf(out, size, "system");
+    } else if (id == own) {
+        snprintf(out, size, "app");
+    } else {
+        snprintf(out, size, "%u", id);
+    }
+}
+
 static bool is_elf(const ElfW(Ehdr) *header) {
     return memcmp(header->e_ident, ELFMAG, SELFMAG) == 0 && header->e_ident[EI_CLASS] == ELFCLASS64 &&
            header->e_machine == EM_AARCH64;
@@ -266,6 +286,27 @@ static void walk_one(const char *wanted, const char *symbol_name) {
     snprintf(opened, sizeof opened, open_error == 0 ? "ok" : "e%d", open_error);
     say("%s: open %s%s ehdr %s memory-equal %s\n", wanted, apk_end != NULL ? "apk " : "", opened,
         !file_read ? "-" : is_elf(&file_header) ? "ok" : "bad", equal);
+    // The same file's answers to a change: Android mounts its system and APEX partitions read-only, which answer a
+    // write before the permission checks (EROFS); the app's own files keep their owners' modes. Nothing is written.
+    char write_only[16], read_write[16], writable[16];
+    const int write_fd = open(file, O_WRONLY | O_CLOEXEC);
+    answer_of(write_only, sizeof write_only, write_fd < 0 ? errno : 0);
+    if (write_fd >= 0) close(write_fd);
+    const int both_fd = open(file, O_RDWR | O_CLOEXEC);
+    answer_of(read_write, sizeof read_write, both_fd < 0 ? errno : 0);
+    if (both_fd >= 0) close(both_fd);
+    answer_of(writable, sizeof writable, access(file, W_OK) == 0 ? 0 : errno);
+    struct stat status;
+    char stated[16], owner[16] = "-", group[16] = "-", mode[8] = "-";
+    const bool has_status = stat(file, &status) == 0;
+    answer_of(stated, sizeof stated, has_status ? 0 : errno);
+    if (has_status) {
+        role_of(owner, sizeof owner, (unsigned)status.st_uid, (unsigned)getuid());
+        role_of(group, sizeof group, (unsigned)status.st_gid, (unsigned)getgid());
+        snprintf(mode, sizeof mode, "%04o", (unsigned)(status.st_mode & 07777));
+    }
+    say("%s: write-open %s rdwr-open %s access-w %s stat %s %s:%s %s\n", wanted, write_only, read_write, writable,
+        stated, owner, group, mode);
     // 3. The header in memory.
     if (memory_error != 0) {
         if (named) {
