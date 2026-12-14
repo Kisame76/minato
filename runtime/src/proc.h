@@ -147,7 +147,7 @@ void set_dumpable(int value);
 /// Outside /proc it names what the runtime serves elsewhere as Android 15 shows it to an app: the folder
 /// /dev/__properties__ (0711, root's) and its files (0444, root's, tmpfs's sizes: `tmpfs`), and tracefs's folder
 /// /sys/kernel/tracing (0755, root's, group readtracefs), which an app may stat and search, and its trace_marker,
-/// which it may write but not stat (`hidden`).
+/// which it may write but not stat (`hidden`), as it may not stat logd's write socket /dev/socket/logdw.
 struct StatEntry {
     enum class Type { absent, regular, directory, symlink, refused };
     Type type = Type::absent;

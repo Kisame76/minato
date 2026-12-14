@@ -6026,6 +6026,21 @@ TEST(the_property_folder_is_inits_root_s_with_read_only_files) {
     CHECK(open_guest(at_fdcwd, "/dev/__properties__/nonsense", o_wronly | o_creat | o_cloexec, 0644) == -eacces);
 }
 
+// logd's write socket: an app connects to it (bionics_log_socket_is_logds_and_its_packets_are_log_lines) but SELinux
+// gives it no getattr there, so stat and lstat answer EACCES, as logdw-test's stat line shows on the emulator.
+TEST(logds_socket_refuses_the_apps_stat_and_open) {
+    // logd.rc makes /dev/socket/logdw 0222; SELinux lets an app connect and send, not get its attributes or open it
+    // (logdw-test, Android 15: stat EACCES, access F ok W ok R EACCES, open for writing EACCES).
+    LinuxStat status{};
+    CHECK(call(nr_newfstatat, {at_fdcwd, at("/dev/socket/logdw"), address(&status), 0}) == -eacces);
+    CHECK(call(nr_newfstatat, {at_fdcwd, at("/dev/socket/logdw"), address(&status), at_symlink_nofollow}) == -eacces);
+    CHECK(call(nr_faccessat, {at_fdcwd, at("/dev/socket/logdw"), 0}) == 0);
+    CHECK(call(nr_faccessat, {at_fdcwd, at("/dev/socket/logdw"), 2 /* W_OK */}) == 0);
+    CHECK(call(nr_faccessat, {at_fdcwd, at("/dev/socket/logdw"), 4 /* R_OK */}) == -eacces);
+    CHECK(call(nr_openat, {at_fdcwd, at("/dev/socket/logdw"), 1 /* O_WRONLY */, 0}) == -eacces);
+    CHECK(call(nr_openat, {at_fdcwd, at("/dev/socket/logdw"), 0 /* O_RDONLY */, 0}) == -eacces);
+}
+
 TEST(tracefs_trace_marker_opens_for_writing_and_takes_nothing) {
     // libcutils' atrace opens /sys/kernel/tracing/trace_marker O_WRONLY at an app's first trace call (trace-dev.cpp).
     // Android 15 lets every app search tracefs and write the marker (private/domain.te), not read either (EACCES),

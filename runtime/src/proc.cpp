@@ -945,6 +945,8 @@ struct TraceMarkerFile final : descriptors::Description {
 /// the one below /sys/kernel/debug only when this one fails, and debugfs is not mounted on a user build).
 constexpr std::string_view tracefs_folder = "/sys/kernel/tracing";
 constexpr std::string_view trace_marker = "/sys/kernel/tracing/trace_marker";
+/// logd's write socket, where bionic's async-safe log and liblog send their packets.
+constexpr std::string_view logd_socket = "/dev/socket/logdw";
 
 /// The name of a file of /dev/__properties__ that `path` names, nullopt for a path outside the folder.
 std::optional<std::string_view> properties_entry(std::string_view path) {
@@ -1392,6 +1394,11 @@ std::optional<long> open(std::string_view path, int linux_flags) {
         auto marker = std::make_shared<TraceMarkerFile>(host, (linux_flags & nonblock) != 0);
         marker->written_path = std::move(name);
         return descriptors::add(std::move(marker), (linux_flags & cloexec) != 0);
+    } else if (path == logd_socket) {
+        // SELinux gives an app no open on logd's socket, only a connect and sends (logdw-test, Android 15: open for
+        // writing EACCES); O_PATH asks no permission.
+        constexpr int o_path = 010000000;
+        if ((linux_flags & o_path) == 0) return -sys::linux_errno::eacces;
     } else if (path == "/proc/cpuinfo") {
         contents = cpuinfo();
     } else if (path == "/proc/meminfo") {
@@ -1546,6 +1553,10 @@ std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
     constexpr std::uint32_t readtracefs_gid = 3012;
     if (path == tracefs_folder) return StatEntry{Type::directory, 0755, 2, 0, false, 01, false, false, readtracefs_gid};
     if (path == trace_marker) return StatEntry{Type::regular, 0222, 1, 0, false, 02, true};
+    // logd's write socket, which the runtime serves to connect (sockets.h): logd.rc makes it 0222, logd's, and SELinux
+    // gives an app no getattr on it [verified: logdw-test's stat line on the emulator, 2026-12-13]. Its type stays
+    // unseen: stat answers EACCES.
+    if (path == logd_socket) return StatEntry{Type::regular, 0222, 1, 0, false, 02, true};
     constexpr std::string_view proc = "/proc";
     if (path != proc && !path.starts_with("/proc/")) return std::nullopt;  // the host answers the other paths
     // Root's: /proc, its files of the system and the link /proc/self; generic_permission gives the app the others'

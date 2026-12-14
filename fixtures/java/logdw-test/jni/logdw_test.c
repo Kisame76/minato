@@ -7,13 +7,20 @@
 //   2. the name getpeername gives;
 //   3. what a writev of one packet answers: its length or the errno;
 //   4. what stat answers for the socket's path: the file type, the mode bits and the owners by role;
-//   5. what a full datagram queue answers a sender that does not wait (a socketpair's, filled to its end);
-//   6. where the process's stderr goes.
-// The packet's own line ("packet through logdw") reaches the log only through the socket. Answers and forms only,
-// never a number that differs between runs.
+//   5. what access answers there for F_OK, W_OK and R_OK, and an open for writing;
+//   6. what a full datagram queue answers a sender that does not wait (a socketpair's, filled to its end);
+//   7. where the process's stderr goes;
+//   8. how often a process that reads its own stderr through a pipe, and logs each line it reads with
+//      __android_log_print, reads a line, after it wrote one: once where liblog writes only to logd, again and again
+//      where liblog wrote its lines to stderr.
+// The packet's own line ("packet through logdw") reaches the log only through the socket, and the line read back from
+// stderr ("from stderr: one line") only through liblog. Answers and forms only, never a number that differs between
+// runs.
+#include <android/log.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -49,6 +56,7 @@ static const char *answer(int error) {
         case ECONNREFUSED: return "ECONNREFUSED";
         case ENOBUFS: return "ENOBUFS";
         case ENOENT: return "ENOENT";
+        case ENXIO: return "ENXIO";
         case EPERM: return "EPERM";
         default: snprintf(other, sizeof other, "e%d", error); return other;
     }
@@ -118,6 +126,20 @@ static void socket_path(void) {
         role((unsigned)status.st_gid, (unsigned)getgid()));
 }
 
+static void socket_access(void) {
+    const int exists = access(SOCKET_PATH, F_OK) == 0 ? 0 : errno;
+    const int writable = access(SOCKET_PATH, W_OK) == 0 ? 0 : errno;
+    const int readable = access(SOCKET_PATH, R_OK) == 0 ? 0 : errno;
+    const int fd = open(SOCKET_PATH, O_WRONLY | O_CLOEXEC | O_NONBLOCK);
+    const int opened = fd >= 0 ? 0 : errno;
+    if (fd >= 0) close(fd);
+    // answer() keeps one buffer for the errnos it has no name for: one call per say().
+    say("access F %s", answer(exists));
+    say(" W %s", answer(writable));
+    say(" R %s", answer(readable));
+    say(" open-w %s\n", answer(opened));
+}
+
 static void full_queue(void) {
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, pair) != 0) {
@@ -151,13 +173,46 @@ static void standard_error(void) {
                        : "a file");
 }
 
+static void stderr_loop(void) {
+    int ends[2];
+    const int saved = dup(STDERR_FILENO);
+    if (saved < 0 || pipe2(ends, O_CLOEXEC) != 0) {
+        say("stderr loop: %s\n", answer(errno));
+        if (saved >= 0) close(saved);
+        return;
+    }
+    dup2(ends[1], STDERR_FILENO);
+    static const char first[] = "one line\n";
+    if (write(STDERR_FILENO, first, sizeof first - 1) < 0) say("stderr loop: write %s\n", answer(errno));
+    int reads = 0;
+    for (; reads < 10; ++reads) {
+        struct pollfd ready = {ends[0], POLLIN, 0};
+        if (poll(&ready, 1, 300) <= 0) break;
+        char text[512];
+        const ssize_t length = read(ends[0], text, sizeof text - 1);
+        if (length <= 0) break;
+        text[length] = '\0';
+        char *end = strchr(text, '\n');
+        if (end != NULL) *end = '\0';
+        __android_log_print(ANDROID_LOG_INFO, TAG, "from stderr: %s", text);
+    }
+    dup2(saved, STDERR_FILENO);
+    close(saved);
+    close(ends[0]);
+    close(ends[1]);
+    say("stderr loop: %s\n",
+        reads == 1 ? "one line read" : reads == 10 ? "a loop" : reads == 0 ? "nothing read" : "a few");
+}
+
 JNIEXPORT jstring JNICALL Java_io_github_kisame76_minato_test_logdw_LogdwApplication_walk(JNIEnv *env, jclass type) {
     (void)type;
     used = 0;
     lines[0] = '\0';
     logd_socket();
     socket_path();
+    socket_access();
     full_queue();
     standard_error();
+    stderr_loop();
     return (*env)->NewStringUTF(env, lines);
 }

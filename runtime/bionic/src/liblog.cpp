@@ -1,9 +1,9 @@
 // Minato's liblog.so (ADR-0021): the NDK's logging API (android/log.h), and what platform code calls beyond it
-// (ADR-0033 a), guest code next to bionic. Android's liblog sends messages to the logd service; there is none here, so the device's
-// logger writes "<priority>/<tag>: <message>" lines to stderr, which the runtime owns. Everything a
-// program can observe follows the NDK's documentation: return values, loggability (no log.tag
-// properties exist here, so only the minimum priority and the caller's default count), loggers,
-// the default tag and the aborter.
+// (ADR-0033 a), guest code next to bionic. As Android's liblog, the device's logger sends each message to logd's
+// socket, /dev/socket/logdw, which the runtime serves (ADR-0054): it writes the message's lines,
+// "<priority>/<tag>: <message>", to its own stderr, never to the program's fd 2. Everything a program can observe
+// follows the NDK's documentation: return values, loggability (no log.tag properties exist here, so only the
+// minimum priority and the caller's default count), loggers, the default tag and the aborter.
 #include <android/log.h>
 
 #include <errno.h>
@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -33,6 +36,45 @@ bool default_tag_set = false;
 const char* tag_or_default(const char* tag) {
   if (tag != nullptr) return tag;
   return __atomic_load_n(&default_tag_set, __ATOMIC_ACQUIRE) ? default_tag : getprogname();
+}
+
+// logd's packet header (android_log_header_t in log/log_read.h): the log id, the thread and the real time, packed.
+struct __attribute__((packed)) LogHeader {
+  uint8_t id;
+  uint16_t tid;
+  uint32_t seconds;
+  uint32_t nanoseconds;
+};
+static_assert(sizeof(LogHeader) == 11, "logd reads an 11-byte header");
+
+// The socket to logd, as liblog's logd writer keeps it (logd_writer.cpp, LogdSocket): made at the first message, a
+// datagram socket that does not wait and is closed on exec, connected once; -1 until then.
+int logd_socket = -1;
+
+void connect_logd(int fd) {
+  sockaddr_un address = {};
+  address.sun_family = AF_UNIX;
+  strlcpy(address.sun_path, "/dev/socket/logdw", sizeof address.sun_path);
+  while (connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0 && errno == EINTR) {
+  }
+}
+
+int logd_descriptor() {
+  int fd = __atomic_load_n(&logd_socket, __ATOMIC_ACQUIRE);
+  if (fd >= 0) return fd;
+  const int made = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  if (made < 0) return -1;
+  connect_logd(made);
+  if (__atomic_compare_exchange_n(&logd_socket, &fd, made, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return made;
+  close(made);  // another thread's came first
+  return fd;
+}
+
+ssize_t send_packet(int fd, const iovec* vector, int count) {
+  ssize_t sent;
+  while ((sent = writev(fd, vector, count)) < 0 && errno == EINTR) {
+  }
+  return sent;
 }
 
 // Writes all of `text` to stderr, as far as it goes.
@@ -104,20 +146,39 @@ void __android_log_default_aborter(const char* message) {
   abort();
 }
 
-// The device's logger: logd on Android, stderr here, as `logcat -v tag` prints a message: each of its lines with the
-// priority and the tag, in a write of its own. A newline at the end makes no line of its own; an empty message makes
-// one empty line.
+// The device's logger, as liblog's logd writer (logd_writer.cpp, LogdWrite): one packet to logd's socket, the header
+// with the log (main for the default), the thread and the real time, then the priority, the tag and the message, each
+// with its zero, cut to the payload logd takes (LOGGER_ENTRY_MAX_PAYLOAD). A send that fails other than for a full
+// queue connects again and is sent once more; a message that still does not go is dropped, as liblog drops it.
 void __android_log_logd_logger(const __android_log_message* message) {
+  const int fd = logd_descriptor();
+  if (fd < 0) return;
+  timespec now = {};
+  clock_gettime(CLOCK_REALTIME, &now);
+  const int buffer_id = message->buffer_id == LOG_ID_DEFAULT ? LOG_ID_MAIN : message->buffer_id;
+  LogHeader header = {static_cast<uint8_t>(buffer_id), static_cast<uint16_t>(gettid()),
+                      static_cast<uint32_t>(now.tv_sec), static_cast<uint32_t>(now.tv_nsec)};
+  unsigned char priority = static_cast<unsigned char>(message->priority);
+  const char* tag = message->tag != nullptr ? message->tag : "";
   const char* text = message->message != nullptr ? message->message : "";
-  do {
-    const char* end = strchr(text, '\n');
-    const size_t count = end != nullptr ? static_cast<size_t>(end - text) : strlen(text);
-    char line[kMaxPayload + 64];
-    const int length = snprintf(line, sizeof line, "%c/%-8s: %.*s\n", priority_character(message->priority),
-                                message->tag != nullptr ? message->tag : "", static_cast<int>(count), text);
-    if (length > 0) write_all(line, static_cast<size_t>(length) < sizeof line ? static_cast<size_t>(length) : sizeof line - 1);
-    text += end != nullptr ? count + 1 : count;
-  } while (*text != '\0');
+  iovec vector[4] = {{&header, sizeof header},
+                     {&priority, 1},
+                     {const_cast<char*>(tag), strlen(tag) + 1},
+                     {const_cast<char*>(text), strlen(text) + 1}};
+  int count = 1;
+  size_t payload = 0;
+  for (; count < 4; ++count) {
+    payload += vector[count].iov_len;
+    if (payload > kMaxPayload) {
+      vector[count].iov_len -= payload - kMaxPayload;
+      if (vector[count].iov_len != 0) ++count;
+      break;
+    }
+  }
+  if (send_packet(fd, vector, count) < 0 && errno != EAGAIN) {
+    connect_logd(fd);
+    send_packet(fd, vector, count);
+  }
 }
 
 // As Android's: tag, priority, local time, process and thread, then the message.
