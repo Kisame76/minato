@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logd socket test (logdw-test): its JNI library connects to logd's write socket, /dev/socket/logdw, as bionic's
+     async-safe log and liblog do, sends one packet in logd's format, and logs what each step answered; the packet's
+     own line reaches the log only through the socket. The launcher activity is the framework's own
+     android.app.Activity, so that `am start` starts the process on Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.logdw" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="Logd Socket Test" android:extractNativeLibs="true"
+      android:name="io.github.kisame76.minato.test.logdw.LogdwApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

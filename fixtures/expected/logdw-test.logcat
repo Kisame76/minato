@@ -1,0 +1,8 @@
+I/logdw-test: packet through logdw
+I/logdw-test: socket ok connect ok
+I/logdw-test: getpeername logdw
+I/logdw-test: writev the whole packet
+I/logdw-test: stat EACCES
+I/logdw-test: full queue: EAGAIN after some
+I/logdw-test: stderr /dev/null
+I/logdw-test: done
