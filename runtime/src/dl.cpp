@@ -1647,6 +1647,9 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
                 loader.objects = state.entries;
                 set_loader_functions(loader, symbol->size);
                 state.loader = &loader;
+                if (symbol->size >= offsetof(apkrt_loader, walk_state) + sizeof loader.walk_state) {
+                    crash::note_loader(&loader);
+                }
             }
         }
     } catch (const std::exception &failure) {

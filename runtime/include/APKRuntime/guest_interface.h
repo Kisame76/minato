@@ -92,8 +92,18 @@ struct apkrt_loader {
     int (*link_namespaces)(void *from, void *to, const char *sonames);
     void *(*exported_namespace)(const char *name);
     void *(*dlopen_namespace)(const char *name, int flags, const void *caller, int *error_number, void *space);
+    /// What dl_iterate_phdr did, which the crash report's fault-history line shows: its calls, and of the latest
+    /// one the objects it walks, the one it is at (index + 1; 0 before the first) and where it is (APKRT_WALK_*).
+    /// ld-android.so writes them with relaxed atomics, the runtime reads them the same way, without a lock.
+    uint64_t walk_calls;
+    uint32_t walk_count;
+    uint32_t walk_at;
+    uint32_t walk_state;
 };
 #define APKRT_LOADER "apkrt_loader"
+#define APKRT_WALK_IN_CALLBACK 0  // the callback of object walk_at has not returned (yet)
+#define APKRT_WALK_ALL 1          // every callback returned 0
+#define APKRT_WALK_STOPPED 2      // the callback of object walk_at returned another value, which ended the walk
 
 /// The private syscall "bind host table" (ADR-0030, decision 3; ADR-0028, decision 11), which a front
 /// lib's first constructor makes once, through the veneer like every syscall: x0 the lib's name

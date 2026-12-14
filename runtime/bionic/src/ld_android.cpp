@@ -42,6 +42,10 @@ __attribute__((visibility("default"))) apkrt_loader apkrt_loader = {
     .link_namespaces = nullptr,
     .exported_namespace = nullptr,
     .dlopen_namespace = nullptr,
+    .walk_calls = 0,
+    .walk_count = 0,
+    .walk_at = 0,
+    .walk_state = APKRT_WALK_ALL,
 };
 
 namespace {
@@ -277,7 +281,13 @@ void* tls_block(const apkrt_object& object) {
 int __loader_dl_iterate_phdr(int (*callback)(dl_phdr_info* info, size_t size, void* data), void* data) {
   Locked locked;  // also against a dlopen that registers a TLS module meanwhile
   const size_t count = __atomic_load_n(&apkrt_loader.object_count, __ATOMIC_ACQUIRE);
+  // For the crash report: a fault in a callback names the object the walk was at.
+  __atomic_fetch_add(&apkrt_loader.walk_calls, 1, __ATOMIC_RELAXED);
+  __atomic_store_n(&apkrt_loader.walk_count, static_cast<uint32_t>(count), __ATOMIC_RELAXED);
+  __atomic_store_n(&apkrt_loader.walk_at, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&apkrt_loader.walk_state, APKRT_WALK_IN_CALLBACK, __ATOMIC_RELAXED);
   for (size_t index = 0; index < count; ++index) {
+    __atomic_store_n(&apkrt_loader.walk_at, static_cast<uint32_t>(index + 1), __ATOMIC_RELAXED);
     const apkrt_object& object = apkrt_loader.objects[index];
     dl_phdr_info info = {};
     info.dlpi_addr = object.bias;
@@ -288,8 +298,12 @@ int __loader_dl_iterate_phdr(int (*callback)(dl_phdr_info* info, size_t size, vo
     info.dlpi_subs = 0;
     info.dlpi_tls_modid = object.tls_module_id;
     info.dlpi_tls_data = tls_block(object);
-    if (const int result = callback(&info, sizeof info, data); result != 0) return result;
+    if (const int result = callback(&info, sizeof info, data); result != 0) {
+      __atomic_store_n(&apkrt_loader.walk_state, APKRT_WALK_STOPPED, __ATOMIC_RELAXED);
+      return result;
+    }
   }
+  __atomic_store_n(&apkrt_loader.walk_state, APKRT_WALK_ALL, __ATOMIC_RELAXED);
   return 0;
 }
 

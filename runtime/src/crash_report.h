@@ -10,6 +10,8 @@
 #include <string>
 #include <string_view>
 
+struct apkrt_loader;
+
 namespace apkrt::crash {
 
 /// Whether a library's soname may appear by name in a crash record. `soname` is the library's name as the
@@ -141,6 +143,10 @@ bool guest_thread_stack(std::uint64_t thread_pointer, std::uint64_t &base, std::
 /// gHeapWindowBase, where on Android it is the object's address below 4 GiB. dl.cpp hands over the addresses of
 /// gHeapWindowBase and gHeapWindowSize when the library that defines them loads (nullptr, nullptr forgets them).
 void note_heap_window(const std::uint64_t *base, const std::uint64_t *size);
+
+/// ld-android.so's loader block (guest_interface.h apkrt_loader), whose dl_iterate_phdr counts the fault-history line
+/// shows; dl.cpp hands it over when ld-android.so loads (nullptr forgets it).
+void note_loader(const apkrt_loader *loader);
 
 /// The window's base and size as ART set them, 0 and 0 before that or without ART. No lock: a signal handler may call
 /// it.
@@ -381,13 +387,18 @@ struct FaultHistory {
 };
 
 /// The fault-history line, ONE write() to `fd`, right after the fault-site line:
-///   "E/apkrt: fault-history lib other sites x18 2 tp 0/0 svc 0 hooks 0 branch-words 3 lib-file open 1 read 1/64
-///    map 1 apk open 1 read 1/16 map 1 recent 32/57: 56@proc/self/maps=3 63@proc=64 56@dev=e2 ... 172=4242\n"
+///   "E/apkrt: fault-history lib other sites x18 2 tp 0/0 svc 0 hooks 0 branch-words 3 phdr-walk 2 in 5/40 app
+///    library 3 fault lib-file open 1 read 1/64 map 1 apk open 1 read 1/16 map 1 recent 32/57: 56@proc/self/maps=3
+///    63@proc=64 56@dev=e2 ... 172=4242\n"
 /// "lib" is the library's role (library_role), never its name. "sites": what the converter rewrote in the whole
 /// library (x18 islands, thread pointer reads/writes, svc sites, entry hooks) and "branch-words" the words of its r-x
 /// runs that branch into its stub area ("-" without them, "unknown" for a container without runs); "sites -" when its
-/// container is not found. "lib-file": what the process did with the library's own file through its syscalls (opened,
-/// read calls/bytes, mapped), "apk" the same for every APK (file_use). "recent <shown>/<upto>": the faulting thread's
+/// container is not found. "phdr-walk": the calls of dl_iterate_phdr (note_loader; nothing without ld-android.so),
+/// then after one where the latest is, "in <k>/<n>" (in the callback of object k of n, which may be the fault's),
+/// "all <n>/<n>" or "stopped <k>/<n>" (its callback ended the walk), and that object as a frame names it (a kept
+/// soname or "app library <n>"), " fault" when it is the faulting library. "lib-file": what the process did with the
+/// library's own file through its syscalls (opened, read calls/bytes, mapped), "apk" the same for every APK (file_use).
+/// "recent <shown>/<upto>": the faulting thread's
 /// last syscalls before the fault, oldest first, at most history_shown, each "<number>[@<class>]=<result>": the class
 /// of its path or descriptor ("proc/<entry>" for a path under /proc, "proc" for a descriptor of one, "sys", "dev",
 /// "lib-fault" for the faulting library's file, "lib-<role>" for another library's, "apk", "code", "data", "other",

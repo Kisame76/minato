@@ -1,5 +1,6 @@
 #include "crash_report.h"
 
+#include "APKRuntime/guest_interface.h"
 #include "bionic_log_formats.h"
 
 #include <atomic>
@@ -1066,6 +1067,48 @@ void reset_file_use() {
     apk_use.maps.store(0, std::memory_order_relaxed);
 }
 
+namespace {
+
+std::atomic<const apkrt_loader *> walk_loader{nullptr};
+
+/// " phdr-walk <calls>" and, after a call, where the latest is and its object (crash_report.h).
+void append_walk(char *out, std::size_t cap, std::size_t &at, std::uint16_t faulting) {
+    const apkrt_loader *const loader = walk_loader.load(std::memory_order_acquire);
+    if (loader == nullptr) return;
+    const std::uint64_t calls = __atomic_load_n(&loader->walk_calls, __ATOMIC_RELAXED);
+    append(out, cap, at, " phdr-walk ");
+    append_decimal(out, cap, at, static_cast<unsigned long>(calls));
+    if (calls == 0) return;
+    const std::uint32_t state = __atomic_load_n(&loader->walk_state, __ATOMIC_RELAXED);
+    const std::uint32_t index = __atomic_load_n(&loader->walk_at, __ATOMIC_RELAXED);
+    const std::uint32_t count = __atomic_load_n(&loader->walk_count, __ATOMIC_RELAXED);
+    append(out, cap, at, state == APKRT_WALK_ALL ? " all " : state == APKRT_WALK_STOPPED ? " stopped " : " in ");
+    append_decimal(out, cap, at, index);
+    append(out, cap, at, "/");
+    append_decimal(out, cap, at, count);
+    if (index == 0 || index > count || loader->objects == nullptr) return;
+    const auto address = reinterpret_cast<std::uint64_t>(loader->objects[index - 1].phdr);
+    const Module module = resolve_registered(address, nullptr);
+    if (!module.found) {
+        append(out, cap, at, " -");
+        return;
+    }
+    append(out, cap, at, " ");
+    if (kept_soname(module.soname)) {
+        append(out, cap, at, module.soname);
+    } else {
+        append(out, cap, at, "app library ");
+        append_decimal(out, cap, at, static_cast<unsigned long>(module.app_index));
+    }
+    if (module_at(address) == faulting) append(out, cap, at, " fault");
+}
+
+}  // namespace
+
+void note_loader(const apkrt_loader *loader) {
+    walk_loader.store(loader, std::memory_order_release);
+}
+
 void write_fault_history_line(int fd, const FaultHistory &fault) {
     const std::uint16_t faulting = module_at(fault.pc);
     if (faulting == 0) return;
@@ -1096,6 +1139,7 @@ void write_fault_history_line(int fd, const FaultHistory &fault) {
             append_decimal(line, cap, at, static_cast<unsigned long>(fault.branch_words));
         }
     }
+    append_walk(line, cap, at, faulting);
     append_use(line, cap, at, " lib-file", file_use(FileClass::lib, faulting));
     append_use(line, cap, at, " apk", file_use(FileClass::apk, 0));
     append(line, cap, at, " recent ");

@@ -23,9 +23,10 @@ libfault-site-x18.S), so the process ends with SIGSEGV at 0x1087b in libfault-si
     came from (slot11, or rename in a (c) range): "x18" gives gx18 0, "gx18" (the guest's x18 set to 0x5a5a0000, a
     read through a NULL base in x0 with index x1) gives gx18 0x5a5a0000 from slot11, whatever the hardware x18 is.
   - With the flag, ONE fault-history line follows every fault-site line: "E/apkrt: fault-history lib other sites x18
-    <islands> tp <reads>/<writes> svc <n> hooks <n> branch-words <n> lib-file open <n> read <calls>/<bytes> map <n> apk
-    open <n> read <calls>/<bytes> map <n> recent <shown>/<upto>[ after <n>]: <events>". libfault-site.so's two words on
-    x18 are islands, so x18 is at least 1 and branch-words at least 2. recent shows the thread's last syscalls before
+    <islands> tp <reads>/<writes> svc <n> hooks <n> branch-words <n> phdr-walk <calls>[ in|all|stopped <k>/<n>
+    <object>] lib-file open <n> read <calls>/<bytes> map <n> apk open <n> read <calls>/<bytes> map <n> recent
+    <shown>/<upto>[ after <n>]: <events>", phdr-walk from ld-android.so's dl_iterate_phdr. libfault-site.so's two words
+    on x18 are islands, so x18 is at least 1 and branch-words at least 2. recent shows the thread's last syscalls before
     the fault, at most 32, each "<number>[@<class>]=<result>"; " after <n>" only where a handler held the fault and
     made calls before the death ("abort", "twice", "crash"). "history" first opens /proc/self/maps, a /dev file that
     is not there, the library's own file (a copy at /data/local/tmp/lib-copy) and an APK it makes: its last 17 events
@@ -74,7 +75,8 @@ ABORT_LINE = re.compile(r'^E/apkrt: abort-site pc ((?:app library \d+|\S+)\+0x[0
                         r'message (-|".*") output (-|".*")$')
 GUEST_LIBC = re.compile(r"^libc(-bigregions)?\.so\+0x[0-9a-f]+$")
 HISTORY = re.compile(r"^E/apkrt: fault-history lib (\S+) sites (-|x18 (\d+) tp (\d+)/(\d+) svc (\d+) hooks (\d+) "
-                     r"branch-words (\d+|unknown)) lib-file open (\d+) read (\d+)/(\d+) map (\d+) apk open (\d+) "
+                     r"branch-words (\d+|unknown))( phdr-walk (\d+)(?: (?:in|all|stopped) (\d+)/(\d+)(?: .+?)?)?)? "
+                     r"lib-file open (\d+) read (\d+)/(\d+) map (\d+) apk open (\d+) "
                      r"read (\d+)/(\d+) map (\d+) recent (?:-|(\d+)/(\d+)(?: after (\d+))?:(.*))$")
 EVENT = re.compile(r"^\d+(?:@[A-Za-z0-9/_.?+-]+)?=(?:e\d+|\d+|0x[0-9a-f]+)$")
 # "history"'s calls (libfault-site.c fault_site_touch_files), the last of the thread's before its fault: /proc/self/maps
@@ -94,11 +96,15 @@ def history_problems(mode, line):
     shape = HISTORY.match(line)
     if shape is None:
         return [f"fault-history line {line!r}"]
-    (role, sites, islands, _, _, _, _, words, lib_open, lib_reads, lib_bytes, lib_maps, apk_open, apk_reads, apk_bytes,
-     apk_maps, shown, upto, after, events) = shape.groups()
+    (role, sites, islands, _, _, _, _, words, walk, walk_calls, walk_at, walk_count, lib_open, lib_reads, lib_bytes,
+     lib_maps, apk_open, apk_reads, apk_bytes, apk_maps, shown, upto, after, events) = shape.groups()
     problems = []
     if role != "other":
         problems.append(f"lib {role}")
+    # A program with ld-android.so: its dl_iterate_phdr's calls, and after one where the latest is.
+    if walk is None or (int(walk_calls) > 0) != (walk_count is not None) or (
+            walk_count is not None and int(walk_at) > int(walk_count)):
+        problems.append(f"phdr-walk {walk!r}")
     if sites == "-" or int(islands) < 1 or words == "unknown" or int(words) < 2:
         problems.append(f"sites {sites}: want the x18 islands and at least their two branch words")
     # At most 32, and of a held fault only those the handler's later calls left in the ring of 64.

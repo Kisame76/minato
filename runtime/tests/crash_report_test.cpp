@@ -2,6 +2,7 @@
 // list never appears by name), and its matching rule (exact, '_'/'-'/'.' suffix, bare prefix for a few).
 #include "crash_report.h"
 
+#include "APKRuntime/guest_interface.h"
 #include "bionic_log_formats.h"
 #include "check.h"
 
@@ -946,6 +947,41 @@ TEST(a_packet_to_logds_socket_is_named_as_bionics_stderr_write) {
     CHECK(own.shape == StderrShape::log && own.tag == 0 && own.format == 0);
     apkrt::crash::note_log_packet("io.example", "a line", +[] { return std::string("io.example"); });
     CHECK(take_log_packet().tag == apkrt::crash::tag_program);
+}
+
+TEST(the_history_line_shows_where_the_latest_dl_iterate_phdr_was) {
+    // An app's module walk that faults in its dl_iterate_phdr callback: the line counts the walk's calls and names the
+    // object the callback was at as a frame names it, the faulting library marked.
+    register_two();
+    apkrt::crash::reset_file_use();
+    apkrt_object objects[3] = {};
+    objects[0].phdr = reinterpret_cast<const void *>(0x100040);  // libil2cpp.so, kept by name
+    objects[1].phdr = reinterpret_cast<const void *>(0x300040);  // libMyGame.so, the faulting library
+    objects[2].phdr = reinterpret_cast<const void *>(0x900040);  // in no registered module
+    apkrt_loader loader{};
+    loader.objects = objects;
+    loader.object_count = 3;
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x300040;
+    CHECK(history_line(fault).find("phdr-walk") == std::string::npos);  // without ld-android.so
+    apkrt::crash::note_loader(&loader);
+    CHECK(history_line(fault).find(" sites - phdr-walk 0 lib-file ") != std::string::npos);
+    const auto walk = [&](std::uint32_t at, std::uint32_t state) {
+        loader.walk_calls = 2;
+        loader.walk_count = 3;
+        loader.walk_at = at;
+        loader.walk_state = state;
+        const std::string line = history_line(fault);
+        const auto begin = line.find(" phdr-walk "), end = line.find(" lib-file ");
+        return begin == std::string::npos || end == std::string::npos ? std::string()
+                                                                       : line.substr(begin + 1, end - begin - 1);
+    };
+    CHECK(walk(2, APKRT_WALK_IN_CALLBACK) == "phdr-walk 2 in 2/3 app library 1 fault");
+    CHECK(walk(1, APKRT_WALK_STOPPED) == "phdr-walk 2 stopped 1/3 libil2cpp.so");
+    CHECK(walk(3, APKRT_WALK_ALL) == "phdr-walk 2 all 3/3 -");
+    CHECK(walk(0, APKRT_WALK_IN_CALLBACK) == "phdr-walk 2 in 0/3");
+    CHECK(history_line(fault).find("MyGame") == std::string::npos);
+    apkrt::crash::note_loader(nullptr);
 }
 
 TEST(the_history_line_shows_a_paths_form_a_memory_reads_target_and_a_stderr_writes_format) {
