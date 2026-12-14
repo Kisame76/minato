@@ -358,7 +358,8 @@ TEST(file_calls_go_through_the_table) {
     CHECK(call(nr_pread64, {unsigned_of(fd), address(two), 2, 8}) == 2 && std::memcmp(two, "89", 2) == 0);
     CHECK(write_text(fd, "ab") == 2);
     CHECK(table.contents("file") == "01234ab789");
-    CHECK(call(nr_fcntl, {unsigned_of(fd), f_getfl}) == static_cast<std::int64_t>(o_rdwr));
+    // openat adds O_LARGEFILE on a 64-bit kernel (force_o_largefile), and F_GETFL shows it.
+    CHECK(call(nr_fcntl, {unsigned_of(fd), f_getfl}) == static_cast<std::int64_t>(o_rdwr | 0400000));
     std::uint8_t statfs_buffer[120];
     CHECK(call(nr_fstatfs, {unsigned_of(fd), address(statfs_buffer)}) == 0);
     CHECK(call(nr_fsync, {unsigned_of(fd)}) == 0);

@@ -63,6 +63,7 @@ constexpr int nonblock = 04000;
 constexpr int dsync = 010000;
 constexpr int async = 020000;
 constexpr int sync = 04000000 | dsync;
+constexpr int largefile = 0400000;
 }  // namespace linux_fcntl
 
 /// Runs `host_call` with the host descriptor behind the guest's `fd`, which stays open until it
@@ -244,7 +245,17 @@ long sys_fcntl(int fd, int command, std::uint64_t argument) {
             // An eventfd or an epoll is open for reading and writing, as Linux's anonymous files are.
             if (description->kind() != Description::Kind::file) flags = (flags & ~O_ACCMODE) | O_RDWR;
             // O_NONBLOCK is the guest's own (descriptors.h), whatever the host descriptor has.
-            return to_linux_status_flags(flags & ~O_NONBLOCK) | (description->nonblocking() ? linux_fcntl::nonblock : 0);
+            int result = to_linux_status_flags(flags & ~O_NONBLOCK);
+            if (description->nonblocking()) result |= linux_fcntl::nonblock;
+            // A 64-bit kernel's openat adds O_LARGEFILE (force_o_largefile), and memfd_create does too; a pipe, a
+            // socket and an anonymous file have none. A FIFO opened by its path is taken for a pipe here.
+            struct stat status;
+            if (description->kind() == Description::Kind::file &&
+                description->pipe_end() == Description::PipeEnd::none && ::fstat(description->host(), &status) == 0 &&
+                !S_ISFIFO(status.st_mode) && !S_ISSOCK(status.st_mode)) {
+                result |= linux_fcntl::largefile;
+            }
+            return result;
         }
         case linux_fcntl::setfl: {
             const auto description = descriptors::get(fd);

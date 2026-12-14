@@ -178,6 +178,9 @@ thread-proc-test system
 # prctl's dumpable flag and who owns the process's /proc entries at 0 and 1 (task_dump_owner): /proc/self/comm takes
 # a write only while the process is dumpable, another thread's task comm and pthread_setname_np always.
 proc-dumpable-test system
+# /proc/self/fd and /proc/self/fdinfo: readdir lists each open number at the read (the folder's own among them), a
+# rewind lists again; their modes and owners by the dumpable flag; a file of fdinfo (position, flags, mount, inode).
+proc-fd-test system
 # libandroid's sensor manager and an event queue without sensors (the Unity test APK probe: Unity's start).
 sensors-test system
 # The property area the runtime gives every program (ADR-0039 decisions 4 and 9): its values are ours, and the

@@ -91,9 +91,9 @@ struct ListedEntry {
 };
 
 /// For a folder of /proc that open() listed itself, at its open (/proc, the process's folder, its task, a thread's
-/// task/<tid>, and map_files with the mappings at that moment, as Linux's readdir lists them): its entries, "." and
-/// ".." first; nullptr for every other description. getdents64 reads
-/// them from the description's stream_position (under its stream_mutex), which lseek sets.
+/// task/<tid>, and map_files with the mappings at that moment, as Linux's readdir lists them), or at the first call
+/// (fd and fdinfo, with the numbers open then): its entries, "." and ".." first; nullptr for every other description.
+/// getdents64 reads them from the description's stream_position (under its stream_mutex), which lseek sets.
 const std::vector<ListedEntry> *listed_entries(const descriptors::Description &description);
 
 /// write or writev of `count` pieces to `description`: for a comm file open() opened, Linux's comm_write, which

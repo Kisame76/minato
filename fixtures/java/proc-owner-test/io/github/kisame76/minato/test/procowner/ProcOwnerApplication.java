@@ -82,7 +82,10 @@ public class ProcOwnerApplication extends Application {
             entry("/proc/self/" + name, "/proc/self/" + name, Kind.LINK);
         }
         entry("/proc/self/map_files", "/proc/self/map_files", Kind.DIRECTORY);
+        entry("/proc/self/fd", "/proc/self/fd", Kind.DIRECTORY);
         if (fd != null) entry("/proc/self/fd/<n>", fd, Kind.LINK);
+        entry("/proc/self/fdinfo", "/proc/self/fdinfo", Kind.DIRECTORY);
+        if (fdinfo != null) entry("/proc/self/fdinfo/<n>", fdinfo, Kind.FILE);
         // The files of mode 0400 and 0600, which the runtime does not serve: refused to an app that is not dumpable by
         // generic_permission (root's, no bits for others), opened by one that is.
         for (String name : new String[] {"environ", "auxv", "personality", "syscall", "stack", "pagemap", "io",
@@ -97,10 +100,9 @@ public class ProcOwnerApplication extends Application {
                 + ", PR_GET_DUMPABLE " + dumpable());
 
         // Not served by the runtime: shown only.
-        for (String name : new String[] {"fd", "fdinfo", "ns", "net", "attr"}) {
+        for (String name : new String[] {"ns", "net", "attr"}) {
             Log.i(tag + "-device", "/proc/self/" + name + ": " + describe("/proc/self/" + name, Kind.DIRECTORY));
         }
-        if (fdinfo != null) Log.i(tag + "-device", "/proc/self/fdinfo/<n>: " + describe(fdinfo, Kind.FILE));
         table();
         close(held);
         Log.i(tag, "done");
@@ -210,12 +212,13 @@ public class ProcOwnerApplication extends Application {
         }
     }
 
-    /** PR_SET_DUMPABLE(`value`), then the owners of a few entries and whether environ and the fd folder open. */
+    /** PR_SET_DUMPABLE(`value`), then the owners of a few entries and whether environ and the comm files open. */
     static void flip(String label, int value, String task) {
         Log.i(tag, label + ": " + setDumpable(value) + ", PR_GET_DUMPABLE " + dumpable());
         Log.i(tag, label + ": /proc/self/status " + status("/proc/self/status", false));
         Log.i(tag, label + ": /proc/self/task/<tid> " + status(task, false));
         Log.i(tag, label + ": /proc/self/map_files " + status("/proc/self/map_files", false));
+        Log.i(tag, label + ": /proc/self/fd " + status("/proc/self/fd", false));
         Log.i(tag, label + ": /proc/self/exe " + status("/proc/self/exe", false));
         Log.i(tag, label + ": /proc/self/environ opened " + open("/proc/self/environ", OsConstants.O_RDONLY));
         Log.i(tag, label + ": /proc/self/comm opened for writing " + open("/proc/self/comm", OsConstants.O_WRONLY));

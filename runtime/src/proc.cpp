@@ -42,6 +42,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1054,12 +1055,24 @@ std::string map_files_name(const MapFilesLink &link) {
     return std::format("{:x}-{:x}", link.begin, link.end);
 }
 
-/// /proc/self/map_files opened: its entries as Linux's readdir lists them at that moment, "." and ".." (dir_emit_dots)
-/// and a DT_LNK per link. The host descriptor is /dev/null's, which only carries the description.
+/// A folder of /proc opened: its entries as Linux's readdir lists them, "." and ".." (dir_emit_dots) first. Most are
+/// listed at the open; one with a lister (fd, fdinfo) at its first read, once the open gave the folder its number. The
+/// host descriptor is /dev/null's, which only carries the description.
 struct ListedDirectory final : descriptors::Description {
-    ListedDirectory(int host, bool nonblocking, std::vector<ListedEntry> listed)
-        : Description(host, false, false, nonblocking), entries(std::move(listed)) {}
-    const std::vector<ListedEntry> entries;
+    using Lister = std::function<std::vector<ListedEntry>()>;
+    ListedDirectory(int host, bool nonblocking, std::vector<ListedEntry> listed, Lister later)
+        : Description(host, false, false, nonblocking), listed_(std::move(listed)), later_(std::move(later)) {}
+    const std::vector<ListedEntry> &entries() const {
+        std::call_once(once_, [this] {
+            if (later_) listed_ = later_();
+        });
+        return listed_;
+    }
+
+  private:
+    mutable std::once_flag once_;
+    mutable std::vector<ListedEntry> listed_;  // set once, under once_
+    const Lister later_;
 };
 
 /// The inode a /proc entry shows in getdents64: procfs gives each a number of its own; FNV-1a of the name, not 0.
@@ -1069,15 +1082,17 @@ std::uint64_t listed_inode(std::string_view name) {
     return hash != 0 ? hash : 1;
 }
 
-/// The guest's new descriptor of a folder of /proc the runtime lists, `listed` ("." and ".." first), named `name`;
-/// EISDIR for an open with a write mode, as Linux's may_open gives a folder. The host descriptor is /dev/null's,
-/// which only carries the description.
-long open_listed(std::vector<ListedEntry> listed, std::string name, int linux_flags) {
+/// The guest's new descriptor of a folder of /proc the runtime lists, `listed` ("." and ".." first) or what `later`
+/// gives at the first read, named `name`; EISDIR for an open with a write mode, as Linux's may_open gives a folder.
+/// The host descriptor is /dev/null's, which only carries the description.
+long open_listed(std::vector<ListedEntry> listed, std::string name, int linux_flags,
+                 ListedDirectory::Lister later = {}) {
     constexpr int access_mode = 03, nonblock = 04000, cloexec = 02000000;
     if ((linux_flags & access_mode) != 0) return -sys::linux_errno::eisdir;
     const int host = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (host < 0) return -sys::to_linux_errno(errno);
-    auto description = std::make_shared<ListedDirectory>(host, (linux_flags & nonblock) != 0, std::move(listed));
+    auto description =
+        std::make_shared<ListedDirectory>(host, (linux_flags & nonblock) != 0, std::move(listed), std::move(later));
     description->written_path = std::move(name);
     return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
 }
@@ -1100,8 +1115,9 @@ std::optional<std::pair<std::string, std::vector<ListedEntry>>> served_folder(st
     } else if (path == "/proc/self" || path == "/proc/" + pid) {
         name = "/proc/" + pid;
         for (const std::string_view each :
-             {"task", "map_files", "environ", "auxv", "status", "personality", "comm", "syscall", "cmdline", "stat",
-              "maps", "mem", "cwd", "root", "exe", "mountstats", "smaps", "pagemap", "stack", "io"}) {
+             {"task", "fd", "map_files", "fdinfo", "environ", "auxv", "status", "personality", "comm", "syscall",
+              "cmdline", "stat", "maps", "mem", "cwd", "root", "exe", "mountstats", "smaps", "pagemap", "stack",
+              "io"}) {
             const auto served = stat_entry(name + "/" + std::string(each), false);
             if (!served || served->type == StatEntry::Type::absent) continue;
             const auto type = served->type == StatEntry::Type::directory ? dt_dir
@@ -1149,11 +1165,70 @@ long open_map_files(std::string_view entry, std::string name, int linux_flags) {
     return open_listed(std::move(listed), std::move(name), linux_flags);
 }
 
+/// openat of /proc/self/fd or /proc/self/fdinfo (`entry`): "." and "..", then a link (fd) or a file (fdinfo) per open
+/// number in order, listed at the folder's first read, as Linux's proc_readfd_common walks the table at readdir: the
+/// folder's own number among them, none that went between the open and the read.
+long open_descriptor_folder(std::string_view entry, std::string name, int linux_flags) {
+    constexpr unsigned char dt_dir = 4, dt_reg = 8, dt_lnk = 10;
+    const unsigned char type = entry == "fd" ? dt_lnk : dt_reg;
+    auto later = [name, type] {
+        std::vector<ListedEntry> listed{{".", dt_dir, listed_inode(name)}, {"..", dt_dir, listed_inode("..")}};
+        for (int fd = 0, end = descriptors::capacity(); fd < end; ++fd) {  // every open number lies below capacity()
+            if (!descriptors::get(fd)) continue;
+            auto number = std::to_string(fd);
+            const auto inode = listed_inode(name + "/" + number);
+            listed.push_back({std::move(number), type, inode});
+        }
+        return listed;
+    };
+    return open_listed({}, std::move(name), linux_flags, std::move(later));
+}
+
+/// The number a name of fd/ or fdinfo/ gives, as proc's name_to_int reads it: digits only, no leading zero but "0"
+/// itself; nullopt for another name.
+std::optional<int> descriptor_number(std::string_view name) {
+    if (name.empty() || (name.size() > 1 && name.front() == '0')) return std::nullopt;
+    int fd = -1;
+    const auto [end, error] = std::from_chars(name.data(), name.data() + name.size(), fd);
+    if (error != std::errc{} || end != name.data() + name.size() || fd < 0) return std::nullopt;
+    return fd;
+}
+
+/// What /proc/self/fdinfo/<fd> shows (seq_show, fs/proc/fd.c): the open file's position, its status flags in octal as
+/// F_GETFL gives them with O_CLOEXEC when the number has it, its mount and its inode; nullopt when `fd` is not open.
+/// The mount is told by the file's device as fstat gives it, as the runtime keeps no mount ids. Linux adds lines of the
+/// file's kind (an eventfd's count, an epoll's targets, an inotify's watches, a timerfd's clock) and of its locks,
+/// which the runtime does not show.
+std::optional<std::string> fdinfo(int fd) {
+    constexpr int f_getfl = 3, o_cloexec = 02000000;
+    const auto description = descriptors::get(fd);
+    if (!description) return std::nullopt;
+    const long flags = sys::sys_fcntl(fd, f_getfl, 0);
+    const long close_on_exec = descriptors::close_on_exec(fd);
+    struct {
+        std::uint64_t dev;
+        std::uint64_t ino;
+        std::uint8_t rest[112];
+    } status{};  // Linux's struct stat on arm64, its first two fields
+    static_assert(sizeof status == 128);
+    if (flags < 0 || close_on_exec < 0 || sys::sys_fstat(fd, reinterpret_cast<std::uint64_t>(&status)) != 0) {
+        return std::nullopt;  // closed meanwhile
+    }
+    // f_pos: a pipe's, a socket's and an anonymous file's stays 0.
+    off_t position = 0;
+    if (description->kind() == descriptors::Description::Kind::file) {
+        position = std::max<off_t>(::lseek(description->host(), 0, SEEK_CUR), 0);
+    }
+    const auto mount = static_cast<std::uint32_t>(status.dev & 0x7fffffff);
+    return std::format("pos:\t{}\nflags:\t0{:o}\nmnt_id:\t{}\nino:\t{}\n", position,
+                       flags | (close_on_exec != 0 ? o_cloexec : 0), mount != 0 ? mount : 1, status.ino);
+}
+
 }  // namespace
 
 const std::vector<ListedEntry> *listed_entries(const descriptors::Description &description) {
     const auto *listed = dynamic_cast<const ListedDirectory *>(&description);
-    return listed != nullptr ? &listed->entries : nullptr;
+    return listed != nullptr ? &listed->entries() : nullptr;
 }
 
 void set_main_stack(std::uint64_t low, std::uint64_t high, std::uint64_t start) {
@@ -1286,6 +1361,12 @@ std::optional<long> open(std::string_view path, int linux_flags) {
         name = std::format("/proc/{}/{}", ::getpid(), *entry);  // /proc/self is a link to it
         if (*entry == "map_files" || entry->starts_with("map_files/")) {
             return open_map_files(*entry, std::move(name), linux_flags);
+        }
+        if (*entry == "fd" || *entry == "fdinfo") return open_descriptor_folder(*entry, std::move(name), linux_flags);
+        if (constexpr std::string_view fdinfo_folder = "fdinfo/"; entry->starts_with(fdinfo_folder)) {
+            const auto fd = descriptor_number(entry->substr(fdinfo_folder.size()));
+            contents = fd ? fdinfo(*fd) : std::nullopt;
+            if (!contents) return -sys::linux_errno::enoent;  // a number that is not open has no file
         }
         if (const auto file = thread_entry(*entry)) {
             // One thread's comm, stat or status (proc_tid_base_stuff; comm is also the process directory's, the
@@ -1452,13 +1533,24 @@ std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
     if (*entry == "exe" || *entry == "cwd" || *entry == "root") {
         return follow ? std::nullopt : std::optional(owns(Type::symlink, 0777, 1));
     }
-    // map_files: the owner's folder, 0500, two links as proc_pident_instantiate gives a folder, which lets the process
-    // in whoever owns it (proc_fd_permission); a link of it 0400, or 0600 for a file open for writing
-    // (proc_map_files_instantiate by f_mode), size 64, and refused when followed.
-    if (*entry == "map_files") {
+    // map_files and fd: the owner's folders, 0500, two links as proc_pident_instantiate gives a folder, which let the
+    // process in whoever owns them (proc_fd_permission); fd's size is the count of open numbers (proc_fd_getattr). A
+    // link of map_files is 0400, or 0600 for a file open for writing (proc_map_files_instantiate by f_mode), size 64,
+    // and refused when followed.
+    if (*entry == "map_files" || *entry == "fd") {
         auto folder = owns(Type::directory, 0500, 2);
         folder.granted = 07;
+        if (*entry == "fd") {
+            for (int fd = 0, end = descriptors::capacity(); fd < end; ++fd) folder.size += descriptors::get(fd) ? 1 : 0;
+        }
         return folder;
+    }
+    // fdinfo: 0555, the app's either way, and a file of it 0444 for each open number (proc_fdinfo_instantiate).
+    if (*entry == "fdinfo") return directory(2);
+    if (constexpr std::string_view fdinfo_folder = "fdinfo/"; entry->starts_with(fdinfo_folder)) {
+        const auto fd = descriptor_number(entry->substr(fdinfo_folder.size()));
+        if (!fd || !descriptors::get(*fd)) return StatEntry{};
+        return owns(Type::regular, 0444, 1);
     }
     if (constexpr std::string_view map_files = "map_files/"; entry->starts_with(map_files)) {
         const auto link = map_files_link(entry->substr(map_files.size()));

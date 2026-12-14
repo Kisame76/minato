@@ -1,0 +1,41 @@
+PR_SET_DUMPABLE(1): 0
+F_GETFL of the file: 0402002, of the pipe's write end: 01
+stat of /proc/self/fd: ok; its size the open count: yes
+  /proc/self/fd: dir 0500 mine, 2 links
+  /proc/self/fdinfo: dir 0555 mine, 2 links
+  /proc/self/fdinfo/<n>: file 0444 mine, 1 links
+  /proc/self/fd: access R|X ok; opened ok
+  /proc/self/fdinfo: access R|X ok; opened ok
+  /proc/self/fdinfo/<n>: access R ok, W EACCES; opened for reading ok, for writing EACCES
+PR_SET_DUMPABLE(0): 0
+  /proc/self/fd: dir 0500 root's, 2 links
+  /proc/self/fdinfo: dir 0555 mine, 2 links
+  /proc/self/fdinfo/<n>: file 0444 root's, 1 links
+  /proc/self/fd: access R|X ok; opened ok
+  /proc/self/fdinfo: access R|X ok; opened ok
+  /proc/self/fdinfo/<n>: access R ok, W EACCES; opened for reading ok, for writing EACCES
+PR_SET_DUMPABLE(1): 0
+fd: . and .. first: yes; each a link: yes; in order: yes
+fd: its own number listed: yes; one closed before the read listed: no
+fd: the open numbers, all and no more: yes
+fd: after rewinddir the same entries: yes
+fdinfo: . and .. first: yes; each a file: yes; in order: yes
+fdinfo: its own number listed: yes; one closed before the read listed: no
+fdinfo: the open numbers, all and no more: yes
+fdinfo: after rewinddir the same entries: yes
+the pipe's write end: pos:	0
+the pipe's write end: flags:	02000001
+the pipe's write end: mnt_id: a number
+the pipe's write end: ino: fstat's
+the pipe's write end: lines after ino: 0
+the file: pos:	5
+the file: flags:	02402002
+the file: mnt_id: a number
+the file: ino: fstat's
+the file: lines after ino: 0
+fdinfo of a number not open: ENOENT
+fdinfo/0<n>: ENOENT
+/proc/self/fd opened for writing: EISDIR; without O_DIRECTORY: ok
+read of /proc/self/fd: EISDIR
+/proc/self in readdir's order: task fd map_files fdinfo environ auxv status comm cmdline stat maps cwd root exe smaps
+done

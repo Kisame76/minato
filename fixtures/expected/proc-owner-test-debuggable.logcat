@@ -21,7 +21,10 @@ I/proc-owner-test-debuggable: /proc/self/exe: link 0777 the app's own
 I/proc-owner-test-debuggable: /proc/self/cwd: link 0777 the app's own
 I/proc-owner-test-debuggable: /proc/self/root: link 0777 the app's own
 I/proc-owner-test-debuggable: /proc/self/map_files: dir 0500 the app's own; access R|X allowed; opened ok
+I/proc-owner-test-debuggable: /proc/self/fd: dir 0500 the app's own; access R|X allowed; opened ok
 I/proc-owner-test-debuggable: /proc/self/fd/<n>: link 0500 the app's own
+I/proc-owner-test-debuggable: /proc/self/fdinfo: dir 0555 the app's own; access R|X allowed; opened ok
+I/proc-owner-test-debuggable: /proc/self/fdinfo/<n>: file 0444 the app's own; access R allowed, W EACCES; opened for reading ok
 I/proc-owner-test-debuggable: /proc/self/environ: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
 I/proc-owner-test-debuggable: /proc/self/auxv: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
 I/proc-owner-test-debuggable: /proc/self/personality: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
@@ -35,6 +38,7 @@ I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): 0, PR_GET_DUMPABLE 1
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/status file 0444 the app's own
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/task/<tid> dir 0555 the app's own
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/map_files dir 0500 the app's own
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/fd dir 0500 the app's own
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/exe link 0777 the app's own
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/environ opened ok
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(1): /proc/self/comm opened for writing ok
@@ -43,6 +47,7 @@ I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): 0, PR_GET_DUMPABLE 0
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/status file 0444 root's
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/task/<tid> dir 0555 the app's own
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/map_files dir 0500 root's
+I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/fd dir 0500 root's
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/exe link 0777 root's
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/environ opened EACCES
 I/proc-owner-test-debuggable: after PR_SET_DUMPABLE(0): /proc/self/comm opened for writing EACCES

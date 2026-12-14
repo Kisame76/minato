@@ -1713,7 +1713,9 @@ TEST(open_translates_the_linux_flags) {
     CHECK(scratch.contents("log") == "abcd");
     CHECK(call(nr_fcntl, {unsigned_of(appending), 1 /* F_GETFD */}) == 1);
     CHECK(call(nr_fcntl, {unsigned_of(first), 1 /* F_GETFD */}) == 0);
-    CHECK(call(nr_fcntl, {unsigned_of(appending), 3 /* F_GETFL */}) == static_cast<std::int64_t>(o_wronly | o_append));
+    // With O_LARGEFILE (0400000), which a 64-bit kernel's openat adds.
+    CHECK(call(nr_fcntl, {unsigned_of(appending), 3 /* F_GETFL */}) ==
+          static_cast<std::int64_t>(o_wronly | o_append | 0400000));
     const auto truncating = open_guest(at_fdcwd, "log", o_wronly | o_trunc);
     CHECK(scratch.contents("log").empty());
     for (const auto fd : {first, appending, truncating}) call(nr_close, {unsigned_of(fd)});
@@ -5793,7 +5795,7 @@ TEST(the_folders_of_proc_open_and_list_what_the_runtime_serves_in_them) {
         auto own = list(folder);
         CHECK(own["."] == DT_DIR && own["task"] == DT_DIR && own["map_files"] == DT_DIR);
         CHECK(own["stat"] == DT_REG && own["status"] == DT_REG && own["comm"] == DT_REG && own["exe"] == DT_LNK);
-        CHECK(!own.contains("error") && !own.contains("fd"));  // fd: not a folder the runtime lists
+        CHECK(!own.contains("error") && own["fd"] == DT_DIR && own["fdinfo"] == DT_DIR);
     }
     auto task = list("/proc/self/task");
     CHECK(task[std::to_string(other.tid)] == DT_DIR && task[self] == DT_DIR && task.size() >= 4);
@@ -5809,6 +5811,79 @@ TEST(the_folders_of_proc_open_and_list_what_the_runtime_serves_in_them) {
     call(nr_close, {unsigned_of(folder)});
     apkrt::threads::forget(other);
     if (add_main) apkrt::threads::forget(main_thread);
+}
+
+TEST(the_descriptor_folders_of_proc_list_the_open_numbers_at_their_first_read) {
+    // /proc/self/fd and /proc/self/fdinfo, which fd-closing loops, crash reporters and Mono open with opendir: a link
+    // (fd) or a file (fdinfo) per open number in order, as Linux's proc_readfd_common walks the table at readdir, so
+    // the folder's own number is listed and one closed between the open and the read is not. fd is 0500 and root's
+    // while the process is not dumpable, which proc_fd_permission lets in anyway, with its open count as its size;
+    // fdinfo 0555 and the app's, each file of it 0444: the position, the status flags with O_CLOEXEC, the mount and
+    // the inode (seq_show). F_GETFL shows O_LARGEFILE for a file openat opened, as a 64-bit kernel adds it.
+    constexpr std::uint64_t f_getfd = 1, f_getfl = 3, o_largefile = 0400000, x_ok = 1, r_ok = 4;
+    const Scratch scratch;
+    int ends[2] = {-1, -1};
+    CHECK(call(nr_pipe2, {address(ends), o_cloexec}) == 0);
+    const auto held = open_guest(at_fdcwd, "held", o_creat | o_rdwr | o_append | o_cloexec, 0600);
+    CHECK(held >= 0 && call(nr_write, {unsigned_of(held), address("01234"), 5}) == 5);
+    CHECK(call(nr_fcntl, {unsigned_of(held), f_getfl}) == static_cast<std::int64_t>(o_rdwr | o_append | o_largefile));
+    CHECK(call(nr_fcntl, {unsigned_of(ends[1]), f_getfl}) == static_cast<std::int64_t>(o_wronly));
+    const auto open_numbers = [] {
+        std::vector<std::string> numbers;
+        for (int fd = 0; fd < 1024; ++fd) {
+            if (call(nr_fcntl, {static_cast<std::uint64_t>(fd), f_getfd}) >= 0) numbers.push_back(std::to_string(fd));
+        }
+        return numbers;
+    };
+    LinuxStat status{};
+    CHECK(call(nr_newfstatat, {at_fdcwd, address("/proc/self/fd"), address(&status), 0}) == 0);
+    CHECK(status.mode == (S_IFDIR | 0500) && status.uid == 0 && status.nlink == 2);
+    CHECK(status.size == static_cast<std::int64_t>(open_numbers().size()));
+    CHECK(call(nr_faccessat, {at_fdcwd, address("/proc/self/fd"), r_ok | x_ok}) == 0);
+    CHECK(call(nr_newfstatat, {at_fdcwd, address("/proc/self/fdinfo"), address(&status), 0}) == 0);
+    CHECK(status.mode == (S_IFDIR | 0555) && status.uid != 0 && status.nlink == 2);
+    const auto info = std::format("/proc/self/fdinfo/{}", held);
+    CHECK(call(nr_newfstatat, {at_fdcwd, address(info.c_str()), address(&status), 0}) == 0);
+    CHECK(status.mode == (S_IFREG | 0444) && status.uid == 0 && status.size == 0);
+    for (const std::string folder : {"/proc/self/fd", "/proc/self/fdinfo"}) {
+        const unsigned type = folder.ends_with("fdinfo") ? DT_REG : DT_LNK;
+        const auto listing = open_guest(at_fdcwd, folder.c_str(), o_rdonly | o_directory | o_cloexec);
+        CHECK(listing >= 0);
+        const auto gone = open_guest(at_fdcwd, "held", o_rdonly | o_cloexec);  // closed before the first read
+        call(nr_close, {unsigned_of(gone)});
+        alignas(8) static char buffer[16 * 1024];
+        std::vector<std::string> names;
+        bool typed = true;
+        for (int pass = 0; pass < 2; ++pass) {  // the second after a rewind: the same entries
+            CHECK(call(nr_lseek, {unsigned_of(listing), 0, 0 /* SEEK_SET */}) == 0);
+            std::vector<std::string> seen;
+            for (long size; (size = call(nr_getdents64, {unsigned_of(listing), address(buffer), sizeof buffer})) > 0;) {
+                for (const auto &one : entries_of(buffer, size)) {
+                    seen.push_back(one.name);
+                    typed = typed && one.type == (seen.size() <= 2 ? DT_DIR : type);
+                }
+            }
+            CHECK(pass == 0 || seen == names);
+            names = seen;
+        }
+        CHECK(typed && names.size() >= 2 && names[0] == "." && names[1] == "..");
+        if (names.size() >= 2) names.erase(names.begin(), names.begin() + 2);
+        CHECK(names == open_numbers());  // in order, the listing's own number among them, the gone one not
+        CHECK(std::ranges::find(names, std::to_string(listing)) != names.end());
+        CHECK(std::ranges::find(names, std::to_string(gone)) == names.end());
+        call(nr_close, {unsigned_of(listing)});
+    }
+    LinuxStat pipe_status{};
+    CHECK(call(nr_fstat, {unsigned_of(ends[1]), address(&pipe_status)}) == 0);
+    const auto pipe_info = read_guest_file(std::format("/proc/self/fdinfo/{}", ends[1]).c_str());
+    CHECK(pipe_info.starts_with("pos:\t0\nflags:\t02000001\nmnt_id:\t"));
+    CHECK(pipe_info.ends_with(std::format("\nino:\t{}\n", pipe_status.ino)) && lines_of(pipe_info).size() == 4);
+    CHECK(read_guest_file(info.c_str()).starts_with("pos:\t5\nflags:\t02402002\nmnt_id:\t"));
+    CHECK(open_guest(at_fdcwd, info.c_str(), o_wronly | o_cloexec) == -eacces);
+    CHECK(open_guest(at_fdcwd, "/proc/self/fdinfo/999", o_rdonly | o_cloexec) == -enoent);
+    CHECK(open_guest(at_fdcwd, std::format("/proc/self/fdinfo/0{}", held).c_str(), o_rdonly | o_cloexec) == -enoent);
+    CHECK(open_guest(at_fdcwd, "/proc/self/fd", o_wronly | o_cloexec) == -eisdir);
+    for (const auto fd : {held, std::int64_t{ends[0]}, std::int64_t{ends[1]}}) call(nr_close, {unsigned_of(fd)});
 }
 
 }  // namespace
