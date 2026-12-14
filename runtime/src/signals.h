@@ -142,6 +142,22 @@ struct ThreadSignals {
         bool guest_x18_renamed = false;  // from a (c) range's rename register, not TSD slot 11
         std::uint64_t history_upto = 0;  // the thread's syscall history count then (the fault-history line)
     } held_fault;
+    // A real session's fault that the thread handed to a guest handler, until its way back shows: the fault-back line
+    // (signals.cpp, crash_report.h write_fault_back_line). Only the thread itself reads and writes it, in its signal
+    // handlers and its syscalls.
+    struct HandedFault {
+        bool active = false;          // the handler runs: the fault has not come back yet
+        bool returned_same = false;   // it came back by rt_sigreturn to the faulting pc: the same fault again refaults
+        int signal = 0;
+        std::int32_t code = 0;
+        std::uint32_t number = 0;     // among the faults handed to a handler in the process, from 1
+        std::uint32_t refaults = 0;
+        std::uint32_t syscalls = 0;   // the handler's, since the latest hand-over
+        std::uint64_t pc = 0;         // the guest's pc at the fault
+        std::uint64_t frame = 0;      // the handler's frame, which rt_sigreturn reads back
+        std::uint64_t stack_low = 0;  // the handler runs in [stack_low, frame): its alternate stack's base, or 0
+        std::uint64_t returned_at = 0;  // the thread's syscall history count at the latest return
+    } handed;
 
     ThreadSignals() = default;
     ~ThreadSignals();
@@ -252,6 +268,13 @@ void enter_host_code(ThreadSignals &state);
 /// Switches the calling guest thread from host code back to `side` such that its next look at its
 /// pending signals finds those that came while no runtime signal was sent to it.
 void leave_host_code(ThreadSignals &state, std::uint8_t side);
+
+/// At the start of each syscall of the calling thread, `stack` the address of its syscall frame on the guest's stack,
+/// `number` the syscall and `first` its first argument: when the thread handed a fault to a guest handler that has
+/// not come back, counts the call as the handler's, and writes the fault-back line when the call shows the way back:
+/// it lies outside the handler's stack (the handler left by siglongjmp or a throw), or it is exit or exit_group.
+/// Nothing but a load of one atomic while no thread waits for a handler. Async-signal-safe.
+void check_handed_fault(std::uint64_t stack, std::uint64_t number, std::uint64_t first);
 
 /// A signal frame's ucontext for rt_sigreturn: restores the mask, the alternate stack and the
 /// guest's x18 (Darwin TSD slot 11, ADR-0020) of the calling thread and returns the registers to

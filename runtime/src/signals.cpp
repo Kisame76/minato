@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -166,10 +167,13 @@ int to_darwin_signal(int signal) {
     }
 }
 
+void note_death_for_handed(int signal);
+
 /// Ends the process by `signal`, as Linux does when its default action applies: by the host's
 /// signal of the same meaning, else with the shell's exit status for it. From a signal handler: the
 /// raised signal arrives when the handler returns.
 void die_by(int signal) {
+    note_death_for_handed(signal);
     const int darwin = to_darwin_signal(signal);
     if (darwin == 0) process::exit(128 + signal);
     process::report_death_by(signal);
@@ -387,6 +391,116 @@ void write_abort_site(const GuestContext &context) {
     site.output_length = process::last_output_line(output, sizeof output);
     site.output = site.output_length > 0 ? output : nullptr;
     crash::write_abort_site_line(STDERR_FILENO, site);
+}
+
+// --- Fault way back (how a fault came back from the app's own handler) ----------------------------------------------
+//
+// In a real session (fault_site_enabled's flag), the way back of each fault the runtime hands to a guest handler, as a
+// fault-back line of numbers only (crash_report.h write_fault_back_line): rt_sigreturn of the handler's frame, to the
+// faulting pc or elsewhere; a syscall of the thread outside the handler's stack (the handler left by siglongjmp or a
+// throw); the same fault at the same pc again right after a return to it (no syscall between), counted, with a line at
+// 1, 10, 100, ... of them; a fault the handler takes itself; an end in the handler (exit, exit_group, a death by a
+// signal) or a death right after a return to the faulting pc. ART's implicit null checks are left out, as the fault
+// log leaves them out, and at most 16 lines are written per process, so a fault storm cannot flood the log. Each
+// thread keeps its own fault (ThreadSignals::handed); `handed_waiting` counts the threads whose handler has not come
+// back, so that a syscall of a process without one costs one load.
+std::atomic<std::uint32_t> handed_number{0};
+std::atomic<int> handed_lines{0};
+std::atomic<int> handed_waiting{0};
+constexpr int handed_line_budget = 16;
+
+void write_handed(const ThreadSignals::HandedFault &handed, crash::FaultBackHow how, std::int64_t value) {
+    if (handed_lines.fetch_add(1, std::memory_order_relaxed) >= handed_line_budget) return;
+    crash::FaultBack back;
+    back.number = handed.number;
+    back.signal = handed.signal;
+    back.code = handed.code;
+    back.how = how;
+    back.value = value;
+    back.syscalls = handed.syscalls;
+    crash::write_fault_back_line(STDERR_FILENO, back);
+}
+
+/// The handler's fault came back, or the thread ends: no longer waited for.
+void settle_handed(ThreadSignals::HandedFault &handed) {
+    if (!handed.active) return;
+    handed.active = false;
+    handed_waiting.fetch_sub(1, std::memory_order_relaxed);
+}
+
+bool power_of_ten(std::uint32_t value) {
+    std::uint32_t power = 1;
+    while (power < value && power <= std::numeric_limits<std::uint32_t>::max() / 10) power *= 10;
+    return power == value;
+}
+
+/// Whether the thread's latest way back was a return to the faulting pc with no syscall since: what comes now
+/// follows from that return.
+bool right_after_return(const ThreadSignals::HandedFault &handed) {
+    return !handed.active && handed.returned_same && history_now() == handed.returned_at;
+}
+
+/// A fault about to reach a guest handler (handle_fault, before setup_frame): the same fault right after a return to
+/// it, a fault of the handler itself (it reaches a handler again), or a new one.
+void hand_fault(ThreadSignals &state, int signal, std::int32_t code, std::uint64_t address, std::uint64_t pc) {
+    if (!fault_site_enabled || art_null_check(signal, code, address)) return;
+    auto &handed = state.handed;
+    if (handed.active) {
+        write_handed(handed, crash::FaultBackHow::faulted_in_handler, signal);
+        settle_handed(handed);
+    } else if (right_after_return(handed) && handed.pc == pc && handed.signal == signal && handed.code == code) {
+        ++handed.refaults;
+        if (power_of_ten(handed.refaults)) write_handed(handed, crash::FaultBackHow::refault, handed.refaults);
+        handed.syscalls = 0;
+        handed.active = true;
+        handed_waiting.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    handed = {};
+    handed.number = handed_number.fetch_add(1, std::memory_order_relaxed) + 1;
+    handed.signal = signal;
+    handed.code = code;
+    handed.pc = pc;
+    handed.active = true;
+    handed_waiting.fetch_add(1, std::memory_order_relaxed);
+}
+
+/// After setup_frame: where the handler's frame is, and so its stack, the alternate one when the frame lies on it.
+void handed_frame(ThreadSignals &state, std::uint64_t frame, const LinuxStack &alternate) {
+    auto &handed = state.handed;
+    if (!handed.active) return;
+    handed.frame = frame;
+    const bool on_alternate = (alternate.flags & ss_disable) == 0 && frame >= alternate.sp &&
+                              frame - alternate.sp <= alternate.size;
+    handed.stack_low = on_alternate ? alternate.sp : 0;
+}
+
+/// rt_sigreturn read the handler's frame back: the frame's pc against the fault's. A return to the faulting pc writes
+/// its line once, not again for the returns of the refaults that may follow.
+void handed_returned(ThreadSignals &state, std::uint64_t pc) {
+    auto &handed = state.handed;
+    settle_handed(handed);
+    handed.returned_at = history_now();
+    if (pc == handed.pc) {
+        if (!handed.returned_same) write_handed(handed, crash::FaultBackHow::returned, 0);
+        handed.returned_same = true;
+        return;
+    }
+    handed.returned_same = false;
+    write_handed(handed, crash::FaultBackHow::returned, static_cast<std::int64_t>(pc - handed.pc));
+}
+
+/// die_by: a death in the handler, or right after a return to the faulting pc.
+void note_death_for_handed(int signal) {
+    if (!fault_site_enabled) return;
+    auto &handed = current().handed;
+    if (handed.active) {
+        write_handed(handed, crash::FaultBackHow::died_in_handler, signal);
+        settle_handed(handed);
+    } else if (right_after_return(handed)) {
+        write_handed(handed, crash::FaultBackHow::died_after_return, signal);
+        handed.returned_same = false;
+    }
 }
 
 /// The held fault's line, when the thread holds one; whether it does.
@@ -667,6 +781,8 @@ void handle_fault(int host_signal, siginfo_t *host_info, void *raw) {
     info.code = translated.code;
     info.fields.address = translated.fault.address;
     log_fault_to_handler(translated.signal, translated.code, translated.fault.address, context.pc, true);
+    hand_fault(state, translated.signal, translated.code, translated.fault.address, context.pc);
+    const LinuxStack alternate = state.alternate_stack;  // as setup_frame finds it (SS_AUTODISARM may change it)
     // A real session holds the first SIGSEGV or SIGBUS it hands over until its handler returns (write_held_fault_site).
     auto &held = state.held_fault;
     const bool hold = fault_site_enabled && !held.held && (translated.signal == sigsegv || translated.signal == sigbus);
@@ -676,6 +792,7 @@ void handle_fault(int host_signal, siginfo_t *host_info, void *raw) {
         held.history_upto = history_now();
     }
     setup_frame(state, translated.signal, info, chosen, context, &translated.fault);
+    handed_frame(state, context.sp, alternate);  // setup_frame leaves sp at the frame
     if (hold) {
         held.signal = translated.signal;
         held.address = translated.fault.address;
@@ -821,6 +938,26 @@ GuestContext after_syscall(const apkrt_syscall_frame &frame, std::uint64_t sp, s
 ThreadSignals &current() {
     threads::GuestThread *thread = threads::current();
     return thread != nullptr ? thread->signals : host_thread_signals;
+}
+
+void check_handed_fault(std::uint64_t stack, std::uint64_t number, std::uint64_t first) {
+    if (handed_waiting.load(std::memory_order_relaxed) == 0) return;
+    auto &handed = current().handed;
+    if (!handed.active) return;
+    // The handler and what it calls run below its frame, down to its alternate stack's base when it has one; a call
+    // from anywhere else comes after the handler left without rt_sigreturn.
+    if (stack >= handed.frame || stack < handed.stack_low) {
+        write_handed(handed, crash::FaultBackHow::left, 0);
+        settle_handed(handed);
+        return;
+    }
+    ++handed.syscalls;
+    constexpr std::uint64_t exit = 93, exit_group = 94;  // Linux arm64's
+    if (number == exit || number == exit_group) {
+        write_handed(handed, number == exit ? crash::FaultBackHow::exit_thread : crash::FaultBackHow::exit,
+                     static_cast<std::int32_t>(first));
+        settle_handed(handed);
+    }
 }
 
 void install() {
@@ -1120,6 +1257,7 @@ bool read_frame(std::uint64_t address, GuestContext &context) {
     // The held fault's handler returns (write_held_fault_site): deliver_pending drops the hold unless a signal ends
     // the process on the way back, as one the handler raised does.
     if (state.held_fault.held && state.held_fault.frame == address) state.held_fault.returned = true;
+    if (state.handed.active && state.handed.frame == address) handed_returned(state, uc.pc);
     // Last, once the whole frame is restored: a handler that returns into a relocated exclusive window
     // body must re-enter the island, not the original body, which iOS runs with x18 cleared to 0 (X4h).
     islands::reenter(context, apkrt_get_guest_x18());

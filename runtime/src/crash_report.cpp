@@ -1170,6 +1170,63 @@ void write_fault_history_line(int fd, const FaultHistory &fault) {
     static_cast<void>(::write(fd, line, at));
 }
 
+void write_fault_back_line(int fd, const FaultBack &back) {
+    char line[160];
+    constexpr std::size_t cap = sizeof line;
+    std::size_t at = 0;
+    const auto signed_decimal = [&](std::int64_t value) {
+        if (value < 0) append(line, cap, at, "-");
+        const auto magnitude =
+            value < 0 ? static_cast<std::uint64_t>(-(value + 1)) + 1 : static_cast<std::uint64_t>(value);
+        append_decimal(line, cap, at, static_cast<unsigned long>(magnitude));
+    };
+    append(line, cap, at, "E/apkrt: fault-back ");
+    append_decimal(line, cap, at, back.number);
+    append(line, cap, at, " sig ");
+    signed_decimal(back.signal);
+    append(line, cap, at, " code ");
+    signed_decimal(back.code);
+    switch (back.how) {
+        case FaultBackHow::returned:
+            if (back.value == 0) {
+                append(line, cap, at, " returned pc same");
+            } else if (back.value > -(std::int64_t{1} << 20) && back.value < (std::int64_t{1} << 20)) {
+                append(line, cap, at, back.value > 0 ? " returned pc +" : " returned pc ");
+                signed_decimal(back.value);
+            } else {
+                append(line, cap, at, " returned pc far");
+            }
+            break;
+        case FaultBackHow::left: append(line, cap, at, " left"); break;
+        case FaultBackHow::refault:
+            append(line, cap, at, " refault ");
+            signed_decimal(back.value);
+            break;
+        case FaultBackHow::faulted_in_handler:
+            append(line, cap, at, " faulted-in-handler sig ");
+            signed_decimal(back.value);
+            break;
+        case FaultBackHow::exit_thread:
+            append(line, cap, at, " exit-thread ");
+            signed_decimal(back.value);
+            break;
+        case FaultBackHow::exit:
+            append(line, cap, at, " exit ");
+            signed_decimal(back.value);
+            break;
+        case FaultBackHow::died_in_handler:
+        case FaultBackHow::died_after_return:
+            append(line, cap, at, " died sig ");
+            signed_decimal(back.value);
+            append(line, cap, at, back.how == FaultBackHow::died_in_handler ? " in-handler" : " after-return");
+            break;
+    }
+    append(line, cap, at, " syscalls ");
+    append_decimal(line, cap, at, back.syscalls);
+    append(line, cap, at, "\n");
+    static_cast<void>(::write(fd, line, at));
+}
+
 namespace {
 
 std::atomic<std::uint64_t> abort_message_mapping{0};

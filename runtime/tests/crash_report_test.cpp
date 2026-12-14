@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <format>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -211,6 +212,48 @@ TEST(a_fault_line_names_the_signal_the_faulting_library_and_the_fault_address) {
     CHECK(fault_line(7, -6, 0, 0x100010) ==
           "E/apkrt: fault SIGBUS code -6 at libil2cpp.so+0x10, addr 0x0, to the app's handler\n");
     apkrt::crash::reset_modules();
+}
+
+// MARK: - The fault-back line (how a fault came back from the app's own handler)
+
+namespace {
+// Captures one write_fault_back_line() call through a pipe.
+std::string back_line(apkrt::crash::FaultBackHow how, std::int64_t value, std::uint32_t syscalls = 2) {
+    apkrt::crash::FaultBack back;
+    back.number = 3;
+    back.signal = 11;
+    back.code = 1;
+    back.how = how;
+    back.value = value;
+    back.syscalls = syscalls;
+    int fds[2];
+    if (::pipe(fds) != 0) return "<pipe failed>";
+    apkrt::crash::write_fault_back_line(fds[1], back);
+    ::close(fds[1]);
+    char buffer[256];
+    const ssize_t read = ::read(fds[0], buffer, sizeof buffer);
+    ::close(fds[0]);
+    return read > 0 ? std::string(buffer, static_cast<std::size_t>(read)) : std::string();
+}
+}  // namespace
+
+TEST(the_fault_back_line_says_how_a_fault_came_back_from_the_apps_handler_in_numbers_only) {
+    using How = apkrt::crash::FaultBackHow;
+    const std::string head = "E/apkrt: fault-back 3 sig 11 code 1 ";
+    CHECK(back_line(How::returned, 0) == head + "returned pc same syscalls 2\n");
+    CHECK(back_line(How::returned, 4) == head + "returned pc +4 syscalls 2\n");
+    CHECK(back_line(How::returned, -8) == head + "returned pc -8 syscalls 2\n");
+    // A pc a MiB or more away is "far": no line carries an address or a distance that would hint at one.
+    CHECK(back_line(How::returned, std::int64_t{1} << 20) == head + "returned pc far syscalls 2\n");
+    CHECK(back_line(How::returned, -(std::int64_t{1} << 20)) == head + "returned pc far syscalls 2\n");
+    CHECK(back_line(How::returned, std::numeric_limits<std::int64_t>::min()) == head + "returned pc far syscalls 2\n");
+    CHECK(back_line(How::left, 0, 0) == head + "left syscalls 0\n");
+    CHECK(back_line(How::refault, 100) == head + "refault 100 syscalls 2\n");
+    CHECK(back_line(How::faulted_in_handler, 7) == head + "faulted-in-handler sig 7 syscalls 2\n");
+    CHECK(back_line(How::exit_thread, 0) == head + "exit-thread 0 syscalls 2\n");
+    CHECK(back_line(How::exit, -1) == head + "exit -1 syscalls 2\n");
+    CHECK(back_line(How::died_in_handler, 6) == head + "died sig 6 in-handler syscalls 2\n");
+    CHECK(back_line(How::died_after_return, 11) == head + "died sig 11 after-return syscalls 2\n");
 }
 
 // MARK: - The fault-site line (a real session's guest SIGSEGV or SIGBUS in a converted library)

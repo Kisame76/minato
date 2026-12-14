@@ -1383,6 +1383,9 @@ extern "C" void *apkrt_syscall_dispatch(apkrt_syscall_frame *frame) {
     // The entry has marked the thread as in the runtime (signals.h); guest signals wait for the exit,
     // which may restart the syscall with its first argument.
     frame->x[31] = frame->x[0];
+    // A fault the app's own handler has not come back from: this call may show its way back (the fault-back line of a
+    // real session, signals.h). The frame lies on the guest's stack, just below where the call was made.
+    apkrt::signals::check_handed_fault(reinterpret_cast<std::uint64_t>(frame), frame->x[8], frame->x[0]);
     if (tracing()) trace(*frame, nullptr);
     const long result = dispatch(*frame);
     // A return the guest could later take for an address (crash_report.h's base-from): one compare, a ring slot for

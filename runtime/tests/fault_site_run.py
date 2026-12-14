@@ -49,6 +49,13 @@ libfault-site-x18.S), so the process ends with SIGSEGV at 0x1087b in libfault-si
     message quoted, its path as <path> and '"' as "'". The output is "-" in both: apk-run without a session keeps no
     output (only an app process does, syscalls.cpp), so exit_test and crash_report_test cover the output part.
     Without the flag ("null", "recover"): none.
+  - With the flag, the way back of the fault the app's own handler took, in fault-back lines of numbers only:
+    "E/apkrt: fault-back 1 sig 11 code 1 <how> syscalls <n>". "chained" and "twice" "returned pc same", then "died sig
+    11 after-return" (the load faults again, or the raised SIGSEGV arrives, right after the return); "abort" "died sig 6
+    in-handler"; "crash" "died sig 11 in-handler" (its own fault is blocked, so it ends the process); "recover"
+    "returned pc +4" and nothing for the later abort(). The engine's handler runs on its own alternate stack, so its
+    calls there count as the handler's, not as a way out. The other modes, "exception", "message" and the runs
+    without the flag: none.
 Prints "skipped: ..." while the fixture is not built.
 Usage: fault_site_run.py <fixtures-bin> <bionic-lib> <bionic-system> <apk-convert> <apk-run> <work>
 """
@@ -135,6 +142,19 @@ def history_problems(mode, line):
 
 def abort_sites(stderr):
     return [line for line in stderr.splitlines() if line.startswith("E/apkrt: abort-site ")]
+
+
+BACK_LINE = re.compile(r"^E/apkrt: fault-back 1 sig 11 code 1 (.+) syscalls \d+$")
+BACKS = {"chained": ["returned pc same", "died sig 11 after-return"], "abort": ["died sig 6 in-handler"],
+         "twice": ["returned pc same", "died sig 11 after-return"], "crash": ["died sig 11 in-handler"],
+         "recover": ["returned pc +4"]}
+
+
+def fault_back_problems(where, mode, stderr):
+    """The run's fault-back lines against BACKS (none for a mode it does not name)."""
+    lines = [line for line in stderr.splitlines() if line.startswith("E/apkrt: fault-back ")]
+    ways = [match.group(1) if (match := BACK_LINE.match(line)) else line for line in lines]
+    return [] if ways == BACKS.get(mode, []) else [f"{where}: fault-back lines {lines}, want {BACKS.get(mode, [])}"]
 
 
 def convert(apk_convert, elf, container):
@@ -304,11 +324,13 @@ def main():
         aborts = abort_sites(result.stderr)
         if len(aborts) != (1 if cause == abrt[1] else 0) or (aborts and not ABORT_LINE.match(aborts[0])):
             failures.append(f"{where}: abort-site lines {aborts}")
+        failures += fault_back_problems(where, mode, result.stderr)
     result, recorded = run("recover", True)
     if result.returncode not in abrt[0] or result.stdout.splitlines() != ["reading recover", engine, "recovered"]:
         failures.append(f"recover: exit {result.returncode}, stdout {result.stdout.splitlines()}")
     if any(line.startswith(FAULT_LINES) for line in result.stderr.splitlines()):
         failures.append("recover: a fault-site or fault-history line for a fault the handler recovered from")
+    failures += fault_back_problems("recover", "recover", result.stderr)
     # abort() from the program: its pc in the guest libc, the program among the frames, no abort message, no output
     # (no session keeps it).
     aborts = abort_sites(result.stderr)
@@ -323,12 +345,14 @@ def main():
     if result.returncode not in abrt[0] or abrt[1] not in recorded or shape is None \
             or shape.group(3) != "\"fault-site-test: 'state' broken at <path>\"" or shape.group(4) != "-":
         failures.append(f"message: exit {result.returncode}, abort-site lines {aborts}")
+    failures += fault_back_problems("message", "message", result.stderr)
     for mode in ("null", "recover"):
         result, recorded = run(mode, False)
         if any(line.startswith(FAULT_LINES) for line in result.stderr.splitlines()):
             failures.append(f"harness, {mode}: a fault-site or fault-history line without the session's flag")
         if abort_sites(result.stderr):
             failures.append(f"harness, {mode}: an abort-site line without the session's flag")
+        failures += fault_back_problems(f"harness, {mode}", "harness", result.stderr)
     result, recorded = run("null", False)
     if "signal: 11 (Segmentation fault)" not in recorded:
         failures.append(f"harness: the exit report has no cause: {recorded.splitlines()[:4]}")
@@ -338,13 +362,14 @@ def main():
                         f"{result.stderr.splitlines()[-5:]}")
     if any(line.startswith(FAULT_LINES) for line in result.stderr.splitlines()):
         failures.append("exception: a fault-site or fault-history line for an exception that was caught")
+    failures += fault_back_problems("exception", "exception", result.stderr)
     if failures:
         for failure in failures:
             print("FAIL: " + failure)
         sys.exit(1)
     print("a guest's fatal fault names its site in a real session (NULL base and x18 = 0, and under the app's own "
-          "handler however it ends) and its cause in the report; a fault a handler recovered from and a caught C++ "
-          "exception across two libraries write no line")
+          "handler however it ends) and its cause in the report, the handler's way back in numbers; a fault a handler "
+          "recovered from and a caught C++ exception across two libraries write no fault-site line")
 
 
 if __name__ == "__main__":

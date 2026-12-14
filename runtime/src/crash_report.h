@@ -416,6 +416,40 @@ struct FaultHistory {
 /// no registered module.
 void write_fault_history_line(int fd, const FaultHistory &fault);
 
+// --- The fault-back line (how a fault came back from the app's own handler) -----------------------------------------
+
+/// How a guest's fault that the runtime handed to the app's own signal handler came back (signals.cpp): the handler
+/// returned by rt_sigreturn, to the faulting pc (`value` 0) or `value` bytes from it; it left its frame without
+/// rt_sigreturn (a siglongjmp or a throw: a syscall of the thread lies outside the handler's stack); the same fault
+/// came again at the same pc right after a return to it (`value` times so far); the handler faulted itself (`value`
+/// the signal, which reached a handler again); the thread or the process ended in the handler (`value` the status);
+/// or the process died by signal `value` in the handler or right after a return to the faulting pc.
+enum class FaultBackHow : std::uint8_t {
+    returned,
+    left,
+    refault,
+    faulted_in_handler,
+    exit_thread,
+    exit,
+    died_in_handler,
+    died_after_return,
+};
+struct FaultBack {
+    std::uint32_t number = 0;    // the fault's number among those handed to a handler in the process, from 1
+    int signal = 0;
+    int code = 0;
+    FaultBackHow how = FaultBackHow::returned;
+    std::int64_t value = 0;
+    std::uint32_t syscalls = 0;  // the syscalls the handler made (since the fault's latest hand-over)
+};
+
+/// The fault-back line, ONE write() to `fd`, numbers only, never a name or an address:
+///   "E/apkrt: fault-back 1 sig 11 code 1 returned pc same syscalls 3\n"
+/// after the code: "returned pc same", "returned pc +<n>" or "returned pc -<n>" (bytes, below 1 MiB), "returned pc
+/// far", "left", "refault <n>", "faulted-in-handler sig <s>", "exit-thread <status>", "exit <status>", "died sig <s>
+/// in-handler" or "died sig <s> after-return"; "syscalls <n>" the syscalls the handler made. Async-signal-safe.
+void write_fault_back_line(int fd, const FaultBack &back);
+
 /// Notes the mapping that holds a guest's abort message: bionic's android_set_abort_message maps it, names it "abort
 /// message" with prctl (syscalls.cpp), and writes two magic words, the size and the text into it, as debuggerd reads
 /// them on Android. The first one stands, as bionic keeps only the first message. Lock-free, any thread.
