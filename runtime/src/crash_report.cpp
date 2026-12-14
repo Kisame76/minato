@@ -26,7 +26,7 @@ constexpr string_view keep_libs[] = {
     "c", "c++", "c++_shared", "camera2ndk", "cocos2d", "crashlytics", "crypto",
     "dl", "flutter", "fmod", "gdx", "godot_android", "hermes", "hwui",
     "icu", "il2cpp", "jnigraphics", "jsc", "ld-android", "linker64", "log",
-    "m", "main", "mediandk", "mono", "monosgen-2.0", "nativeloader", "nativewindow",
+    "m", "main", "mediandk", "minato-vdso", "mono", "monosgen-2.0", "nativeloader", "nativewindow",
     "openal", "python", "renpython", "sqlite", "ssl", "unity", "v8", "vulkan", "z"};
 
 // Of those, the names kept by a bare prefix: a soname that merely starts with one (e.g. "python3.11",

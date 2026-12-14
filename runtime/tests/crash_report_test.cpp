@@ -36,7 +36,8 @@ TEST(the_allow_list_is_sorted_unique_and_holds_basenames_only) {
 TEST(listed_libraries_are_kept_by_exact_name_or_a_suffix_delimiter) {
     for (const string_view name : {"libc.so", "libm.so", "libunity.so", "libil2cpp.so", "libGLESv2.so",
                                    "libgodot_android.so", "libSDL2.so", "libart.so", "libapkrt.so",
-                                   "libc++_shared.so", "libmonosgen-2.0.so", "ld-android.so", "linker64"}) {
+                                   "libc++_shared.so", "libmonosgen-2.0.so", "ld-android.so", "linker64",
+                                   "libminato-vdso.so"}) {  // [vdso]: no "app library N", nor a shift of the rest
         CHECK(kept_soname(name));
     }
 }
