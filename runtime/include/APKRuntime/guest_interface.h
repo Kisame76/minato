@@ -99,6 +99,10 @@ struct apkrt_loader {
     uint32_t walk_count;
     uint32_t walk_at;
     uint32_t walk_state;
+    /// linker64's _r_debug, a struct r_debug of <link.h>, in ld-android.so: the runtime points DT_DEBUG at it and keeps
+    /// its link_map list (the program, linker64, then the libraries in load order), as linker64 keeps it for debuggers
+    /// and for code that walks the list. r_brk is ld-android.so's rtld_db_dlactivity, which the runtime does not call.
+    void *debug;
 };
 #define APKRT_LOADER "apkrt_loader"
 #define APKRT_WALK_IN_CALLBACK 0  // the callback of object walk_at has not returned (yet)

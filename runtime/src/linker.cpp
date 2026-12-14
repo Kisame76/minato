@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <format>
 #include <set>
@@ -38,6 +39,8 @@ constexpr std::int64_t dt_pltrel = 20;
 constexpr std::int64_t dt_jmprel = 23;
 constexpr std::int64_t dt_init_array = 25;
 constexpr std::int64_t dt_init_arraysz = 27;
+constexpr std::int64_t dt_debug = 21;
+constexpr std::uint32_t pf_w = 2;
 constexpr std::int64_t dt_flags = 30;
 constexpr std::int64_t dt_preinit_array = 32;
 constexpr std::int64_t dt_preinit_arraysz = 33;
@@ -282,6 +285,7 @@ Dynamic read_dynamic(const loader::Image &image) {
         if (headers[index].type == pt_dynamic) segment = &headers[index];
     }
     if (segment == nullptr) return dynamic;
+    dynamic.address = segment->vaddr;
 
     std::vector<std::uint64_t> needed;
     std::uint64_t soname = ~std::uint64_t{0}, strtab = 0, symtab = 0, hash = 0, gnu_hash = 0;
@@ -323,6 +327,12 @@ Dynamic read_dynamic(const loader::Image &image) {
             case dt_preinit_array: preinit_array = value; break;
             case dt_preinit_arraysz: preinit_array_size = value; break;
             case dt_symbolic: dynamic.symbolic = true; break;
+            case dt_debug:
+                // linker64 points it at _r_debug only when the dynamic table is writable (soinfo::prelink_image).
+                if ((segment->flags & pf_w) != 0) {
+                    dynamic.debug = segment->vaddr + index * sizeof(DynamicEntry) + offsetof(DynamicEntry, value);
+                }
+                break;
             case dt_versym: versym = value; break;
             case dt_verdef: verdef = value; break;
             case dt_verdefnum: verdef_count = value; break;

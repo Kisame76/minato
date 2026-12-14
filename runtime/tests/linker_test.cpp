@@ -147,6 +147,21 @@ TEST(the_dynamic_section_names_libraries_tables_and_constructors) {
     CHECK(library->object.dynamic.symbols != nullptr && library->object.dynamic.strings != nullptr);
 }
 
+TEST(the_programs_writable_dt_debug_entry_is_found_where_linker64_points_it_at_r_debug) {
+    const auto program = map_elf("raw-dyn", "raw-dyn");
+    const auto library = map_elf("libraw-dyn.so", "libraw-dyn.so");
+    const auto &dynamic = program->object.dynamic;
+    CHECK(dynamic.address != 0 && library->object.dynamic.address != 0);
+    // The value of a DT_DEBUG entry of the program's dynamic table, which the static linker leaves 0.
+    CHECK(dynamic.debug > dynamic.address);
+    CHECK((dynamic.debug - dynamic.address) % 16 == 8);
+    const auto bias = program->object.image.bias;
+    CHECK(*reinterpret_cast<const std::int64_t *>(bias + dynamic.debug - 8) == 21);
+    CHECK(*reinterpret_cast<const std::uint64_t *>(bias + dynamic.debug) == 0);
+    // A library has none.
+    CHECK(library->object.dynamic.debug == 0);
+}
+
 TEST(symbols_are_found_through_the_gnu_hash_table) {
     check_lookup_matches_a_plain_scan(*map_elf("libraw-dyn.so", "libraw-dyn.so"));
     check_lookup_matches_a_plain_scan(*map_elf("raw-dyn", "raw-dyn"));  // raw_dyn_print is undefined there

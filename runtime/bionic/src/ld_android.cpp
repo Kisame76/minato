@@ -26,6 +26,13 @@
 
 extern "C" {
 
+void rtld_db_dlactivity();
+
+// linker64's head of the debuggers' list of loaded objects (linker_gdb_support.cpp), local as there: the runtime
+// points the program's DT_DEBUG at it and keeps its link_map list (apkrt_loader.debug).
+__attribute__((visibility("hidden"))) r_debug _r_debug = {
+    1, nullptr, reinterpret_cast<uintptr_t>(&rtld_db_dlactivity), r_debug::RT_CONSISTENT, 0};
+
 // What linker64 reports for a program without an app around it: __ANDROID_API__ of the platform
 // build, __ANDROID_API_FUTURE__. An app's runtime sets the app's target SDK (M4).
 __attribute__((visibility("default"))) apkrt_loader apkrt_loader = {
@@ -46,6 +53,7 @@ __attribute__((visibility("default"))) apkrt_loader apkrt_loader = {
     .walk_count = 0,
     .walk_at = 0,
     .walk_state = APKRT_WALK_ALL,
+    .debug = &_r_debug,
 };
 
 namespace {

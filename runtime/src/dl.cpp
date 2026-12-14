@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -47,6 +48,30 @@ constexpr std::uint32_t pt_load = 1;
 constexpr unsigned stt_tls = 6;
 constexpr std::size_t max_objects = 1024;
 constexpr int linux_enoent = 2;
+
+// <link.h>'s link_map and r_debug as bionic lays them out on arm64: linker64's list of loaded objects for debuggers,
+// which a program reaches through its DT_DEBUG.
+struct GuestLinkMap {
+    std::uint64_t l_addr;  // the load bias
+    const char *l_name;    // linker64's realpath
+    const void *l_ld;      // the dynamic section
+    GuestLinkMap *l_next;
+    GuestLinkMap *l_prev;
+};
+struct GuestRDebug {
+    std::int32_t r_version;
+    GuestLinkMap *r_map;
+    std::uint64_t r_brk;
+    std::int32_t r_state;  // RT_CONSISTENT 0, RT_ADD 1
+    std::uint64_t r_ldbase;
+};
+static_assert(sizeof(GuestLinkMap) == 40 && offsetof(GuestLinkMap, l_prev) == 32);
+static_assert(sizeof(GuestRDebug) == 40 && offsetof(GuestRDebug, r_state) == 24 &&
+              offsetof(GuestRDebug, r_ldbase) == 32);
+constexpr std::int32_t rt_consistent = 0;
+constexpr std::int32_t rt_add = 1;
+// ld-android.so's realpath in the list: linker64's, the program's PT_INTERP (linker_main: solinker->set_realpath).
+constexpr char linker_path[] = "/system/bin/linker64";
 
 // Where linker64 looks for a library by name after LD_LIBRARY_PATH, for a program in
 // /data/local/tmp: the default namespace of linkerconfig's [unrestricted] section (Android 15).
@@ -161,6 +186,10 @@ struct State {
     apkrt_loader *loader = nullptr;
     std::uint64_t interpreter_base = 0;  // ld-android.so's bias, 0 without it
     apkrt_object entries[max_objects] = {};  // what dl_iterate_phdr lists
+    // ld-android.so's _r_debug and its list, one node per entry, linked in linker64's order (add_to_debug_list).
+    GuestRDebug *debug = nullptr;
+    GuestLinkMap links[max_objects] = {};
+    GuestLinkMap *debug_tail = nullptr;
     std::size_t listed = 0;
     int argc = 0;
     char **argv = nullptr;
@@ -787,6 +816,35 @@ apkrt_object &entry_for(State &state, Library &library, std::size_t index) {
     return entry;
 }
 
+/// What linker64 does for a debugger with each object it loads: points the object's DT_DEBUG at _r_debug when its
+/// dynamic table is writable (soinfo::prelink_image), and appends the object's link_map, entry `index`'s, to the list
+/// (insert_link_map_into_debug_map) between RT_ADD and RT_CONSISTENT. A reader walks the list without a lock: the
+/// node is complete before the link to it is stored.
+void add_to_debug_list(State &state, std::size_t index, const Object &object) {
+    if (state.debug == nullptr) return;
+    const auto &image = object.image;
+    const auto &dynamic = object.dynamic;
+    if (dynamic.debug != 0 && loader::writable_part(image).contains(dynamic.debug, sizeof(std::uint64_t))) {
+        *reinterpret_cast<std::uint64_t *>(image.bias + dynamic.debug) = reinterpret_cast<std::uint64_t>(state.debug);
+    }
+    auto &map = state.links[index];
+    map = GuestLinkMap{
+        .l_addr = state.entries[index].bias,
+        .l_name = image.bias == state.interpreter_base ? linker_path : state.entries[index].name,
+        .l_ld = dynamic.address == 0 ? nullptr : reinterpret_cast<const void *>(image.bias + dynamic.address),
+        .l_next = nullptr,
+        .l_prev = state.debug_tail,
+    };
+    __atomic_store_n(&state.debug->r_state, rt_add, __ATOMIC_RELAXED);
+    if (state.debug_tail == nullptr) {
+        __atomic_store_n(&state.debug->r_map, &map, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&state.debug_tail->l_next, &map, __ATOMIC_RELEASE);
+    }
+    state.debug_tail = &map;
+    __atomic_store_n(&state.debug->r_state, rt_consistent, __ATOMIC_RELEASE);
+}
+
 void list(State &state, std::size_t count) {
     state.listed = count;
     if (state.loader != nullptr) __atomic_store_n(&state.loader->object_count, count, __ATOMIC_RELEASE);
@@ -991,6 +1049,7 @@ void *guest_dlopen(const char *name, int flags, const void *caller, int *error_n
 
         // Dynamic TLS for the new ones that have a TLS segment (register_soinfo_tls).
         auto index = state.listed;
+        const auto first = index;
         for (auto *library : added) {
             auto &entry = entry_for(state, *library, index++);
             library->object.static_tls = false;
@@ -1008,6 +1067,7 @@ void *guest_dlopen(const char *name, int flags, const void *caller, int *error_n
             // The local group root's target SDK version, which soinfo::get_target_sdk_version gives each of them.
             library->target_sdk = target_sdk_version(state);
         }
+        for (std::size_t at = 0; at < added.size(); ++at) add_to_debug_list(state, first + at, added[at]->object);
         list(state, index);
         std::vector<const Object *> objects;
         for (auto *library : added) objects.push_back(&library->object);
@@ -1652,7 +1712,21 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
                 if (symbol->size >= offsetof(apkrt_loader, walk_state) + sizeof loader.walk_state) {
                     crash::note_loader(&loader);
                 }
+                if (symbol->size >= offsetof(apkrt_loader, debug) + sizeof loader.debug) {
+                    state.debug = static_cast<GuestRDebug *>(loader.debug);
+                }
             }
+        }
+        // The debug list as linker64 starts it (linker_main): the program, then linker64, then the libraries in load
+        // order.
+        std::size_t interpreter = 0;
+        for (std::size_t index = 1; index < added.size(); ++index) {
+            if (added[index]->object.image.bias == state.interpreter_base) interpreter = index;
+        }
+        if (!added.empty()) add_to_debug_list(state, 0, added[0]->object);
+        if (interpreter != 0) add_to_debug_list(state, interpreter, added[interpreter]->object);
+        for (std::size_t index = 1; index < added.size(); ++index) {
+            if (index != interpreter) add_to_debug_list(state, index, added[index]->object);
         }
     } catch (const std::exception &failure) {
         fail(failure.what());
