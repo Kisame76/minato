@@ -4,6 +4,7 @@
 // futex have files of their own (sys_*.cpp, syscalls.h). At the end of each syscall, guest signals that
 // became deliverable are delivered (signals.h). Everything unknown answers -ENOSYS and is reported
 // once on stderr, so the gaps show up while programs are brought up.
+#include "APKRuntime/apkrt.h"
 #include "APKRuntime/guest_interface.h"
 #include "audio.h"
 #include "channels.h"
@@ -1296,9 +1297,28 @@ std::size_t copy_guest_string(std::uint64_t address, char *out, std::size_t size
     return length;
 }
 
+/// What process_vm_readv's call adds to its class (crash_report.h CallDetail): whether it read its own process, how
+/// many remote ranges it gave and where the first one points. x[31] holds the pid as the call got it.
+apkrt::crash::CallDetail memory_read_detail(const apkrt_syscall_frame &frame) {
+    apkrt::crash::CallDetail detail;
+    detail.remote_self = static_cast<int>(frame.x[31]) == ::getpid();
+    detail.remote_ranges = static_cast<std::uint16_t>(std::min<std::uint64_t>(frame.x[4], 0xffff));
+    std::uint64_t first[2] = {};  // the first remote iovec: base and length
+    vm_size_t read = 0;
+    if (detail.remote_self && frame.x[4] != 0 &&
+        ::vm_read_overwrite(::mach_task_self(), static_cast<vm_address_t>(frame.x[3]), sizeof first,
+                            reinterpret_cast<vm_address_t>(first), &read) == KERN_SUCCESS &&
+        read == sizeof first) {
+        const auto thread_pointer = reinterpret_cast<std::uint64_t>(apkrt_get_guest_tls());
+        detail.target = apkrt::crash::classify_address(first[0], thread_pointer);
+    }
+    return detail;
+}
+
 /// Records the call in the calling guest thread's history: its number, its result and the class of its path or
 /// descriptor (an openat's new number keeps its path's class), and counts what it did with a loaded library's file or
-/// an APK: opened, read or mapped it. Not the runtime's own syscalls (crash_report.h first_runtime_syscall).
+/// an APK: opened, read or mapped it. Not the runtime's own syscalls (crash_report.h first_runtime_syscall). A
+/// process_vm_readv adds its target, a write or writev to fd 2 its shape (crash_report.h CallDetail).
 void note_history(const apkrt_syscall_frame &frame, long result) {
     const std::uint64_t number = frame.x[8];
     if (number >= apkrt::crash::first_runtime_syscall) return;
@@ -1340,7 +1360,13 @@ void note_history(const apkrt_syscall_frame &frame, long result) {
             }
         }
     }
-    apkrt::crash::record_syscall(thread->history, number, result, file);
+    apkrt::crash::CallDetail detail;
+    if (number == nr::process_vm_readv) {
+        detail = memory_read_detail(frame);
+    } else if ((number == nr::write || number == nr::writev) && static_cast<std::int32_t>(frame.x[31]) == 2) {
+        detail.stderr_write = apkrt::crash::classify_stderr_write(number == nr::writev, frame.x[1], frame.x[2]);
+    }
+    apkrt::crash::record_syscall(thread->history, number, result, file, detail);
 }
 
 }  // namespace

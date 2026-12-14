@@ -219,26 +219,95 @@ void write_fault_site_line(int fd, const FaultSite &site);
 /// /data/user, /data/user_de, /storage, /sdcard); another absolute path; a relative one.
 enum class FileClass : std::uint8_t { none, proc, sys, dev, lib, apk, code, data, other, relative };
 
+/// The form of a path that names a loaded library, as Android's forms go: its bare name ("libfoo.so"), a system
+/// library folder's (/system/lib64, /system_ext, /vendor, /product, /odm), an APEX's (/apex/...), an app's extracted
+/// libraries below /data/app (".../lib/arm64/libfoo.so"), one inside an APK (".../base.apk!/lib/arm64-v8a/libfoo.so",
+/// a library the app keeps uncompressed), or another.
+enum class LibraryForm : std::uint8_t { none, bare, system, apex, app, apk, other };
+
+/// `path`'s form (LibraryForm::none for an empty one).
+LibraryForm library_form(std::string_view path);
+
+/// Notes the name the guest sees for the registered module whose bias is `bias` (dl.cpp: the name dl_iterate_phdr,
+/// dladdr and /proc/self/maps give, linker64's realpath), so that classify_path tells whether a path an app uses for
+/// the library is that very name. Keeps its hash and form only, never the text. The last call for a module stands.
+/// Lock-free; one writer, the loader under its lock.
+void name_module(std::uint64_t bias, std::string_view shown);
+
 /// A path's class, with the registered module's index + 1 for `lib` and, for `proc`, the path below "/proc/" masked:
 /// lowercase letters, '_', '.', '-' and '/' as they are, a run of digits as "N", any other byte as '?', at most 18
-/// bytes ("self/maps", "N/task/N/stat").
+/// bytes ("self/maps", "N/task/N/stat"). For `lib`, the path's form, the form of the name the guest sees for the
+/// module (name_module; none before it is named) and whether the path is that name byte for byte.
 struct PathClass {
     FileClass file = FileClass::none;
     std::uint16_t module = 0;
     char entry[19] = {};
+    LibraryForm form = LibraryForm::none;
+    LibraryForm shown_form = LibraryForm::none;
+    bool shown = false;
 };
 
 /// `path`'s class (at most its first 4096 bytes). Reads the module registry without a lock.
 PathClass classify_path(std::string_view path);
 
-/// One syscall of a thread, as the fault-history line shows it: its number, its result, and the class of the path or
-/// descriptor it used (FileClass::none for neither).
+/// What a remote range of process_vm_readv points at: a registered module (index + 1, and the address's guest vaddr
+/// in it), the guest's main stack or the calling thread's, other mapped memory (a heap's, a file's), or nothing
+/// mapped.
+enum class MemoryClass : std::uint8_t { none, lib, stack, mapped, unmapped };
+struct MemoryTarget {
+    MemoryClass kind = MemoryClass::none;
+    std::uint16_t module = 0;
+    std::uint64_t offset = 0;
+};
+
+/// `address`'s target, the calling guest thread's stack found from `thread_pointer` (guest_thread_stack; 0 for none).
+/// Reads the registry without a lock and asks the kernel whether the address is mapped (mach_vm_region).
+MemoryTarget classify_address(std::uint64_t address, std::uint64_t thread_pointer);
+
+/// A write to stderr by its shape: bionic's async-safe log falls back to writev(2, {tag, ": ", msg, "\n"}, 4) when
+/// logd's socket does not connect ("log"), async_safe_fatal writes writev(2, {msg, "\n"}, 2) before that ("fatal");
+/// any other write or writev to fd 2 is "raw". `tag` is the number of the first bionic_log_formats.h entry with the
+/// write's tag (0 for another tag or none), `format` the number of the bionic format the message matches (0 for none):
+/// the text itself is never kept.
+enum class StderrShape : std::uint8_t { none, log, fatal, raw };
+struct StderrWrite {
+    StderrShape shape = StderrShape::none;
+    std::uint16_t tag = 0;
+    std::uint16_t format = 0;
+};
+
+/// The shape, tag and format of a write (`vectored` false: write(2, buffer, count)) or writev (`vectored` true:
+/// writev(2, iov, count)) of the guest to fd 2, reading its vectors and texts with vm_read_overwrite (no fault).
+StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint64_t count);
+
+/// The number of the bionic format `message` matches (bionic_log_formats.h, index + 1), 0 for none: each literal
+/// piece of the format in order, the first at the message's start and the last at its end, the conversions matching
+/// anything; of several, the one with the most literal bytes, and a format without any never matches. `shape` log
+/// looks at log formats of `tag` or of any tag, fatal at fatal formats. A fatal's log write (tag "libc") matches its
+/// fatal format too.
+std::uint16_t bionic_format_of(StderrShape shape, std::string_view tag, std::string_view message);
+
+/// What a call adds to its class in the ring: for process_vm_readv, whether it read its own process, how many remote
+/// ranges it gave and where the first one points; for a write or writev to fd 2, its shape (StderrWrite).
+struct CallDetail {
+    bool remote_self = false;
+    std::uint16_t remote_ranges = 0;
+    MemoryTarget target;
+    StderrWrite stderr_write;
+};
+
+/// One syscall of a thread, as the fault-history line shows it: its number, its result, the class of the path or
+/// descriptor it used (FileClass::none for neither) and what CallDetail adds.
 struct SyscallEvent {
     std::int64_t result = 0;
     std::uint16_t number = 0;
     std::uint16_t module = 0;
     FileClass file = FileClass::none;
     char entry[19] = {};
+    LibraryForm form = LibraryForm::none;
+    LibraryForm shown_form = LibraryForm::none;
+    bool shown = false;
+    CallDetail detail;
 };
 
 /// A thread's last syscalls, a ring the thread writes at each syscall's end in a real session (record_syscall) and its
@@ -259,7 +328,8 @@ inline constexpr std::uint64_t first_runtime_syscall = 4096;
 
 /// Records a syscall in `history`, the calling thread's own; no lock, no allocation. Not one of the runtime's own
 /// (first_runtime_syscall and up): those are left out.
-void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file);
+void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file,
+                    const CallDetail &detail = {});
 
 /// Whether syscalls are recorded (a real session's flag, as the fault-site line's), and setting it.
 bool history_enabled();
@@ -306,7 +376,14 @@ struct FaultHistory {
 /// last syscalls before the fault, oldest first, at most history_shown, each "<number>[@<class>]=<result>": the class
 /// of its path or descriptor ("proc/<entry>" for a path under /proc, "proc" for a descriptor of one, "sys", "dev",
 /// "lib-fault" for the faulting library's file, "lib-<role>" for another library's, "apk", "code", "data", "other",
-/// "rel"), the result "e<errno>" for an error, decimal up to 65535, else "0x<hex>". " after <n>" follows <upto> when
+/// "rel"), the result "e<errno>" for an error, decimal up to 65535, else "0x<hex>". A library's path adds its form and
+/// whether it is the name the guest sees for it: "lib-other/bare/shown-app" (the bare name, where Minato shows an
+/// /data/app path), "lib-other/app/shown" (that very name); forms "bare", "system", "apex", "app", "apk", "other",
+/// "shown-none" before the module is named. process_vm_readv: "vm-self/<target>" or "vm-other" (another pid), the
+/// target of its first remote range "lib-fault+0x<vaddr>", "lib-<role>+0x<vaddr>", "stack", "mapped", "unmapped" or
+/// "-" (none read), then "/x<n>" for n remote ranges past one. A write or writev to fd 2: "stderr/log/<tag>/f<n>",
+/// "stderr/fatal/f<n>" or "stderr/raw", the tag one of bionic's ("libc") or "tag?", f<n> bionic_log_formats.h's entry
+/// n, "f?" for none. " after <n>" follows <upto> when
 /// the thread made n more syscalls before the line (a held fault's handler); "recent -" without a history. Resolves
 /// the library over the lock-free registry; no allocation, no lock: async-signal-safe. Nothing is written for a pc in
 /// no registered module.

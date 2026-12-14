@@ -76,11 +76,13 @@ GUEST_LIBC = re.compile(r"^libc(-bigregions)?\.so\+0x[0-9a-f]+$")
 HISTORY = re.compile(r"^E/apkrt: fault-history lib (\S+) sites (-|x18 (\d+) tp (\d+)/(\d+) svc (\d+) hooks (\d+) "
                      r"branch-words (\d+|unknown)) lib-file open (\d+) read (\d+)/(\d+) map (\d+) apk open (\d+) "
                      r"read (\d+)/(\d+) map (\d+) recent (?:-|(\d+)/(\d+)(?: after (\d+))?:(.*))$")
-EVENT = re.compile(r"^\d+(?:@[A-Za-z0-9/_.?-]+)?=(?:e\d+|\d+|0x[0-9a-f]+)$")
+EVENT = re.compile(r"^\d+(?:@[A-Za-z0-9/_.?+-]+)?=(?:e\d+|\d+|0x[0-9a-f]+)$")
 # "history"'s calls (libfault-site.c fault_site_touch_files), the last of the thread's before its fault: /proc/self/maps
-# opened, read and closed, a /dev file that is not there, the library's own file opened, read, mapped, unmapped and
-# closed, the APK opened, written, read at an offset, mapped, unmapped, closed and removed, then getppid.
-TOUCHED = [r"56@proc/self/maps=\d+", r"63@proc=64", r"57=0", r"56@dev=e2", r"56@lib-fault=\d+", r"63@lib-fault=64",
+# opened, read and closed, a /dev file that is not there, the library's own file opened (through a copy's path: form
+# "other", not the name the guest sees for it), read, mapped, unmapped and closed, the APK opened, written, read at an
+# offset, mapped, unmapped, closed and removed, then getppid.
+TOUCHED = [r"56@proc/self/maps=\d+", r"63@proc=64", r"57=0", r"56@dev=e2", r"56@lib-fault/other/shown-[a-z]+=\d+",
+           r"63@lib-fault=64",
            r"222@lib-fault=0x[0-9a-f]+", r"215=0", r"57=0", r"56@apk=\d+", r"64@apk=64", r"67@apk=16",
            r"222@apk=0x[0-9a-f]+", r"215=0", r"57=0", r"35@apk=0", r"173=(?:\d+|0x[0-9a-f]+)"]
 HELD = ("abort", "twice", "crash")

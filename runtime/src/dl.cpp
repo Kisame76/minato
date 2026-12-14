@@ -539,6 +539,8 @@ Library &load_library(State &state, std::string_view name, Found found, Namespac
     auto &library = state.libraries.emplace_back();
     library.object = Object{.name = std::string(base_name(name)), .image = image, .dynamic = linker::read_dynamic(image),
                             .path = std::move(found.path)};
+    // The fault history tells a path an app opens for the library from this name (crash_report.h name_module).
+    crash::name_module(image.bias, library.object.shown_name());
     library.container = std::move(found.container);
     library.ns = &space;
     add_to(space, library);
@@ -1430,6 +1432,7 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
         auto &program = state.libraries.emplace_back();
         program.object = Object{.name = container.stem().string(), .image = image,
                                 .dynamic = linker::read_dynamic(image), .path = path};
+        crash::name_module(image.bias, program.object.shown_name());
         program.container = container;
         // In its namespace, and in every other one, as linker64 adds somain to all of them.
         program.ns = &namespace_of_program(state, path);

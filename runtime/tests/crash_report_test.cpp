@@ -2,10 +2,13 @@
 // list never appears by name), and its matching rule (exact, '_'/'-'/'.' suffix, bare prefix for a few).
 #include "crash_report.h"
 
+#include "bionic_log_formats.h"
 #include "check.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <format>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -705,7 +708,8 @@ TEST(the_history_line_lists_the_last_calls_with_their_classes_and_what_the_proce
     const std::string line = history_line(fault);
     CHECK(line == "E/apkrt: fault-history lib other sites x18 2 tp 1/0 svc 3 hooks 0 branch-words 7 lib-file open 1 "
                   "read 1/64 map 1 apk open 1 read 0/0 map 0 recent 8/8: 56@proc/self/maps=3 63@proc=64 56@dev=e2 "
-                  "56@lib-fault=5 222@lib-fault=0x7000000000 79@lib-IL2CPP=0 56@apk=6 173=4242\n");
+                  "56@lib-fault/app/shown-none=5 222@lib-fault=0x7000000000 79@lib-IL2CPP/app/shown-none=0 56@apk=6 "
+                  "173=4242\n");
     CHECK(line.find("MyGame") == std::string::npos);
     // Without the container's counts or its runs, and without a history.
     fault.sites_known = false;
@@ -776,6 +780,157 @@ TEST(the_runtimes_own_syscalls_never_push_the_threads_calls_out_of_its_history) 
     const std::string line = history_line(fault);
     CHECK(line.ends_with(" recent 4/4: 56=3 63=64 4095=0 57=0\n"));
     CHECK(line.find("0x10abb09d8") == std::string::npos);
+    apkrt::crash::reset_modules();
+}
+
+// MARK: - What a call adds to its class: a library path's form, a memory read's target, stderr's bionic format
+
+namespace {
+
+// The number of bionic_log_formats.h's entry with `format` (the test's own lookup, by text).
+std::uint16_t format_numbered(string_view format) {
+    std::uint16_t number = 0;
+    for (const auto &entry : apkrt::crash::bionic_log_formats) {
+        ++number;
+        if (format == entry.format) return number;
+    }
+    return 0;
+}
+
+struct Iovec {
+    const void *base;
+    std::size_t length;
+};
+
+}  // namespace
+
+TEST(a_library_path_shows_its_form_and_whether_it_is_the_name_the_guest_sees) {
+    register_two();
+    using apkrt::crash::classify_path;
+    using apkrt::crash::LibraryForm;
+    const std::string shown = "/data/app/~~a/com.example-b/lib/arm64/libMyGame.so";
+    // Before dl.cpp names the module: the form only.
+    const auto early = classify_path(shown);
+    CHECK(early.file == FileClass::lib && early.module == 2 && early.form == LibraryForm::app);
+    CHECK(early.shown_form == LibraryForm::none && !early.shown);
+    apkrt::crash::name_module(0x300000, shown);
+    const auto same = classify_path(shown);
+    CHECK(same.form == LibraryForm::app && same.shown_form == LibraryForm::app && same.shown);
+    const auto bare = classify_path("libMyGame.so");
+    CHECK(bare.module == 2 && bare.form == LibraryForm::bare && bare.shown_form == LibraryForm::app && !bare.shown);
+    CHECK(classify_path("/data/app/~~a/com.example-b/base.apk!/lib/arm64-v8a/libMyGame.so").form == LibraryForm::apk);
+    CHECK(classify_path("/data/app/~~a/com.example-b/lib/arm/libMyGame.so").form == LibraryForm::other);
+    CHECK(classify_path("/system/lib64/libMyGame.so").form == LibraryForm::system);
+    CHECK(classify_path("/vendor/lib64/libMyGame.so").form == LibraryForm::system);
+    CHECK(classify_path("/apex/com.android.runtime/lib64/bionic/libMyGame.so").form == LibraryForm::apex);
+    CHECK(classify_path("/data/data/com.example/files/libMyGame.so").form == LibraryForm::other);
+    CHECK(classify_path("./libMyGame.so").form == LibraryForm::other);
+    // A path one byte off is not the name; a module that is not named stays "none".
+    CHECK(!classify_path(shown + "x").shown);
+    CHECK(classify_path("/system/lib64/libil2cpp.so").shown_form == LibraryForm::none);
+    // Naming another bias names nothing.
+    apkrt::crash::name_module(0x999000, "/system/lib64/libil2cpp.so");
+    CHECK(classify_path("/system/lib64/libil2cpp.so").shown_form == LibraryForm::none);
+    // Registering anew forgets the name.
+    register_two();
+    CHECK(classify_path(shown).shown_form == LibraryForm::none);
+    // Non-library classes carry no form.
+    CHECK(classify_path("/proc/self/maps").form == LibraryForm::none);
+    apkrt::crash::reset_modules();
+}
+
+TEST(a_memory_read_target_is_a_module_with_its_vaddr_a_stack_other_mapped_memory_or_nothing) {
+    register_two();
+    using apkrt::crash::classify_address;
+    using apkrt::crash::MemoryClass;
+    const auto in_module = classify_address(0x300040, 0);
+    CHECK(in_module.kind == MemoryClass::lib && in_module.module == 2 && in_module.offset == 0x40);
+    // An address far above any mapping (2^49).
+    CHECK(classify_address(0x2'2483'5fa1'e650, 0).kind == MemoryClass::unmapped);
+    void *heap = std::malloc(64);
+    CHECK(classify_address(reinterpret_cast<std::uint64_t>(heap), 0).kind == MemoryClass::mapped);
+    std::free(heap);
+    char stack[256];
+    const auto low = reinterpret_cast<std::uint64_t>(stack);
+    apkrt::crash::note_main_stack(low + 64, low + 192, 64);  // the guard counts
+    CHECK(classify_address(low, 0).kind == MemoryClass::stack);
+    CHECK(classify_address(low + 191, 0).kind == MemoryClass::stack);
+    CHECK(classify_address(low + 192, 0).kind == MemoryClass::mapped);
+    apkrt::crash::note_main_stack(0, 0, 0);
+    apkrt::crash::reset_modules();
+}
+
+TEST(a_stderr_write_is_named_by_its_bionic_format_and_tag_never_by_its_text) {
+    using apkrt::crash::classify_stderr_write;
+    using apkrt::crash::StderrShape;
+    const auto writev = [](std::initializer_list<string_view> pieces) {
+        static Iovec vectors[8];
+        std::size_t count = 0;
+        for (const string_view piece : pieces) vectors[count++] = {piece.data(), piece.size()};
+        return classify_stderr_write(true, reinterpret_cast<std::uint64_t>(vectors), count);
+    };
+    const std::uint16_t access = format_numbered("Access denied finding property \"%s\"");
+    const std::uint16_t fortify = format_numbered("FORTIFY: %s: prevented %zu-byte %s %zu-byte buffer");
+    CHECK(access != 0 && fortify != 0);
+    // async_safe_format_log when logd does not connect: {tag, ": ", msg, "\n"}.
+    const auto log = writev({"libc", ": ", "Access denied finding property \"ro.vendor.secret\"", "\n"});
+    CHECK(log.shape == StderrShape::log && log.format == access);
+    CHECK(log.tag != 0 && string_view(apkrt::crash::bionic_log_formats[log.tag - 1].tag) == "libc");
+    // async_safe_fatal: {msg, "\n"} first, then the log write with tag "libc".
+    const auto fatal = writev({"FORTIFY: memcpy: prevented 8-byte write into 4-byte buffer", "\n"});
+    CHECK(fatal.shape == StderrShape::fatal && fatal.format == fortify);
+    CHECK(writev({"libc", ": ", "FORTIFY: memcpy: prevented 8-byte write into 4-byte buffer", "\n"}).format == fortify);
+    // An app's own tag and text: shape and nothing else; a format that is only a conversion never matches.
+    const auto own = writev({"MyGame", ": ", "level 3 loaded", "\n"});
+    CHECK(own.shape == StderrShape::log && own.tag == 0 && own.format == 0);
+    // A bionic text one byte off at its end, another shape, a plain write: no format.
+    CHECK(writev({"libc", ": ", "Access denied finding property \"x\"!", "\n"}).format == 0);
+    CHECK(writev({"libc", ": ", "Access denied finding property \"x\"", "\r\n"}).shape == StderrShape::raw);
+    CHECK(writev({"libc", ";", "Access denied finding property \"x\"", "\n"}).shape == StderrShape::raw);
+    CHECK(writev({"a", "b", "\n"}).shape == StderrShape::raw);
+    const char text[] = "hello\n";
+    CHECK(classify_stderr_write(false, reinterpret_cast<std::uint64_t>(text), 6).shape == StderrShape::raw);
+    CHECK(classify_stderr_write(true, 0x8, 4).shape == StderrShape::raw);  // vectors not mapped: no fault
+    // A conversion may stand for nothing.
+    CHECK(apkrt::crash::bionic_format_of(StderrShape::log, "libc", "Access denied finding property \"\"") == access);
+}
+
+TEST(the_history_line_shows_a_paths_form_a_memory_reads_target_and_a_stderr_writes_format) {
+    register_two();
+    apkrt::crash::reset_file_use();
+    apkrt::crash::name_module(0x300000, "/data/app/~~a/com.example-b/lib/arm64/libMyGame.so");
+    using apkrt::crash::CallDetail;
+    using apkrt::crash::classify_path;
+    using apkrt::crash::MemoryClass;
+    using apkrt::crash::record_syscall;
+    using apkrt::crash::StderrShape;
+    apkrt::crash::SyscallHistory history;
+    record_syscall(history, 56, -2, classify_path("libMyGame.so"));
+    record_syscall(history, 48, 0, classify_path("/data/app/~~a/com.example-b/lib/arm64/libMyGame.so"));
+    CallDetail header{.remote_self = true, .remote_ranges = 1, .target = {MemoryClass::lib, 2, 0x40}};
+    record_syscall(history, 270, 56, {}, header);
+    CallDetail others{.remote_self = true, .remote_ranges = 3, .target = {MemoryClass::lib, 1, 0x1000}};
+    record_syscall(history, 270, 12, {}, others);
+    record_syscall(history, 270, 4, {}, {.remote_self = true, .remote_ranges = 1, .target = {MemoryClass::unmapped}});
+    record_syscall(history, 270, -3, {}, {.remote_self = false, .remote_ranges = 1});
+    record_syscall(history, 270, -22, {}, {.remote_self = true});
+    const std::uint16_t access = format_numbered("Access denied finding property \"%s\"");
+    record_syscall(history, 66, 92, {}, {.stderr_write = {StderrShape::log, 1, access}});
+    record_syscall(history, 66, 40, {}, {.stderr_write = {StderrShape::log, 0, 0}});
+    record_syscall(history, 66, 60, {}, {.stderr_write = {StderrShape::fatal, 0, 7}});
+    record_syscall(history, 64, 6, {}, {.stderr_write = {StderrShape::raw}});
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x300040;
+    fault.history = &history;
+    fault.upto = history.count;
+    const std::string line = history_line(fault);
+    const std::string libc_tag = apkrt::crash::bionic_log_formats[0].tag != nullptr
+                                     ? apkrt::crash::bionic_log_formats[0].tag : "tag?";
+    CHECK(line.ends_with(std::format(
+        " recent 11/11: 56@lib-fault/bare/shown-app=e2 48@lib-fault/app/shown=0 270@vm-self/lib-fault+0x40=56 "
+        "270@vm-self/lib-IL2CPP+0x1000/x3=12 270@vm-self/unmapped=4 270@vm-other=e3 270@vm-self/-=e22 "
+        "66@stderr/log/{}/f{}=92 66@stderr/log/tag?/f?=40 66@stderr/fatal/f7=60 64@stderr/raw=6\n", libc_tag, access)));
+    CHECK(line.find("MyGame") == std::string::npos);
     apkrt::crash::reset_modules();
 }
 

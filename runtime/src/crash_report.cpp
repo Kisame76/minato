@@ -1,5 +1,7 @@
 #include "crash_report.h"
 
+#include "bionic_log_formats.h"
+
 #include <atomic>
 #include <climits>
 #include <cstddef>
@@ -71,6 +73,13 @@ void append_hex(char *out, std::size_t cap, std::size_t &at, std::uint64_t value
     while (count > 0 && at < cap) out[at++] = digits[--count];
 }
 
+/// FNV-1a over `text`, never 0 (a module's 0 is "not named yet").
+std::uint64_t text_hash(string_view text) {
+    std::uint64_t hash = 14695981039346656037u;
+    for (const char c : text) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211u;
+    return hash != 0 ? hash : 1;
+}
+
 }  // namespace
 
 bool kept_soname(string_view soname) {
@@ -120,6 +129,9 @@ struct RegisteredModule {
     std::uint64_t bias = 0;
     char soname[64] = {};  // a bounded copy: the loader's name is a view into a transient buffer (loader.cpp realpath)
     std::size_t soname_size = 0;
+    // The name the guest sees for it (name_module), set after the entry is published: its hash (0 before) and form.
+    std::atomic<std::uint64_t> shown_hash{0};
+    std::atomic<LibraryForm> shown_form{LibraryForm::none};
 };
 constexpr std::size_t max_modules = 512;
 RegisteredModule registered_modules[max_modules];
@@ -138,6 +150,8 @@ void register_module(std::uint64_t image_begin, std::uint64_t image_end, std::ui
     std::memcpy(module.soname, soname.data(), size);  // copied, so the caller's view need not outlive the call
     module.soname[size] = '\0';
     module.soname_size = size;
+    module.shown_hash.store(0, std::memory_order_relaxed);  // an entry reused after reset_modules (tests)
+    module.shown_form.store(LibraryForm::none, std::memory_order_relaxed);
     registered_count.store(at + 1, std::memory_order_release);  // the entry is complete before the count is seen
 }
 
@@ -799,22 +813,104 @@ void append_use(char *out, std::size_t cap, std::size_t &at, const char *label, 
     append_decimal(out, cap, at, static_cast<unsigned long>(counts.maps));
 }
 
+/// "lib-fault" for the faulting library's module (index + 1), "lib-<role>" for another, "lib-?" for none.
+void append_module(char *out, std::size_t cap, std::size_t &at, std::uint16_t module, std::uint16_t faulting) {
+    const std::size_t count = registered_count.load(std::memory_order_acquire);
+    append(out, cap, at, "lib-");
+    if (module == faulting) {
+        append(out, cap, at, "fault");
+    } else if (module >= 1 && module <= count) {
+        const RegisteredModule &entry = registered_modules[module - 1];
+        append(out, cap, at, library_role(string_view(entry.soname, entry.soname_size)));
+    } else {
+        append(out, cap, at, "?");
+    }
+}
+
+const char *form_name(LibraryForm form) {
+    switch (form) {
+        case LibraryForm::bare: return "bare";
+        case LibraryForm::system: return "system";
+        case LibraryForm::apex: return "apex";
+        case LibraryForm::app: return "app";
+        case LibraryForm::apk: return "apk";
+        case LibraryForm::other: return "other";
+        case LibraryForm::none: break;
+    }
+    return "none";
+}
+
+constexpr std::uint16_t process_vm_readv_number = 270;  // Linux arm64's
+
+/// "vm-self/<target>[/x<n>]" or "vm-other" for a process_vm_readv (crash_report.h).
+void append_memory(char *out, std::size_t cap, std::size_t &at, const CallDetail &detail, std::uint16_t faulting) {
+    if (!detail.remote_self) {
+        append(out, cap, at, "vm-other");
+        return;
+    }
+    append(out, cap, at, "vm-self/");
+    switch (detail.target.kind) {
+        case MemoryClass::lib:
+            append_module(out, cap, at, detail.target.module, faulting);
+            append(out, cap, at, "+0x");
+            append_hex(out, cap, at, detail.target.offset);
+            break;
+        case MemoryClass::stack: append(out, cap, at, "stack"); break;
+        case MemoryClass::mapped: append(out, cap, at, "mapped"); break;
+        case MemoryClass::unmapped: append(out, cap, at, "unmapped"); break;
+        case MemoryClass::none: append(out, cap, at, "-"); break;
+    }
+    if (detail.remote_ranges > 1) {
+        append(out, cap, at, "/x");
+        append_decimal(out, cap, at, detail.remote_ranges);
+    }
+}
+
+/// "stderr/log/<tag>/f<n>", "stderr/fatal/f<n>" or "stderr/raw" for a write to fd 2 (crash_report.h).
+void append_stderr(char *out, std::size_t cap, std::size_t &at, const StderrWrite &write) {
+    constexpr std::size_t formats = sizeof bionic_log_formats / sizeof bionic_log_formats[0];
+    append(out, cap, at, "stderr/");
+    if (write.shape == StderrShape::raw) {
+        append(out, cap, at, "raw");
+        return;
+    }
+    if (write.shape == StderrShape::log) {
+        append(out, cap, at, "log/");
+        if (write.tag >= 1 && write.tag <= formats && bionic_log_formats[write.tag - 1].tag != nullptr) {
+            append(out, cap, at, bionic_log_formats[write.tag - 1].tag);
+        } else {
+            append(out, cap, at, "tag?");
+        }
+    } else {
+        append(out, cap, at, "fatal");
+    }
+    append(out, cap, at, "/f");
+    if (write.format >= 1 && write.format <= formats) {
+        append_decimal(out, cap, at, write.format);
+    } else {
+        append(out, cap, at, "?");
+    }
+}
+
 /// " <number>[@<class>]=<result>" for one event; `faulting` is the faulting library's module (index + 1).
 void append_event(char *out, std::size_t cap, std::size_t &at, const SyscallEvent &event, std::uint16_t faulting) {
     append(out, cap, at, " ");
     append_decimal(out, cap, at, event.number);
-    if (event.file != FileClass::none) {
+    if (event.detail.stderr_write.shape != StderrShape::none) {
+        append(out, cap, at, "@");
+        append_stderr(out, cap, at, event.detail.stderr_write);
+    } else if (event.number == process_vm_readv_number) {
+        append(out, cap, at, "@");
+        append_memory(out, cap, at, event.detail, faulting);
+    } else if (event.file != FileClass::none) {
         append(out, cap, at, "@");
         if (event.file == FileClass::lib) {
-            const std::size_t count = registered_count.load(std::memory_order_acquire);
-            append(out, cap, at, "lib-");
-            if (event.module == faulting) {
-                append(out, cap, at, "fault");
-            } else if (event.module >= 1 && event.module <= count) {
-                const RegisteredModule &module = registered_modules[event.module - 1];
-                append(out, cap, at, library_role(string_view(module.soname, module.soname_size)));
-            } else {
-                append(out, cap, at, "?");
+            append_module(out, cap, at, event.module, faulting);
+            if (event.form != LibraryForm::none) {  // a path: its form and whether it is the name the guest sees
+                append(out, cap, at, "/");
+                append(out, cap, at, form_name(event.form));
+                append(out, cap, at, event.shown ? "/shown" : "/shown-");
+                if (!event.shown) append(out, cap, at, form_name(event.shown_form));
             }
         } else {
             append(out, cap, at, file_class_name(event.file));
@@ -838,6 +934,31 @@ void append_event(char *out, std::size_t cap, std::size_t &at, const SyscallEven
 
 }  // namespace
 
+LibraryForm library_form(string_view path) {
+    if (path.empty()) return LibraryForm::none;
+    if (path.find('/') == string_view::npos) return LibraryForm::bare;
+    if (path.find(".apk!/") != string_view::npos) return LibraryForm::apk;
+    if (below(path, "/data/app")) {
+        return path.find("/lib/arm64/") != string_view::npos ? LibraryForm::app : LibraryForm::other;
+    }
+    for (const string_view folder : {"/system", "/system_ext", "/vendor", "/product", "/odm"}) {
+        if (below(path, folder)) return LibraryForm::system;
+    }
+    if (below(path, "/apex")) return LibraryForm::apex;
+    return LibraryForm::other;
+}
+
+void name_module(std::uint64_t bias, string_view shown) {
+    const std::size_t count = registered_count.load(std::memory_order_acquire);
+    for (std::size_t index = 0; index < count; ++index) {
+        RegisteredModule &module = registered_modules[index];
+        if (module.bias != bias) continue;
+        module.shown_form.store(library_form(shown), std::memory_order_relaxed);
+        module.shown_hash.store(text_hash(shown), std::memory_order_relaxed);
+        return;
+    }
+}
+
 PathClass classify_path(string_view path) {
     PathClass result;
     if (path.size() > 4096) path = path.substr(0, 4096);
@@ -860,6 +981,11 @@ PathClass classify_path(string_view path) {
         if (const std::uint16_t module = module_named(name); module != 0) {
             result.file = FileClass::lib;
             result.module = module;
+            const RegisteredModule &entry = registered_modules[module - 1];
+            result.form = library_form(path);
+            result.shown_form = entry.shown_form.load(std::memory_order_relaxed);
+            const std::uint64_t shown = entry.shown_hash.load(std::memory_order_relaxed);
+            result.shown = shown != 0 && shown == text_hash(path);
             return result;
         }
         if (name.size() > 4 && name.substr(name.size() - 4) == ".apk") {
@@ -880,7 +1006,8 @@ PathClass classify_path(string_view path) {
     return result;
 }
 
-void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file) {
+void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file,
+                    const CallDetail &detail) {
     if (number >= first_runtime_syscall) return;  // the runtime's own (crash_report.h)
     SyscallEvent &event = history.events[history.count % history_size];
     event.result = result;
@@ -888,6 +1015,10 @@ void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t 
     event.module = file.module;
     event.file = file.file;
     std::memcpy(event.entry, file.entry, sizeof event.entry);
+    event.form = file.form;
+    event.shown_form = file.shown_form;
+    event.shown = file.shown;
+    event.detail = detail;
     // The thread's own signal handler reads the ring: the event is complete before the count shows it.
     std::atomic_signal_fence(std::memory_order_release);
     history.count = history.count + 1;
@@ -936,7 +1067,7 @@ void write_fault_history_line(int fd, const FaultHistory &fault) {
     const std::uint16_t faulting = module_at(fault.pc);
     if (faulting == 0) return;
     const RegisteredModule &module = registered_modules[faulting - 1];
-    char line[2048];  // the longest: 32 events of a 3-digit number, an 18-byte /proc entry and a 64-bit result
+    char line[3072];  // the longest: 32 events of a 3-digit number, a vm target with a 64-bit offset, a 64-bit result
     std::size_t at = 0;
     constexpr std::size_t cap = sizeof line;
     append(line, cap, at, "E/apkrt: fault-history lib ");
@@ -1131,6 +1262,165 @@ bool guest_thread_stack(std::uint64_t thread_pointer, std::uint64_t &base, std::
     size = head.stack_size;
     guard = head.guard_size;
     return true;
+}
+
+
+// --- What a call adds to its class in the ring: process_vm_readv's target, stderr's shape ---------------------------
+
+MemoryTarget classify_address(std::uint64_t address, std::uint64_t thread_pointer) {
+    MemoryTarget target;
+    if (const std::uint16_t module = module_at(address); module != 0) {
+        target.kind = MemoryClass::lib;
+        target.module = module;
+        target.offset = address - registered_modules[module - 1].bias;
+        return target;
+    }
+    std::uint64_t low = 0, high = 0, guard = 0;
+    main_stack(low, high, guard);
+    std::uint64_t base = 0, size = 0, thread_guard = 0;
+    if ((high > low && address + guard >= low && address < high) ||
+        (guest_thread_stack(thread_pointer, base, size, thread_guard) && address >= base && address - base < size)) {
+        target.kind = MemoryClass::stack;
+        return target;
+    }
+    vm_address_t region = static_cast<vm_address_t>(address);
+    vm_size_t region_size = 0;
+    vm_region_basic_info_data_64_t info{};
+    mach_msg_type_number_t info_count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    // vm_region_64 gives the region at or above the address: mapped only when it starts at or below it.
+    const kern_return_t found = ::vm_region_64(::mach_task_self(), &region, &region_size, VM_REGION_BASIC_INFO_64,
+                                               reinterpret_cast<vm_region_info_t>(&info), &info_count, &object);
+    const bool mapped = found == KERN_SUCCESS && region <= address;
+    target.kind = mapped ? MemoryClass::mapped : MemoryClass::unmapped;
+    return target;
+}
+
+namespace {
+
+constexpr std::size_t format_count = sizeof bionic_log_formats / sizeof bionic_log_formats[0];
+
+/// The position after the conversion that starts at format[at] ('%' there): flags, width, precision, length
+/// modifiers and the conversion's letter, as bionic's out_vformat reads them.
+std::size_t past_conversion(string_view format, std::size_t at) {
+    ++at;
+    while (at < format.size() && string_view("-+ #0'").find(format[at]) != string_view::npos) ++at;
+    while (at < format.size() && ((format[at] >= '0' && format[at] <= '9') || format[at] == '*')) ++at;
+    if (at < format.size() && format[at] == '.') {
+        ++at;
+        while (at < format.size() && ((format[at] >= '0' && format[at] <= '9') || format[at] == '*')) ++at;
+    }
+    while (at < format.size() && string_view("hljztLq").find(format[at]) != string_view::npos) ++at;
+    return at < format.size() ? at + 1 : at;
+}
+
+/// How many literal bytes of `format` `message` matches, its literal pieces in order (the first at the start, the last
+/// at the end, a conversion matching anything, "%%" a '%'); 0 when it does not match.
+std::size_t format_match(string_view format, string_view message) {
+    char piece[512];
+    std::size_t at = 0, from = 0, score = 0;
+    bool first = true;
+    for (;;) {
+        std::size_t size = 0;
+        while (at < format.size()) {
+            if (format[at] == '%') {
+                if (at + 1 >= format.size() || format[at + 1] != '%') break;
+                ++at;  // "%%": its second '%' is the literal
+            }
+            if (size < sizeof piece) piece[size++] = format[at];
+            ++at;
+        }
+        const string_view literal(piece, size);
+        const bool last = at >= format.size();
+        if (first && last) return message == literal ? size : 0;
+        if (first) {
+            if (!starts_with(message, literal)) return 0;
+            from = size;
+        } else if (last) {
+            if (message.size() < from + size || message.substr(message.size() - size) != literal) return 0;
+            return score + size;
+        } else {
+            const std::size_t found = message.find(literal, from);
+            if (found == string_view::npos) return 0;
+            from = found + size;
+        }
+        score += size;
+        at = past_conversion(format, at);
+        first = false;
+    }
+}
+
+/// The number of the first bionic_log_formats.h entry with `tag` as its tag, 0 for none.
+std::uint16_t tag_number(string_view tag) {
+    for (std::size_t index = 0; index < format_count; ++index) {
+        if (bionic_log_formats[index].tag != nullptr && tag == bionic_log_formats[index].tag) {
+            return static_cast<std::uint16_t>(index + 1);
+        }
+    }
+    return 0;
+}
+
+struct GuestIovec {
+    std::uint64_t base = 0;
+    std::uint64_t length = 0;
+};
+
+/// The guest's bytes of `piece` into `out` (fewer than `size`), false when they are too many or not mapped.
+bool read_piece(const GuestIovec &piece, char *out, std::size_t size, string_view &text) {
+    if (piece.length >= size) return false;
+    if (piece.length != 0 && !read_guest(piece.base, out, static_cast<std::size_t>(piece.length))) return false;
+    text = string_view(out, static_cast<std::size_t>(piece.length));
+    return true;
+}
+
+}  // namespace
+
+std::uint16_t bionic_format_of(StderrShape shape, string_view tag, string_view message) {
+    std::size_t best_score = 0;
+    std::uint16_t best = 0;
+    for (std::size_t index = 0; index < format_count; ++index) {
+        const BionicLogFormat &entry = bionic_log_formats[index];
+        if (shape == StderrShape::fatal) {
+            if (!entry.fatal) continue;
+        } else if (shape == StderrShape::log) {
+            // A fatal's log write carries its message with tag "libc" (async_safe_fatal_va_list).
+            if (entry.fatal ? tag != "libc" : (entry.tag != nullptr && tag != entry.tag)) continue;
+        } else {
+            return 0;
+        }
+        const std::size_t score = format_match(entry.format, message);
+        if (score > best_score) {
+            best_score = score;
+            best = static_cast<std::uint16_t>(index + 1);
+        }
+    }
+    return best;
+}
+
+StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint64_t count) {
+    StderrWrite write{.shape = StderrShape::raw};
+    if (!vectored || (count != 2 && count != 4)) return write;
+    GuestIovec pieces[4];
+    if (!read_guest(buffer, pieces, static_cast<std::size_t>(count) * sizeof pieces[0])) return write;
+    char tag_bytes[64], message_bytes[1024], separator_bytes[4], newline_bytes[4];  // bionic: at most 1023 bytes
+    string_view tag, message, separator, newline;
+    const std::size_t message_at = count == 4 ? 2 : 0;
+    if (!read_piece(pieces[message_at], message_bytes, sizeof message_bytes, message) ||
+        !read_piece(pieces[count - 1], newline_bytes, sizeof newline_bytes, newline) || newline != "\n") {
+        return write;
+    }
+    if (count == 4) {
+        if (!read_piece(pieces[1], separator_bytes, sizeof separator_bytes, separator) || separator != ": " ||
+            !read_piece(pieces[0], tag_bytes, sizeof tag_bytes, tag)) {
+            return write;
+        }
+        write.shape = StderrShape::log;
+        write.tag = tag_number(tag);
+    } else {
+        write.shape = StderrShape::fatal;
+    }
+    write.format = bionic_format_of(write.shape, tag, message);
+    return write;
 }
 
 }  // namespace apkrt::crash
