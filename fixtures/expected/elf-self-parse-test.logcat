@@ -1,0 +1,26 @@
+I/elf-self-parse-test: libc.so: listed apex dladdr same fbase elf maps same
+I/elf-self-parse-test: libc.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test: libc.so: memory ehdr ok phnum same phdr at-phoff
+I/elf-self-parse-test: libc.so: dynamic ok gnu-hash yes hash no symtab yes strtab yes
+I/elf-self-parse-test: libc.so: malloc dlsym ok gnu ok hash absent
+I/elf-self-parse-test: libm.so: listed apex dladdr same fbase elf maps same
+I/elf-self-parse-test: libm.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test: libm.so: memory ehdr ok phnum same phdr at-phoff
+I/elf-self-parse-test: libm.so: dynamic ok gnu-hash yes hash no symtab yes strtab yes
+I/elf-self-parse-test: libm.so: sin dlsym ok gnu ok hash absent
+I/elf-self-parse-test: libdl.so: listed apex dladdr same fbase elf maps same
+I/elf-self-parse-test: libdl.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test: libdl.so: memory ehdr ok phnum same phdr at-phoff
+I/elf-self-parse-test: libdl.so: dynamic ok gnu-hash yes hash no symtab yes strtab yes
+I/elf-self-parse-test: libdl.so: dlopen dlsym ok gnu ok hash absent
+I/elf-self-parse-test: liblog.so: listed system dladdr same fbase elf maps same
+I/elf-self-parse-test: liblog.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test: liblog.so: memory ehdr ok phnum same phdr at-phoff
+I/elf-self-parse-test: liblog.so: dynamic ok gnu-hash yes hash no symtab yes strtab yes
+I/elf-self-parse-test: liblog.so: __android_log_print dlsym ok gnu ok hash absent
+I/elf-self-parse-test: libelf-self-parse-test.so: listed app dladdr same fbase elf maps same
+I/elf-self-parse-test: libelf-self-parse-test.so: open ok ehdr ok memory-equal yes
+I/elf-self-parse-test: libelf-self-parse-test.so: memory ehdr ok phnum same phdr at-phoff
+I/elf-self-parse-test: libelf-self-parse-test.so: dynamic ok gnu-hash yes hash yes symtab yes strtab yes
+I/elf-self-parse-test: libelf-self-parse-test.so: elf_self_parse_marker dlsym ok gnu ok hash ok
+I/elf-self-parse-test: done

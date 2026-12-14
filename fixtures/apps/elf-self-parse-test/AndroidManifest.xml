@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ELF self-parse test (elf-self-parse-test): its JNI library finds libc, libm, libdl, liblog and itself as a
+     crash reporter or a symbol resolver does (dl_iterate_phdr, dladdr, /proc/self/maps), reads each one's ELF header
+     from its file and through process_vm_readv, and looks a known symbol up through its GNU and SysV hash tables. Its
+     libraries are extracted at install, so its own is named below /data/app. The launcher activity is the
+     framework's own android.app.Activity, so that `am start` starts the process on Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.elfselfparse" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="ELF Self-Parse Test" android:extractNativeLibs="true"
+      android:name="io.github.kisame76.minato.test.elfselfparse.ElfSelfParseApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

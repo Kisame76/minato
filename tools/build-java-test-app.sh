@@ -118,7 +118,8 @@ if [[ "$APP" == install-reason-test ]]; then
 fi
 # An app with a jni folder gets its C and C++ files as its JNI library, lib<app>.so in lib/arm64-v8a, built with the
 # NDK's clang at API 29 (D8's --min-api); jni/link.txt names the NDK libraries it links, one per line, each kept as
-# NEEDED.
+# NEEDED, and jni/ldflags.txt more linker options, one per line (elf-self-parse-test's -Wl,--hash-style=both, so its
+# library has the SysV hash table as libraries built for API levels below 23 have).
 libs=()
 if [[ -d "$JAVA/jni" ]]; then
   NDK="${ANDROID_NDK:-$HOME/Library/Android/sdk/ndk/30.0.16248370}"
@@ -129,6 +130,9 @@ if [[ -d "$JAVA/jni" ]]; then
   link=()
   if [[ -f "$JAVA/jni/link.txt" ]]; then
     while read -r name; do link+=("-l$name"); done < "$JAVA/jni/link.txt"
+  fi
+  if [[ -f "$JAVA/jni/ldflags.txt" ]]; then
+    while read -r flag; do link+=("$flag"); done < "$JAVA/jni/ldflags.txt"
   fi
   # C++ files make it a C++ library with the NDK's static C++ library (c++_static), as Unity's libil2cpp.so is.
   compiler=clang
