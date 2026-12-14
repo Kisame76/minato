@@ -73,6 +73,10 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
 /// libc.so's __apkrt_start_main_thread, or null when the program has no bionic libc.
 apkrt_start_main_thread_function start_main_thread();
 
+/// Where linker64 is, which the start's AT_BASE gives (loader.h set_interpreter_base): the bias of ld-android.so,
+/// which is the linker here and is listed as linker64; 0 when the program has none.
+std::uint64_t interpreter_base();
+
 /// The objects as the guest sees them, for __apkrt_start_main_thread, which writes their TLS
 /// modules into them.
 apkrt_start guest_start(void *start_stack);

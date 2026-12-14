@@ -89,6 +89,11 @@ struct StartInfo {
 /// pointer (16-byte aligned) upwards. Throws LoadError when it does not fit.
 std::uint64_t build_start_stack(const StartInfo &start, std::span<std::byte> stack);
 
+/// Sets AT_BASE in the auxiliary vector of the start stack at `stack_pointer` (build_start_stack's) to `base`,
+/// where the program's interpreter is, as Linux's exec gives it (load_elf_binary: interp_load_addr). It is known
+/// once the libraries are loaded; the program's libc reads it later, at its start.
+void set_interpreter_base(std::uint64_t stack_pointer, std::uint64_t base);
+
 /// A container dyld has loaded, with its runtime slots filled in.
 struct Image {
     const void *header;               // the Mach-O header

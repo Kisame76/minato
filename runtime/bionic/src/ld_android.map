@@ -1,6 +1,8 @@
 # Exported from our ld-android.so in addition to linker64's list (ADR-0021): the table through which
-# the runtime serves libdl.
-APKRT_PRIVATE {
+# the runtime serves libdl. Without a version name, as linker64's own list (linker.generic.map), so that
+# the library has no symbol versions (no VERSYM, no VERDEF), as linker64 has none: an app that walks its
+# modules finds this library as linker64.
+{
   global:
     apkrt_loader;
 };

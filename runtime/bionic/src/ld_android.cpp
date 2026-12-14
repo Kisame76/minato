@@ -278,20 +278,35 @@ void* tls_block(const apkrt_object& object) {
 
 }  // namespace
 
+// This library's ELF header, which lld defines; its address is the library's bias (its first segment is at 0).
+extern const ElfW(Ehdr) __ehdr_start __attribute__((visibility("hidden")));
+
+// linker64's own entry is named by the program's PT_INTERP (linker_main.cpp), which is this path for an app's
+// app_process64 and for a program built with the NDK.
+constexpr char kLinkerPath[] = "/system/bin/linker64";
+
 int __loader_dl_iterate_phdr(int (*callback)(dl_phdr_info* info, size_t size, void* data), void* data) {
   Locked locked;  // also against a dlopen that registers a TLS module meanwhile
   const size_t count = __atomic_load_n(&apkrt_loader.object_count, __ATOMIC_ACQUIRE);
+  // linker64 lists itself first, as solist starts with its own soinfo (linker_main.cpp), then the program and the
+  // libraries in load order. ld-android.so is that linker here: its object comes first, under linker64's path.
+  size_t own = count;
+  for (size_t index = 0; index < count; ++index) {
+    if (apkrt_loader.objects[index].bias == reinterpret_cast<uintptr_t>(&__ehdr_start)) own = index;
+  }
   // For the crash report: a fault in a callback names the object the walk was at.
   __atomic_fetch_add(&apkrt_loader.walk_calls, 1, __ATOMIC_RELAXED);
   __atomic_store_n(&apkrt_loader.walk_count, static_cast<uint32_t>(count), __ATOMIC_RELAXED);
   __atomic_store_n(&apkrt_loader.walk_at, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&apkrt_loader.walk_state, APKRT_WALK_IN_CALLBACK, __ATOMIC_RELAXED);
-  for (size_t index = 0; index < count; ++index) {
+  for (size_t position = 0; position < count; ++position) {
+    size_t index = position;
+    if (own < count) index = position == 0 ? own : position <= own ? position - 1 : position;
     __atomic_store_n(&apkrt_loader.walk_at, static_cast<uint32_t>(index + 1), __ATOMIC_RELAXED);
     const apkrt_object& object = apkrt_loader.objects[index];
     dl_phdr_info info = {};
     info.dlpi_addr = object.bias;
-    info.dlpi_name = object.name;
+    info.dlpi_name = index == own ? kLinkerPath : object.name;
     info.dlpi_phdr = static_cast<const ElfW(Phdr)*>(object.phdr);
     info.dlpi_phnum = static_cast<ElfW(Half)>(object.phnum);
     info.dlpi_adds = count;

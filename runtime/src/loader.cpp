@@ -249,7 +249,7 @@ std::uint64_t build_start_stack(const StartInfo &start, std::span<std::byte> sta
         {at_phent, sizeof(ProgramHeader)},
         {at_phnum, start.program_header_count},
         {at_pagesz, guest_page_size},
-        {at_base, 0},  // no interpreter
+        {at_base, 0},  // the interpreter's, once it is loaded (set_interpreter_base); 0 for a static program
         {at_flags, 0},
         {at_entry, start.entry},
         {at_uid, app_uid},  // the app uid, also as the gid (ADR-0039 decision 3)
@@ -279,6 +279,15 @@ std::uint64_t build_start_stack(const StartInfo &start, std::span<std::byte> sta
         *out++ = value;
     }
     return stack_pointer;
+}
+
+void set_interpreter_base(std::uint64_t stack_pointer, std::uint64_t base) {
+    auto *words = reinterpret_cast<std::uint64_t *>(stack_pointer);
+    words += 1 + words[0] + 1;  // argc, argv and its null
+    while (*words != 0) ++words;  // envp
+    for (++words; words[0] != at_null; words += 2) {
+        if (words[0] == at_base) words[1] = base;
+    }
 }
 
 Image load(const std::string &path) {

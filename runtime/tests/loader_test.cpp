@@ -207,6 +207,11 @@ TEST(the_start_stack_looks_like_linux_built_it) {
     CHECK(view.aux(at_entry) == bias + 0x200);
     CHECK(view.aux(at_base) == 0);
     CHECK(view.aux(at_phent) == 56);
+    // linker64's base, which the runtime knows once ld-android.so is loaded: only AT_BASE changes.
+    apkrt::loader::set_interpreter_base(stack_pointer, 0x7'1234'0000);
+    CHECK(read_start_stack(stack_pointer).aux(at_base) == 0x7'1234'0000);
+    CHECK(read_start_stack(stack_pointer).aux(at_entry) == bias + 0x200 && read_start_stack(stack_pointer).argc == 2);
+    apkrt::loader::set_interpreter_base(stack_pointer, 0);
     CHECK(view.aux(at_phnum) == 3);
     CHECK(view.aux(at_secure) == 0);
     // ADR-0039 decision 3: the app uid, also as the gid.

@@ -64,8 +64,8 @@ typedef uint64_t (*apkrt_register_tls_module_function)(struct apkrt_object *obje
 /// the vDSO's rt_sigreturn trampoline, which Linux gives them.
 #define APKRT_SIGRETURN "__apkrt_sigreturn"
 
-/// In ld-android.so, version APKRT_PRIVATE: what the runtime offers libdl. Every function may be
-/// null; ld-android.so then reports that it cannot do what was asked. The runtime publishes new
+/// In ld-android.so, without a version (as linker64's symbols, ld_android.map): what the runtime offers libdl. Every
+/// function may be null; ld-android.so then reports that it cannot do what was asked. The runtime publishes new
 /// objects by raising object_count (a release store) after the entry is written; readers load it
 /// with acquire. dlopen writes a Linux errno value to `error_number` when its search failed to open a
 /// file somewhere, which linker64 leaves in errno; ld-android.so sets errno to it. ld-android.so calls

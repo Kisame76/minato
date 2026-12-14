@@ -159,6 +159,7 @@ struct State {
     void *(*tls_get_addr)(const std::uint64_t *index) = nullptr;
     linker::TlsResolvers tls_resolvers;
     apkrt_loader *loader = nullptr;
+    std::uint64_t interpreter_base = 0;  // ld-android.so's bias, 0 without it
     apkrt_object entries[max_objects] = {};  // what dl_iterate_phdr lists
     std::size_t listed = 0;
     int argc = 0;
@@ -1642,11 +1643,12 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
                                        .dynamic_resolver = resolvers[APKRT_TLSDESC_DYNAMIC],
                                        .unresolved_weak_resolver = resolvers[APKRT_TLSDESC_UNRESOLVED_WEAK]};
             }
-            if (const auto *symbol = linker::find_symbol(object, APKRT_LOADER, "APKRT_PRIVATE")) {
+            if (const auto *symbol = linker::find_symbol(object, APKRT_LOADER)) {
                 auto &loader = *reinterpret_cast<apkrt_loader *>(at(symbol));
                 loader.objects = state.entries;
                 set_loader_functions(loader, symbol->size);
                 state.loader = &loader;
+                state.interpreter_base = object.image.bias;  // ld-android.so stands for linker64 (AT_BASE)
                 if (symbol->size >= offsetof(apkrt_loader, walk_state) + sizeof loader.walk_state) {
                     crash::note_loader(&loader);
                 }
@@ -1659,6 +1661,10 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
 
 apkrt_start_main_thread_function start_main_thread() {
     return state().start_main_thread;
+}
+
+std::uint64_t interpreter_base() {
+    return state().interpreter_base;
 }
 
 apkrt_start guest_start(void *start_stack) {
