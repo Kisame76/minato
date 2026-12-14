@@ -134,9 +134,14 @@ def certificate_problems(guest):
     return problems
 
 
+# The one library whose soname is not its file name: the vDSO's stand-in carries Linux's (runtime/bionic/src/vdso.S).
+SONAMES = {"libminato-vdso.so": "linux-vdso.so.1"}
+
+
 def export_table_problems(guest):
     """The export table (ADR-0055 decision 3, tools/export-table.py): its format's first line, and a block for each
-    library container of lib64/ and apex-lib64/ and for nothing else, as each library's soname is its file name."""
+    library container of lib64/ and apex-lib64/ and for nothing else, as each library's soname is its file name (but
+    those of SONAMES)."""
     path = os.path.join(guest, "system", "etc", "export-table.txt")
     if not os.path.isfile(path):
         return []  # REQUIRED names it
@@ -145,7 +150,7 @@ def export_table_problems(guest):
     if not lines or lines[0] != "# minato export table 1":
         return ["export table: Guest/system/etc/export-table.txt does not start with \"# minato export table 1\""]
     blocks = {line[2:].split(" ")[0] for line in lines if line.startswith("@ ")}  # "@ <soname>" or "@ <soname> global"
-    libraries = {name[:-len(".dylib")] for top in ("lib64", "apex-lib64")
+    libraries = {SONAMES.get(name[:-len(".dylib")], name[:-len(".dylib")]) for top in ("lib64", "apex-lib64")
                  for _, _, names in os.walk(os.path.join(guest, top)) for name in names if name.endswith(".so.dylib")}
     problems = [f"export table: no block for {name}" for name in sorted(libraries - blocks)]
     problems += [f"export table: a block for {name}, which the guest does not have"

@@ -3,8 +3,8 @@
 // (never a path, an address or a count that differs between builds):
 //   1. dl_iterate_phdr: the first entry, and per module of a fixed list (the program, linker64, the vdso, libc, libdl,
 //      libm, liblog, libsigchain, libart and itself) whether it is listed, an ELF header at its base, its dynamic
-//      tags, whether their pointers are link-time or absolute, and a scan of its whole symbol table that finds a known
-//      symbol by the FNV-1a 64 of its name, against dlsym;
+//      tags and its soname, whether their pointers are link-time or absolute, and a scan of its whole symbol table that
+//      finds a known symbol by the FNV-1a 64 of its name, against dlsym;
 //   2. the auxiliary vector: AT_BASE (linker64) and AT_SYSINFO_EHDR (the vdso) against those entries; the program's
 //      PT_DYNAMIC through AT_PHDR, its DT_DEBUG, the r_debug it points to and the link_map list from there: whether it
 //      ends, whether its back links agree, and per module of the list its l_addr and l_ld against dl_iterate_phdr;
@@ -302,6 +302,13 @@ static void walk_list(void) {
         say("%s: listed %s, elf %s, dynamic %s,%s, pointers %s\n", modules[index].name, form_of(entry->name),
             elf_at(entry->base) ? "yes" : "no", !read ? "unreadable" : dynamic.found ? "yes" : "none",
             tags[0] != '\0' ? tags : " no tags", dynamic.found ? pointer_form(&dynamic) : "-");
+        if (dynamic.has_soname && dynamic.has_strtab) {
+            // The name a walk that hashes sonames finds: Linux's vDSO answers linux-vdso.so.1, linker64 ld-android.so.
+            char soname[128];
+            const int ended = peek_string(pointer(&dynamic, entry->base, dynamic.strtab) + dynamic.soname, soname,
+                                          sizeof soname);
+            say("%s: soname %s\n", modules[index].name, ended == 1 ? soname : ended == 0 ? "(long)" : "(unreadable)");
+        }
         if (modules[index].symbol == NULL || !dynamic.found) continue;
         // dlsym through a handle where the app's namespace opens the module; the vdso and the linker it does not.
         void *handle = dlopen(entry->name, RTLD_NOW | RTLD_NOLOAD);

@@ -67,6 +67,7 @@ constexpr std::uint64_t at_secure = 23;
 constexpr std::uint64_t at_random = 25;
 constexpr std::uint64_t at_hwcap2 = 26;
 constexpr std::uint64_t at_execfn = 31;
+constexpr std::uint64_t at_sysinfo_ehdr = 33;
 
 constexpr std::uint64_t guest_page_size = 16 * 1024;  // ADR-0007
 constexpr std::uint64_t clock_ticks = 100;            // USER_HZ
@@ -245,6 +246,9 @@ std::uint64_t build_start_stack(const StartInfo &start, std::span<std::byte> sta
     }
 
     const std::pair<std::uint64_t, std::uint64_t> auxv[] = {
+        // The vDSO's ELF header, first as arm64's ARCH_DLINFO puts it, once it is loaded (set_vdso); 0 for a static
+        // program, which bionic's start then runs without.
+        {at_sysinfo_ehdr, 0},
         {at_phdr, program_headers},
         {at_phent, sizeof(ProgramHeader)},
         {at_phnum, start.program_header_count},
@@ -281,13 +285,26 @@ std::uint64_t build_start_stack(const StartInfo &start, std::span<std::byte> sta
     return stack_pointer;
 }
 
-void set_interpreter_base(std::uint64_t stack_pointer, std::uint64_t base) {
+namespace {
+
+/// Sets the value of `type` in the auxiliary vector of the start stack at `stack_pointer`.
+void set_aux(std::uint64_t stack_pointer, std::uint64_t type, std::uint64_t value) {
     auto *words = reinterpret_cast<std::uint64_t *>(stack_pointer);
     words += 1 + words[0] + 1;  // argc, argv and its null
     while (*words != 0) ++words;  // envp
     for (++words; words[0] != at_null; words += 2) {
-        if (words[0] == at_base) words[1] = base;
+        if (words[0] == type) words[1] = value;
     }
+}
+
+}  // namespace
+
+void set_interpreter_base(std::uint64_t stack_pointer, std::uint64_t base) {
+    set_aux(stack_pointer, at_base, base);
+}
+
+void set_vdso(std::uint64_t stack_pointer, std::uint64_t header) {
+    set_aux(stack_pointer, at_sysinfo_ehdr, header);
 }
 
 Image load(const std::string &path) {

@@ -94,6 +94,10 @@ std::uint64_t build_start_stack(const StartInfo &start, std::span<std::byte> sta
 /// once the libraries are loaded; the program's libc reads it later, at its start.
 void set_interpreter_base(std::uint64_t stack_pointer, std::uint64_t base);
 
+/// Sets AT_SYSINFO_EHDR in the same vector to `header`, the vDSO's ELF header, as arm64's ARCH_DLINFO gives it; known
+/// once the runtime has loaded its stand-in (dl::vdso_header).
+void set_vdso(std::uint64_t stack_pointer, std::uint64_t header);
+
 /// A container dyld has loaded, with its runtime slots filled in.
 struct Image {
     const void *header;               // the Mach-O header

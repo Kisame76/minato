@@ -62,7 +62,6 @@ def export_table_failures(temp):
     for path in ("lib64/libc.so.dylib", "lib64/libm.so.dylib", "apex-lib64/com.android.art/libart.so.dylib",
                  "bin/app_process64.dylib"):
         write(os.path.join(guest, path))
-    table = os.path.join(guest, "system", "etc", "export-table.txt")
     cases = [
         ("as it should be", "# minato export table 1\n@ libart.so\nneeds libc.so\n@ libc.so\nneeds\n@ libm.so\nneeds\n",
          []),
@@ -75,12 +74,23 @@ def export_table_failures(temp):
         ("another format", "# minato export table 2\n@ libart.so\nneeds\n@ libc.so\nneeds\n@ libm.so\nneeds\n",
          ['export table: Guest/system/etc/export-table.txt does not start with "# minato export table 1"']),
     ]
+    # The vDSO's stand-in, whose block is its soname, Linux's.
+    vdso = os.path.join(temp, "Vdso", "Guest")
+    write(os.path.join(vdso, "lib64/libminato-vdso.so.dylib"))
+    cases += [
+        ("the vDSO under its soname", "# minato export table 1\n@ linux-vdso.so.1\nneeds\n", [], vdso),
+        ("the vDSO under its file name", "# minato export table 1\n@ libminato-vdso.so\nneeds\n",
+         ["export table: no block for linux-vdso.so.1",
+          "export table: a block for libminato-vdso.so, which the guest does not have"], vdso),
+    ]
     failures = 0
-    for what, text, expected in cases:
-        write(table)
-        with open(table, "w") as file:
+    for what, text, expected, *where in cases:
+        folder = where[0] if where else guest
+        path = os.path.join(folder, "system", "etc", "export-table.txt")
+        write(path)
+        with open(path, "w") as file:
             file.write(text)
-        problems = guest_check.export_table_problems(guest)
+        problems = guest_check.export_table_problems(folder)
         if problems != expected:
             print(f"FAIL: export table, {what}: {problems}")
             failures += 1
@@ -133,7 +143,7 @@ def main():
     if failures:
         print(f"guest_check_test: {failures} failures")
         sys.exit(1)
-    print(f"guest_check_test: {len(LINKS)} links and two in a linked mount, as ADR-0052 takes them, and five export "
+    print(f"guest_check_test: {len(LINKS)} links and two in a linked mount, as ADR-0052 takes them, and seven export "
           "tables")
 
 

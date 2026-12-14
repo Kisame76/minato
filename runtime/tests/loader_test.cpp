@@ -45,6 +45,7 @@ constexpr std::uint64_t at_secure = 23;
 constexpr std::uint64_t at_random = 25;
 constexpr std::uint64_t at_hwcap2 = 26;
 constexpr std::uint64_t at_execfn = 31;
+constexpr std::uint64_t at_sysinfo_ehdr = 33;
 
 constexpr std::uint32_t pt_load = 1;
 constexpr std::uint32_t pt_note = 4;
@@ -212,6 +213,13 @@ TEST(the_start_stack_looks_like_linux_built_it) {
     CHECK(read_start_stack(stack_pointer).aux(at_base) == 0x7'1234'0000);
     CHECK(read_start_stack(stack_pointer).aux(at_entry) == bias + 0x200 && read_start_stack(stack_pointer).argc == 2);
     apkrt::loader::set_interpreter_base(stack_pointer, 0);
+    // The vDSO's header: first in the vector, as arm64's ARCH_DLINFO puts it, 0 until the runtime loaded the vDSO.
+    CHECK(view.aux(at_sysinfo_ehdr) == 0);
+    CHECK(view.auxv.front().first == at_sysinfo_ehdr);
+    apkrt::loader::set_vdso(stack_pointer, 0x7'5678'0000);
+    CHECK(read_start_stack(stack_pointer).aux(at_sysinfo_ehdr) == 0x7'5678'0000);
+    CHECK(read_start_stack(stack_pointer).aux(at_base) == 0);
+    apkrt::loader::set_vdso(stack_pointer, 0);
     CHECK(view.aux(at_phnum) == 3);
     CHECK(view.aux(at_secure) == 0);
     // ADR-0039 decision 3: the app uid, also as the gid.

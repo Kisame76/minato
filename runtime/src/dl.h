@@ -77,6 +77,10 @@ apkrt_start_main_thread_function start_main_thread();
 /// which is the linker here and is listed as linker64; 0 when the program has none.
 std::uint64_t interpreter_base();
 
+/// Where the vDSO's ELF header is, which the start's AT_SYSINFO_EHDR gives (loader.h set_vdso): that of the stand-in
+/// libminato-vdso.so, listed as "[vdso]"; 0 when the system lacks it.
+std::uint64_t vdso_header();
+
 /// The objects as the guest sees them, for __apkrt_start_main_thread, which writes their TLS
 /// modules into them.
 apkrt_start guest_start(void *start_stack);

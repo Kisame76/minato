@@ -185,6 +185,7 @@ struct State {
     linker::TlsResolvers tls_resolvers;
     apkrt_loader *loader = nullptr;
     std::uint64_t interpreter_base = 0;  // ld-android.so's bias, 0 without it
+    std::uint64_t vdso_header = 0;       // libminato-vdso.so's ELF header ("[vdso]"), 0 without it
     apkrt_object entries[max_objects] = {};  // what dl_iterate_phdr lists
     // ld-android.so's _r_debug and its list, one node per entry, linked in linker64's order (add_to_debug_list).
     GuestRDebug *debug = nullptr;
@@ -1367,6 +1368,21 @@ std::optional<Preloaded> preload_optional(State &state, Library &program, bool &
     return Preloaded{&library, std::move(added)};
 }
 
+/// The vDSO's stand-in, libminato-vdso.so (runtime/bionic/src/vdso.S), when it is among the system's libraries: loaded
+/// right after the program, as linker64 adds the kernel's vDSO after the program and linker64 (add_vdso), and named
+/// "[vdso]" as there. It is in the default namespace and in no group, so that neither the program's libraries nor
+/// dlsym find its names, as linker64's soinfo of it is in no group. Null without it.
+Library *load_vdso(State &state, Library &program, bool &missed) {
+    constexpr std::string_view name = "libminato-vdso.so";
+    auto located = locate(state, *program.ns, name, &program, true, missed);
+    if (located.loaded != nullptr || !located.found) return nullptr;
+    auto found = std::move(*located.found);
+    found.path = "[vdso]";
+    auto &library = load_library(state, name, std::move(found), *located.space);
+    state.vdso_header = library.object.image.bias;  // ELF address 0 holds its ELF header (vdso.lds)
+    return &library;
+}
+
 const linker::Symbol *required_symbol(const linker::Object &object, std::string_view library, const char *wanted) {
     const auto *found = linker::find_symbol(object, wanted);
     if (found == nullptr) throw LoadError(std::format("{} lacks {}", library, wanted));
@@ -1663,7 +1679,9 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
         program.ns = &namespace_of_program(state, path);
         for (auto &space : state.namespaces) add_to(space, program);
         bool missed = false;  // libc.so's start sets errno to 0 anyway
+        auto *vdso = load_vdso(state, program, missed);
         auto added = load_needed(state, program, true, missed);
+        if (vdso != nullptr) added.insert(added.begin() + 1, vdso);  // after the program, as state.libraries has it
         for (auto *library : preload_frame_rate(state, program, missed)) added.push_back(library);
         for (auto *library : preload_luajit_switch(state, program, missed)) added.push_back(library);
         for (auto *library : preload_mono_switch(state, program, missed)) added.push_back(library);
@@ -1671,7 +1689,7 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
         for (auto *library : preload_jsc_switch(state, program, missed)) added.push_back(library);
         for (auto *library : preload_ffi_closures(state, program, missed)) added.push_back(library);
         for (auto *library : added) {
-            library->global = true;
+            library->global = library != vdso;
             library->group_root = &program;
         }
         const auto scope = lookup_scope(state, program, added);
@@ -1739,6 +1757,10 @@ apkrt_start_main_thread_function start_main_thread() {
 
 std::uint64_t interpreter_base() {
     return state().interpreter_base;
+}
+
+std::uint64_t vdso_header() {
+    return state().vdso_header;
 }
 
 apkrt_start guest_start(void *start_stack) {

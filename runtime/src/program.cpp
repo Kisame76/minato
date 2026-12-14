@@ -66,6 +66,7 @@ void enter_program(void *argument) {
         char **const envp = argv + argc + 1;
         apkrt::dl::load_program(start.container, start.image, argv, envp);
         apkrt::loader::set_interpreter_base(start.stack_pointer, apkrt::dl::interpreter_base());
+        apkrt::loader::set_vdso(start.stack_pointer, apkrt::dl::vdso_header());
         if (auto *start_main_thread = apkrt::dl::start_main_thread()) {
             auto guest_start = apkrt::dl::guest_start(reinterpret_cast<void *>(start.stack_pointer));
             if (apkrt::call_guest(start_main_thread, &guest_start) != 0) {

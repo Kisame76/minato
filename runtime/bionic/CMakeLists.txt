@@ -385,6 +385,24 @@ apk_bionic_unit(apk_jsc SOURCES "${android_sources}/jsc.c" INCLUDES ${android_in
   CFLAGS -Wall -Wextra STRICT)
 apk_bionic_library(libminato-jsc UNITS apk_jsc NEEDED libc)
 
+# libminato-vdso.so (ADR-0021): the stand-in for Linux's arm64 vDSO (src/vdso.S), which the loader loads with every
+# program as "[vdso]" and names in AT_SYSINFO_EHDR. Linked as Linux links its vDSO: no libraries, a SysV hash table
+# alone, version LINUX_2.6.39 (src/vdso.map), one segment in which addresses equal file offsets (src/vdso.lds), not
+# apk_bionic_library's flags; tools/vdso-image.py then makes that segment the whole file, section headers included.
+# Its soname is Linux's, linux-vdso.so.1, as code that walks the loaded modules finds it on Android; its file keeps its
+# own name in lib64 (tools/guest-check.py knows it). NO_SONAME stops CMake adding -soname=libminato-vdso.so.
+set(vdso_map "${CMAKE_CURRENT_SOURCE_DIR}/src/vdso.map")
+set(vdso_script "${CMAKE_CURRENT_SOURCE_DIR}/src/vdso.lds")
+apk_bionic_unit(apk_vdso SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/vdso.S" STRICT)
+add_library(guest_libminato-vdso SHARED "$<TARGET_OBJECTS:apk_vdso>")
+set_target_properties(guest_libminato-vdso PROPERTIES OUTPUT_NAME libminato-vdso PREFIX "" SUFFIX ".so"
+  NO_SONAME TRUE LINKER_LANGUAGE C LINK_DEPENDS "${vdso_map};${vdso_script}")
+target_link_options(guest_libminato-vdso PRIVATE ${apk_target} -nostdlib -Wl,--no-undefined
+  -Wl,-z,max-page-size=16384 -Wl,-z,noexecstack -Wl,--build-id=md5 -Wl,--hash-style=sysv
+  -Wl,-soname,linux-vdso.so.1 "-Wl,--version-script=${vdso_map}" "-Wl,-T,${vdso_script}")
+add_custom_command(TARGET guest_libminato-vdso POST_BUILD
+  COMMAND ${Python3_EXECUTABLE} "${APK_ROOT}/tools/vdso-image.py" "$<TARGET_FILE:guest_libminato-vdso>" VERBATIM)
+
 # activity-host (ADR-0028, decision 1): the guest program /system/bin/activity-host, which plays Android's app
 # process for a NativeActivity (runtime/activity-host): the session's events become the app's callbacks, with
 # libandroid's asset manager and the JNI stub. A PIE with linker64 as its interpreter, like the NDK's
