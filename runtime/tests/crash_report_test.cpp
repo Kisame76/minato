@@ -609,4 +609,174 @@ TEST(an_abort_message_without_its_magic_or_past_160_bytes_is_cut_or_left_out) {
     apkrt::crash::reset_abort_message();
 }
 
+// MARK: - The fault-history line (what led up to the fault)
+
+namespace {
+
+using apkrt::crash::FileClass;
+
+// Captures one write_fault_history_line() call through a pipe.
+std::string history_line(const apkrt::crash::FaultHistory &fault) {
+    int fds[2];
+    if (::pipe(fds) != 0) return "<pipe failed>";
+    apkrt::crash::write_fault_history_line(fds[1], fault);
+    ::close(fds[1]);
+    char buffer[4096];
+    const ssize_t read = ::read(fds[0], buffer, sizeof buffer);
+    ::close(fds[0]);
+    return read > 0 ? std::string(buffer, static_cast<std::size_t>(read)) : std::string();
+}
+
+apkrt::crash::PathClass class_of(FileClass file, std::uint16_t module = 0) {
+    apkrt::crash::PathClass result;
+    result.file = file;
+    result.module = module;
+    return result;
+}
+
+}  // namespace
+
+TEST(a_path_is_classed_by_where_it_leads_never_by_its_name) {
+    register_two();
+    using apkrt::crash::classify_path;
+    const auto maps = classify_path("/proc/self/maps");
+    CHECK(maps.file == FileClass::proc && std::string(maps.entry) == "self/maps");
+    CHECK(std::string(classify_path("/proc/4242/task/4243/stat").entry) == "N/task/N/stat");
+    CHECK(std::string(classify_path("/proc/self/map_files/7000-8000").entry) == "self/map_files/N-N");
+    CHECK(std::string(classify_path("/proc/self/Status").entry) == "self/?tatus");
+    CHECK(std::string(classify_path("/proc/self/task/4243/comm/and/more").entry) == "self/task/N/comm/a");  // 18 bytes
+    CHECK(classify_path("/proc").file == FileClass::proc && classify_path("/proc").entry[0] == '\0');
+    CHECK(classify_path("/procfs/x").file == FileClass::other);
+    CHECK(classify_path("/sys/devices/system/cpu/online").file == FileClass::sys);
+    CHECK(classify_path("/dev/__properties__").file == FileClass::dev);
+    CHECK(classify_path("/dev").file == FileClass::dev);
+    // A loaded library's file by its last component, wherever it lies, and the module it is.
+    const auto own = classify_path("/data/app/~~a/com.example-b/lib/arm64/libMyGame.so");
+    CHECK(own.file == FileClass::lib && own.module == 2);
+    const auto relative = classify_path("libil2cpp.so");
+    CHECK(relative.file == FileClass::lib && relative.module == 1);
+    CHECK(classify_path("/system/lib64/libc.so").file == FileClass::other);  // a library that is not loaded
+    CHECK(classify_path("/data/app/~~a/com.example-b/base.apk").file == FileClass::apk);
+    CHECK(classify_path("split_config.arm64_v8a.apk").file == FileClass::apk);
+    CHECK(classify_path("/data/app/~~a/com.example-b/oat/arm64/base.odex").file == FileClass::code);
+    for (const char *data : {"/data/data/com.example/files/x", "/data/user/0/com.example",
+                             "/data/user_de/0/com.example", "/storage/emulated/0/Android/data/com.example",
+                             "/sdcard/Download/x"}) {
+        CHECK(classify_path(data).file == FileClass::data);
+    }
+    CHECK(classify_path("/data/local/tmp/x").file == FileClass::other);
+    CHECK(classify_path("files/x").file == FileClass::relative);
+    CHECK(classify_path("").file == FileClass::none);
+    apkrt::crash::reset_modules();
+}
+
+TEST(the_history_line_lists_the_last_calls_with_their_classes_and_what_the_process_did_with_the_files) {
+    // The app's own library (masked, "other") faults after it read /proc/self/maps, looked for a /dev file, opened,
+    // read and mapped its own file and opened an APK: the line names its role, what its converter rewrote, the two
+    // files' counts and the calls oldest first, a call on IL2CPP's file as "lib-IL2CPP", never a name.
+    register_two();
+    apkrt::crash::reset_file_use();
+    using apkrt::crash::classify_path;
+    using apkrt::crash::record_syscall;
+    apkrt::crash::SyscallHistory history;
+    record_syscall(history, 56, 3, classify_path("/proc/self/maps"));
+    record_syscall(history, 63, 64, class_of(FileClass::proc));
+    record_syscall(history, 56, -2, classify_path("/dev/fault-site-none"));
+    record_syscall(history, 56, 5, classify_path("/data/app/~~a/com.example-b/lib/arm64/libMyGame.so"));
+    record_syscall(history, 222, 0x70'0000'0000, class_of(FileClass::lib, 2));
+    record_syscall(history, 79, 0, classify_path("/data/app/~~a/com.example-b/lib/arm64/libil2cpp.so"));
+    record_syscall(history, 56, 6, classify_path("/data/app/~~a/com.example-b/base.apk"));
+    record_syscall(history, 173, 4242, {});
+    apkrt::crash::note_file_use(FileClass::lib, 2, apkrt::crash::FileUse::open);
+    apkrt::crash::note_file_use(FileClass::lib, 2, apkrt::crash::FileUse::read, 64);
+    apkrt::crash::note_file_use(FileClass::lib, 2, apkrt::crash::FileUse::map);
+    apkrt::crash::note_file_use(FileClass::lib, 1, apkrt::crash::FileUse::open);  // IL2CPP's: not the faulting one
+    apkrt::crash::note_file_use(FileClass::apk, 0, apkrt::crash::FileUse::open);
+    apkrt::crash::note_file_use(FileClass::other, 0, apkrt::crash::FileUse::open);  // counted nowhere
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x300040;
+    fault.sites_known = true;
+    fault.x18_islands = 2;
+    fault.thread_pointer_reads = 1;
+    fault.syscalls = 3;
+    fault.branch_words = 7;
+    fault.history = &history;
+    fault.upto = history.count;
+    const std::string line = history_line(fault);
+    CHECK(line == "E/apkrt: fault-history lib other sites x18 2 tp 1/0 svc 3 hooks 0 branch-words 7 lib-file open 1 "
+                  "read 1/64 map 1 apk open 1 read 0/0 map 0 recent 8/8: 56@proc/self/maps=3 63@proc=64 56@dev=e2 "
+                  "56@lib-fault=5 222@lib-fault=0x7000000000 79@lib-IL2CPP=0 56@apk=6 173=4242\n");
+    CHECK(line.find("MyGame") == std::string::npos);
+    // Without the container's counts or its runs, and without a history.
+    fault.sites_known = false;
+    fault.history = nullptr;
+    CHECK(history_line(fault) == "E/apkrt: fault-history lib other sites - lib-file open 1 read 1/64 map 1 apk open 1 "
+                                 "read 0/0 map 0 recent -\n");
+    fault.sites_known = true;
+    fault.branch_words = -1;
+    CHECK(history_line(fault).find(" hooks 0 branch-words unknown lib-file ") != std::string::npos);
+    fault.pc = 0x9999;  // in no registered library: nothing
+    CHECK(history_line(fault).empty());
+    apkrt::crash::reset_file_use();
+    CHECK(apkrt::crash::file_use(FileClass::lib, 2).opens == 0 && apkrt::crash::file_use(FileClass::apk, 0).opens == 0);
+    apkrt::crash::reset_modules();
+}
+
+TEST(the_history_shows_at_most_32_calls_before_the_fault_and_counts_the_ones_after_it) {
+    register_two();
+    apkrt::crash::reset_file_use();
+    apkrt::crash::SyscallHistory history;
+    for (std::uint64_t number = 0; number < 100; ++number) apkrt::crash::record_syscall(history, number, 0, {});
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x100040;
+    fault.history = &history;
+    const auto recent = [&](std::uint64_t upto) {
+        fault.upto = upto;
+        const std::string line = history_line(fault);
+        const auto at = line.find(" recent ");
+        return at == std::string::npos ? line : line.substr(at + 1);
+    };
+    std::string newest = "recent 32/100:";
+    for (int number = 68; number < 100; ++number) newest += std::format(" {}=0", number);
+    CHECK(recent(100) == newest + "\n");
+    // A held fault: the handler made 10 calls before the death, so the 32 before the fault are still in the ring.
+    std::string held = "recent 32/90 after 10:";
+    for (int number = 58; number < 90; ++number) held += std::format(" {}=0", number);
+    CHECK(recent(90) == held + "\n");
+    // 60 calls after it have overwritten all but the 4 newest before it.
+    CHECK(recent(40) == "recent 4/40 after 60: 36=0 37=0 38=0 39=0\n");
+    CHECK(recent(30) == "recent 0/30 after 70:\n");
+    CHECK(recent(500) == newest + "\n");  // a count past the history's is the history's
+    apkrt::crash::SyscallHistory few;
+    apkrt::crash::record_syscall(few, 63, -4095, {});
+    apkrt::crash::record_syscall(few, 63, -4096, {});
+    apkrt::crash::record_syscall(few, 63, 65535, {});
+    apkrt::crash::record_syscall(few, 63, 65536, {});
+    fault.history = &few;
+    CHECK(recent(4) == "recent 4/4: 63=e4095 63=0xfffffffffffff000 63=65535 63=0x10000\n");
+    apkrt::crash::reset_modules();
+}
+
+TEST(the_runtimes_own_syscalls_never_push_the_threads_calls_out_of_its_history) {
+    register_two();
+    apkrt::crash::reset_file_use();
+    apkrt::crash::SyscallHistory history;
+    apkrt::crash::record_syscall(history, 56, 3, {});
+    apkrt::crash::record_syscall(history, 63, 64, {});
+    // An engine's thread resolving its functions: 100 dlsym calls (the loader's 4097) and a window post (4121).
+    for (int index = 0; index < 100; ++index) apkrt::crash::record_syscall(history, 4097, 0x10abb09d8, {});
+    apkrt::crash::record_syscall(history, 4121, 0, {});
+    apkrt::crash::record_syscall(history, 4095, 0, {});  // below 4096 still Linux's range: kept
+    apkrt::crash::record_syscall(history, 57, 0, {});
+    CHECK(history.count == 4);
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x100040;
+    fault.history = &history;
+    fault.upto = history.count;
+    const std::string line = history_line(fault);
+    CHECK(line.ends_with(" recent 4/4: 56=3 63=64 4095=0 57=0\n"));
+    CHECK(line.find("0x10abb09d8") == std::string::npos);
+    apkrt::crash::reset_modules();
+}
+
 int main() { return apk::testing::run_all(); }

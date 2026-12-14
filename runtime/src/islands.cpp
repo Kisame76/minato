@@ -69,6 +69,16 @@ const Container *container_at(std::uint64_t pc) {
     return nullptr;
 }
 
+const Container *image_container_at(std::uint64_t address) {
+    for (const auto *container = first.load(std::memory_order_acquire); container != nullptr;
+         container = container->next) {
+        if (address - (container->header + container->info->image_offset) < container->info->image_size) {
+            return container;
+        }
+    }
+    return nullptr;
+}
+
 const apk_island *island_at(const Container &container, std::uint64_t pc) {
     const auto offset = pc - container.header;
     const auto *table = reinterpret_cast<const apk_island *>(container.header + container.info->islands);

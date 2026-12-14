@@ -12,6 +12,10 @@
 // "sized" does the same through fstat's st_size of a file of 0x10470 bytes: base-from names fstat's st_size.
 // "message" writes a line to stderr, sets bionic's abort message and calls abort() (134), as an engine's
 // std::terminate or a library's assert does: the runtime's abort-site line quotes both.
+// "history" first has its library open /proc/self/maps, a /dev file that is not there, the library's own file
+// (/data/local/tmp/lib-copy/libfault-site.so) and an APK (fault_site_touch_files), calls dlsym 100 times, then reads
+// through a NULL base (139): the fault-history line after the fault-site line lists those calls (not the dlsym ones,
+// the runtime's own) and counts what it did with the two files.
 // runtime/tests/fault_site_run.py checks the runtime's fault-site line for each. Built with FAULT_SITE_MODE
 // (fault-site-test-<mode>) it runs that mode without an argument, for runners that start a program without one
 // (fixtures/tests.txt, the iPhone's fixture runner).
@@ -28,6 +32,7 @@ unsigned char fault_site_read_x18(unsigned long index);
 unsigned char fault_site_read_gx18(const unsigned char *base, unsigned long index);
 double fault_site_read_returned(void);
 double fault_site_read_sized(void);
+int fault_site_touch_files(const char *own_file, const char *apk);
 int fault_site_catch(void);
 
 static const struct {
@@ -46,6 +51,7 @@ static const struct {
     {"returned", 0},
     {"sized", 0},
     {"message", 0},
+    {"history", 0},
 };
 
 /// Loads the reporter's library, as an app loads a crash-reporting SDK, and installs its handler; 0 or -1.
@@ -69,7 +75,8 @@ int main(int argc, char **argv) {
     }
     if (ending < 0) {
         fprintf(stderr, "usage: fault-site-test "
-                        "null|x18|exception|chained|abort|twice|recover|crash|gx18|returned|sized|message\n");
+                        "null|x18|exception|chained|abort|twice|recover|crash|gx18|returned|sized|message|"
+                        "history\n");
         return 2;
     }
     printf("reading %s\n", mode);
@@ -92,6 +99,22 @@ int main(int argc, char **argv) {
         fprintf(stderr, "fault-site-test: giving up in /data/local/tmp/fault-site-state\n");
         android_set_abort_message("fault-site-test: \"state\" broken at /data/local/tmp/fault-site-state");
         abort();
+    }
+    if (strcmp(mode, "history") == 0) {
+        const int failed = fault_site_touch_files("/data/local/tmp/lib-copy/libfault-site.so",
+                                                  "/data/local/tmp/fault-site-app.apk");
+        if (failed != 0) {
+            printf("touch failed at %d\n", failed);
+            return 2;
+        }
+        // Then resolves a function 100 times, as an engine's main thread does by the thousand: dlsym is one of the
+        // runtime's own syscalls, which the history leaves out, so the calls above stay the newest ones it shows.
+        for (int index = 0; index < 100; ++index) {
+            if (dlsym(RTLD_DEFAULT, "getppid") == NULL) {
+                printf("no getppid: %s\n", dlerror());
+                return 2;
+            }
+        }
     }
     if (ending != 0 && fault_site_install(ending) != 0) {
         printf("no handler\n");

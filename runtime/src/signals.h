@@ -140,6 +140,7 @@ struct ThreadSignals {
         GuestContext context{};     // the guest's state at the fault
         std::uint64_t guest_x18 = 0;     // the guest's x18 then, as setup_frame resolves it
         bool guest_x18_renamed = false;  // from a (c) range's rename register, not TSD slot 11
+        std::uint64_t history_upto = 0;  // the thread's syscall history count then (the fault-history line)
     } held_fault;
 
     ThreadSignals() = default;

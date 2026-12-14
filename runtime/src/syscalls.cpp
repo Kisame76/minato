@@ -36,6 +36,7 @@
 #include "threads.h"
 #include "windows.h"
 
+#include <mach/mach.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
@@ -1217,6 +1218,131 @@ void note_stat_size(const apkrt_syscall_frame &frame) {
     apkrt::crash::note_return(static_cast<std::uint32_t>(number) | apkrt::crash::return_st_size, size);
 }
 
+// --- A real session's syscall history (crash_report.h, the fault-history line) -------------------------------------
+
+/// The argument that holds a syscall's path, for the history; -1 for a call without one.
+int path_argument(std::uint64_t number) {
+    switch (number) {
+        case nr::openat:
+        case nr::newfstatat:
+        case nr::faccessat:
+        case nr::faccessat2:
+        case nr::readlinkat:
+        case nr::mkdirat:
+        case nr::unlinkat:
+        case nr::linkat:
+        case nr::fchmodat:
+        case nr::fchownat:
+        case nr::utimensat:
+        case nr::inotify_add_watch:
+        case nr::renameat2: return 1;
+        case nr::statfs:
+        case nr::truncate:
+        case nr::chdir: return 0;
+        case nr::symlinkat: return 2;
+        default: return -1;
+    }
+}
+
+/// Whether a syscall's first argument is a descriptor whose class the history shows.
+bool on_descriptor(std::uint64_t number) {
+    switch (number) {
+        case nr::read:
+        case nr::write:
+        case nr::readv:
+        case nr::writev:
+        case nr::pread64:
+        case nr::pwrite64:
+        case nr::preadv:
+        case nr::pwritev:
+        case nr::lseek:
+        case nr::fstat:
+        case nr::getdents64:
+        case nr::fstatfs:
+        case nr::ftruncate:
+        case nr::fsync:
+        case nr::fdatasync:
+        case nr::fcntl:
+        case nr::ioctl: return true;
+        default: return false;
+    }
+}
+
+bool is_read(std::uint64_t number) {
+    return number == nr::read || number == nr::readv || number == nr::pread64 || number == nr::preadv;
+}
+
+/// Copies the guest's string at `address` into `out` (at most `size` - 1 bytes and a terminator) a page at a time, so
+/// that an address the guest got wrong reads as nothing instead of faulting the runtime; its length, 0 for none.
+std::size_t copy_guest_string(std::uint64_t address, char *out, std::size_t size) {
+    static const auto page = static_cast<std::uint64_t>(::getpagesize());
+    std::size_t length = 0;
+    while (length + 1 < size) {
+        const std::uint64_t at = address + length;
+        const std::size_t chunk = static_cast<std::size_t>(
+            std::min<std::uint64_t>(((at | (page - 1)) + 1) - at, size - 1 - length));
+        vm_size_t read = 0;
+        if (::vm_read_overwrite(::mach_task_self(), static_cast<vm_address_t>(at), chunk,
+                                reinterpret_cast<vm_address_t>(out + length), &read) != KERN_SUCCESS ||
+            read != chunk) {
+            break;
+        }
+        if (const void *end = std::memchr(out + length, '\0', chunk); end != nullptr) {
+            return static_cast<std::size_t>(static_cast<const char *>(end) - out);
+        }
+        length += chunk;
+    }
+    out[length] = '\0';
+    return length;
+}
+
+/// Records the call in the calling guest thread's history: its number, its result and the class of its path or
+/// descriptor (an openat's new number keeps its path's class), and counts what it did with a loaded library's file or
+/// an APK: opened, read or mapped it. Not the runtime's own syscalls (crash_report.h first_runtime_syscall).
+void note_history(const apkrt_syscall_frame &frame, long result) {
+    const std::uint64_t number = frame.x[8];
+    if (number >= apkrt::crash::first_runtime_syscall) return;
+    apkrt::threads::GuestThread *thread = apkrt::threads::current();
+    if (thread == nullptr) return;
+    using apkrt::crash::FileClass;
+    using apkrt::crash::FileUse;
+    apkrt::crash::PathClass file;
+    if (const int argument = path_argument(number); argument >= 0) {
+        // x[31] holds the first argument as the call got it (the dispatcher keeps it for a restart).
+        const std::uint64_t address = argument == 0 ? frame.x[31] : frame.x[argument];
+        char path[512];
+        if (const std::size_t length = address != 0 ? copy_guest_string(address, path, sizeof path) : 0; length > 0) {
+            file = apkrt::crash::classify_path(std::string_view(path, length));
+        }
+        if (number == nr::openat && result >= 0 && file.file != FileClass::none) {
+            if (const auto description = apkrt::descriptors::get(static_cast<int>(result))) {
+                description->history_file.store(
+                    static_cast<std::uint32_t>(file.file) | static_cast<std::uint32_t>(file.module) << 8,
+                    std::memory_order_relaxed);
+            }
+            apkrt::crash::note_file_use(file.file, file.module, FileUse::open);
+        }
+    } else if (const bool mapping = number == nr::mmap; mapping || on_descriptor(number)) {
+        constexpr std::uint64_t map_anonymous = 0x20;  // Linux's MAP_ANONYMOUS
+        const auto fd = static_cast<std::int32_t>(mapping ? frame.x[4] : frame.x[31]);
+        if (fd >= 0 && !(mapping && (frame.x[3] & map_anonymous) != 0)) {
+            if (const auto description = apkrt::descriptors::get(fd)) {
+                const std::uint32_t tag = description->history_file.load(std::memory_order_relaxed);
+                file.file = static_cast<FileClass>(tag & 0xff);
+                file.module = static_cast<std::uint16_t>(tag >> 8);
+            }
+        }
+        if (file.file == FileClass::lib || file.file == FileClass::apk) {
+            if (mapping && result >= 0) {
+                apkrt::crash::note_file_use(file.file, file.module, FileUse::map);
+            } else if (is_read(number) && result > 0) {
+                apkrt::crash::note_file_use(file.file, file.module, FileUse::read, static_cast<std::uint64_t>(result));
+            }
+        }
+    }
+    apkrt::crash::record_syscall(thread->history, number, result, file);
+}
+
 }  // namespace
 
 extern "C" void *apkrt_syscall_dispatch(apkrt_syscall_frame *frame) {
@@ -1231,6 +1357,8 @@ extern "C" void *apkrt_syscall_dispatch(apkrt_syscall_frame *frame) {
     // the few in [4 KiB, 4 GiB).
     apkrt::crash::note_return(static_cast<std::uint32_t>(frame->x[8]), static_cast<std::uint64_t>(result));
     if (result == 0) note_stat_size(*frame);
+    // The thread's last syscalls, for the fault-history line of a real session (crash_report.h).
+    if (apkrt::crash::history_enabled()) note_history(*frame, result);
     if (tracing()) trace(*frame, &result);
     if (result == -linux_errno::enoent || result == -linux_errno::eacces || result == -linux_errno::enotdir) {
         // Only an app process (one with a session) shows them in its log, so only it keeps them.

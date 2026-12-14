@@ -708,6 +708,290 @@ void write_fault_site_line(int fd, const FaultSite &site) {
     static_cast<void>(::write(fd, line, at));
 }
 
+// --- The fault-history line ------------------------------------------------------------------------------------------
+
+namespace {
+
+std::atomic<bool> history_on{false};
+
+/// What the process did with one library's file, or with its APKs (file_use).
+struct FileUseSlot {
+    std::atomic<std::uint64_t> opens{0};
+    std::atomic<std::uint64_t> reads{0};
+    std::atomic<std::uint64_t> bytes{0};
+    std::atomic<std::uint64_t> maps{0};
+};
+FileUseSlot module_use[max_modules];
+FileUseSlot apk_use;
+
+FileUseSlot *use_slot(FileClass file, std::uint16_t module) {
+    if (file == FileClass::apk) return &apk_use;
+    if (file == FileClass::lib && module >= 1 && module <= max_modules) return &module_use[module - 1];
+    return nullptr;
+}
+
+/// The registered module named `name`, its index + 1, or 0.
+std::uint16_t module_named(string_view name) {
+    const std::size_t count = registered_count.load(std::memory_order_acquire);
+    for (std::size_t index = 0; index < count; ++index) {
+        const RegisteredModule &module = registered_modules[index];
+        if (string_view(module.soname, module.soname_size) == name) return static_cast<std::uint16_t>(index + 1);
+    }
+    return 0;
+}
+
+/// The registered module that holds `address`, its index + 1, or 0.
+std::uint16_t module_at(std::uint64_t address) {
+    const std::size_t count = registered_count.load(std::memory_order_acquire);
+    for (std::size_t index = 0; index < count; ++index) {
+        const RegisteredModule &module = registered_modules[index];
+        if (address >= module.image_begin && address < module.image_end) return static_cast<std::uint16_t>(index + 1);
+    }
+    return 0;
+}
+
+/// `rest` (a path below "/proc/") masked into `entry`, as PathClass says.
+void mask_entry(string_view rest, char (&entry)[19]) {
+    std::size_t at = 0;
+    for (std::size_t index = 0; index < rest.size() && at + 1 < sizeof entry; ++index) {
+        const char byte = rest[index];
+        if (byte >= '0' && byte <= '9') {
+            entry[at++] = 'N';
+            while (index + 1 < rest.size() && rest[index + 1] >= '0' && rest[index + 1] <= '9') ++index;
+            continue;
+        }
+        const bool kept = (byte >= 'a' && byte <= 'z') || byte == '_' || byte == '.' || byte == '-' || byte == '/';
+        entry[at++] = kept ? byte : '?';
+    }
+    entry[at] = '\0';
+}
+
+bool below(string_view path, string_view folder) {
+    return path == folder || (starts_with(path, folder) && path.size() > folder.size() && path[folder.size()] == '/');
+}
+
+const char *file_class_name(FileClass file) {
+    switch (file) {
+        case FileClass::proc: return "proc";
+        case FileClass::sys: return "sys";
+        case FileClass::dev: return "dev";
+        case FileClass::lib: return "lib";
+        case FileClass::apk: return "apk";
+        case FileClass::code: return "code";
+        case FileClass::data: return "data";
+        case FileClass::other: return "other";
+        case FileClass::relative: return "rel";
+        case FileClass::none: break;
+    }
+    return "";
+}
+
+/// " <label> open <n> read <calls>/<bytes> map <n>".
+void append_use(char *out, std::size_t cap, std::size_t &at, const char *label, const FileUseCounts &counts) {
+    append(out, cap, at, label);
+    append(out, cap, at, " open ");
+    append_decimal(out, cap, at, static_cast<unsigned long>(counts.opens));
+    append(out, cap, at, " read ");
+    append_decimal(out, cap, at, static_cast<unsigned long>(counts.reads));
+    append(out, cap, at, "/");
+    append_decimal(out, cap, at, static_cast<unsigned long>(counts.bytes));
+    append(out, cap, at, " map ");
+    append_decimal(out, cap, at, static_cast<unsigned long>(counts.maps));
+}
+
+/// " <number>[@<class>]=<result>" for one event; `faulting` is the faulting library's module (index + 1).
+void append_event(char *out, std::size_t cap, std::size_t &at, const SyscallEvent &event, std::uint16_t faulting) {
+    append(out, cap, at, " ");
+    append_decimal(out, cap, at, event.number);
+    if (event.file != FileClass::none) {
+        append(out, cap, at, "@");
+        if (event.file == FileClass::lib) {
+            const std::size_t count = registered_count.load(std::memory_order_acquire);
+            append(out, cap, at, "lib-");
+            if (event.module == faulting) {
+                append(out, cap, at, "fault");
+            } else if (event.module >= 1 && event.module <= count) {
+                const RegisteredModule &module = registered_modules[event.module - 1];
+                append(out, cap, at, library_role(string_view(module.soname, module.soname_size)));
+            } else {
+                append(out, cap, at, "?");
+            }
+        } else {
+            append(out, cap, at, file_class_name(event.file));
+            if (event.file == FileClass::proc && event.entry[0] != '\0') {
+                append(out, cap, at, "/");
+                append(out, cap, at, string_view(event.entry, ::strnlen(event.entry, sizeof event.entry)));
+            }
+        }
+    }
+    append(out, cap, at, "=");
+    if (event.result < 0 && event.result >= -4095) {
+        append(out, cap, at, "e");
+        append_decimal(out, cap, at, static_cast<unsigned long>(-event.result));
+    } else if (event.result >= 0 && event.result <= 65535) {
+        append_decimal(out, cap, at, static_cast<unsigned long>(event.result));
+    } else {
+        append(out, cap, at, "0x");
+        append_hex(out, cap, at, static_cast<std::uint64_t>(event.result));
+    }
+}
+
+}  // namespace
+
+PathClass classify_path(string_view path) {
+    PathClass result;
+    if (path.size() > 4096) path = path.substr(0, 4096);
+    if (path.empty()) return result;
+    if (below(path, "/proc")) {
+        result.file = FileClass::proc;
+        mask_entry(path.size() > 6 ? path.substr(6) : string_view(), result.entry);
+        return result;
+    }
+    if (below(path, "/sys")) {
+        result.file = FileClass::sys;
+        return result;
+    }
+    if (below(path, "/dev")) {
+        result.file = FileClass::dev;
+        return result;
+    }
+    const string_view name = path.substr(path.rfind('/') + 1);  // npos + 1 is 0: the whole path
+    if (!name.empty()) {
+        if (const std::uint16_t module = module_named(name); module != 0) {
+            result.file = FileClass::lib;
+            result.module = module;
+            return result;
+        }
+        if (name.size() > 4 && name.substr(name.size() - 4) == ".apk") {
+            result.file = FileClass::apk;
+            return result;
+        }
+    }
+    if (path.front() != '/') {
+        result.file = FileClass::relative;
+    } else if (below(path, "/data/app")) {
+        result.file = FileClass::code;
+    } else if (below(path, "/data/data") || below(path, "/data/user") || below(path, "/data/user_de") ||
+               below(path, "/storage") || below(path, "/sdcard")) {
+        result.file = FileClass::data;
+    } else {
+        result.file = FileClass::other;
+    }
+    return result;
+}
+
+void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file) {
+    if (number >= first_runtime_syscall) return;  // the runtime's own (crash_report.h)
+    SyscallEvent &event = history.events[history.count % history_size];
+    event.result = result;
+    event.number = static_cast<std::uint16_t>(number);  // Linux arm64's numbers are below 2^16
+    event.module = file.module;
+    event.file = file.file;
+    std::memcpy(event.entry, file.entry, sizeof event.entry);
+    // The thread's own signal handler reads the ring: the event is complete before the count shows it.
+    std::atomic_signal_fence(std::memory_order_release);
+    history.count = history.count + 1;
+}
+
+bool history_enabled() { return history_on.load(std::memory_order_relaxed); }
+
+void enable_history(bool enabled) { history_on.store(enabled, std::memory_order_relaxed); }
+
+void note_file_use(FileClass file, std::uint16_t module, FileUse use, std::uint64_t bytes) {
+    FileUseSlot *slot = use_slot(file, module);
+    if (slot == nullptr) return;
+    switch (use) {
+        case FileUse::open: slot->opens.fetch_add(1, std::memory_order_relaxed); break;
+        case FileUse::read:
+            slot->reads.fetch_add(1, std::memory_order_relaxed);
+            slot->bytes.fetch_add(bytes, std::memory_order_relaxed);
+            break;
+        case FileUse::map: slot->maps.fetch_add(1, std::memory_order_relaxed); break;
+    }
+}
+
+FileUseCounts file_use(FileClass file, std::uint16_t module) {
+    const FileUseSlot *slot = use_slot(file, module);
+    if (slot == nullptr) return {};
+    return {.opens = slot->opens.load(std::memory_order_relaxed),
+            .reads = slot->reads.load(std::memory_order_relaxed),
+            .bytes = slot->bytes.load(std::memory_order_relaxed),
+            .maps = slot->maps.load(std::memory_order_relaxed)};
+}
+
+void reset_file_use() {
+    for (FileUseSlot *slot = module_use; slot != module_use + max_modules; ++slot) {
+        slot->opens.store(0, std::memory_order_relaxed);
+        slot->reads.store(0, std::memory_order_relaxed);
+        slot->bytes.store(0, std::memory_order_relaxed);
+        slot->maps.store(0, std::memory_order_relaxed);
+    }
+    apk_use.opens.store(0, std::memory_order_relaxed);
+    apk_use.reads.store(0, std::memory_order_relaxed);
+    apk_use.bytes.store(0, std::memory_order_relaxed);
+    apk_use.maps.store(0, std::memory_order_relaxed);
+}
+
+void write_fault_history_line(int fd, const FaultHistory &fault) {
+    const std::uint16_t faulting = module_at(fault.pc);
+    if (faulting == 0) return;
+    const RegisteredModule &module = registered_modules[faulting - 1];
+    char line[2048];  // the longest: 32 events of a 3-digit number, an 18-byte /proc entry and a 64-bit result
+    std::size_t at = 0;
+    constexpr std::size_t cap = sizeof line;
+    append(line, cap, at, "E/apkrt: fault-history lib ");
+    append(line, cap, at, library_role(string_view(module.soname, module.soname_size)));
+    append(line, cap, at, " sites ");
+    if (!fault.sites_known) {
+        append(line, cap, at, "-");
+    } else {
+        append(line, cap, at, "x18 ");
+        append_decimal(line, cap, at, fault.x18_islands);
+        append(line, cap, at, " tp ");
+        append_decimal(line, cap, at, fault.thread_pointer_reads);
+        append(line, cap, at, "/");
+        append_decimal(line, cap, at, fault.thread_pointer_writes);
+        append(line, cap, at, " svc ");
+        append_decimal(line, cap, at, fault.syscalls);
+        append(line, cap, at, " hooks ");
+        append_decimal(line, cap, at, fault.entry_hooks);
+        append(line, cap, at, " branch-words ");
+        if (fault.branch_words < 0) {
+            append(line, cap, at, "unknown");
+        } else {
+            append_decimal(line, cap, at, static_cast<unsigned long>(fault.branch_words));
+        }
+    }
+    append_use(line, cap, at, " lib-file", file_use(FileClass::lib, faulting));
+    append_use(line, cap, at, " apk", file_use(FileClass::apk, 0));
+    append(line, cap, at, " recent ");
+    if (fault.history == nullptr) {
+        append(line, cap, at, "-");
+    } else {
+        const SyscallHistory &history = *fault.history;
+        const std::uint64_t count = history.count;
+        const std::uint64_t upto = fault.upto < count ? fault.upto : count;
+        const std::uint64_t after = count - upto;
+        // The events before `upto` still in the ring: the later ones have overwritten the oldest.
+        const std::uint64_t kept = after < history_size ? history_size - after : 0;
+        std::uint64_t shown = upto < kept ? upto : kept;
+        if (shown > history_shown) shown = history_shown;
+        append_decimal(line, cap, at, static_cast<unsigned long>(shown));
+        append(line, cap, at, "/");
+        append_decimal(line, cap, at, static_cast<unsigned long>(upto));
+        if (after != 0) {
+            append(line, cap, at, " after ");
+            append_decimal(line, cap, at, static_cast<unsigned long>(after));
+        }
+        append(line, cap, at, ":");
+        for (std::uint64_t index = upto - shown; index < upto; ++index) {
+            append_event(line, cap, at, history.events[index % history_size], faulting);
+        }
+    }
+    append(line, cap, at, "\n");
+    static_cast<void>(::write(fd, line, at));
+}
+
 namespace {
 
 std::atomic<std::uint64_t> abort_message_mapping{0};

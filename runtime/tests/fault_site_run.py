@@ -22,7 +22,16 @@ libfault-site-x18.S), so the process ends with SIGSEGV at 0x1087b in libfault-si
   - The line's x18 is the hardware register, gx18 the guest's x18 as the signal path resolves it, with where it
     came from (slot11, or rename in a (c) range): "x18" gives gx18 0, "gx18" (the guest's x18 set to 0x5a5a0000, a
     read through a NULL base in x0 with index x1) gives gx18 0x5a5a0000 from slot11, whatever the hardware x18 is.
-  - Without it (the fixture harness): no fault-site line.
+  - With the flag, ONE fault-history line follows every fault-site line: "E/apkrt: fault-history lib other sites x18
+    <islands> tp <reads>/<writes> svc <n> hooks <n> branch-words <n> lib-file open <n> read <calls>/<bytes> map <n> apk
+    open <n> read <calls>/<bytes> map <n> recent <shown>/<upto>[ after <n>]: <events>". libfault-site.so's two words on
+    x18 are islands, so x18 is at least 1 and branch-words at least 2. recent shows the thread's last syscalls before
+    the fault, at most 32, each "<number>[@<class>]=<result>"; " after <n>" only where a handler held the fault and
+    made calls before the death ("abort", "twice", "crash"). "history" first opens /proc/self/maps, a /dev file that
+    is not there, the library's own file (a copy at /data/local/tmp/lib-copy) and an APK it makes: its last 17 events
+    are those calls with their classes, lib-file "open 1 read 1/64 map 1" and apk "open 1 read 1/16 map 1"; the other
+    modes open neither.
+  - Without it (the fixture harness): no fault-site line and no fault-history line.
   - Both: the exit report records "signal: 11 (Segmentation fault)" and "fault: 0x1087b" (ADR-0032 decision 8).
   - "exception", with the flag: a C++ exception thrown in libfault-site-throw.so and caught in libfault-site.so ends
     with 0 and "caught", as on Android, and writes no fault-site line: an unwind is no fault.
@@ -45,6 +54,7 @@ Usage: fault_site_run.py <fixtures-bin> <bionic-lib> <bionic-system> <apk-conver
 import fcntl
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -63,6 +73,56 @@ NOTHING_FROM = re.compile(r"^none \(ring wrapped \d+\)$")
 ABORT_LINE = re.compile(r'^E/apkrt: abort-site pc ((?:app library \d+|\S+)\+0x[0-9a-f]+|0x[0-9a-f]+) frames (.*) '
                         r'message (-|".*") output (-|".*")$')
 GUEST_LIBC = re.compile(r"^libc(-bigregions)?\.so\+0x[0-9a-f]+$")
+HISTORY = re.compile(r"^E/apkrt: fault-history lib (\S+) sites (-|x18 (\d+) tp (\d+)/(\d+) svc (\d+) hooks (\d+) "
+                     r"branch-words (\d+|unknown)) lib-file open (\d+) read (\d+)/(\d+) map (\d+) apk open (\d+) "
+                     r"read (\d+)/(\d+) map (\d+) recent (?:-|(\d+)/(\d+)(?: after (\d+))?:(.*))$")
+EVENT = re.compile(r"^\d+(?:@[A-Za-z0-9/_.?-]+)?=(?:e\d+|\d+|0x[0-9a-f]+)$")
+# "history"'s calls (libfault-site.c fault_site_touch_files), the last of the thread's before its fault: /proc/self/maps
+# opened, read and closed, a /dev file that is not there, the library's own file opened, read, mapped, unmapped and
+# closed, the APK opened, written, read at an offset, mapped, unmapped, closed and removed, then getppid.
+TOUCHED = [r"56@proc/self/maps=\d+", r"63@proc=64", r"57=0", r"56@dev=e2", r"56@lib-fault=\d+", r"63@lib-fault=64",
+           r"222@lib-fault=0x[0-9a-f]+", r"215=0", r"57=0", r"56@apk=\d+", r"64@apk=64", r"67@apk=16",
+           r"222@apk=0x[0-9a-f]+", r"215=0", r"57=0", r"35@apk=0", r"173=(?:\d+|0x[0-9a-f]+)"]
+HELD = ("abort", "twice", "crash")
+FAULT_LINES = ("E/apkrt: fault-site ", "E/apkrt: fault-history ")
+
+
+def history_problems(mode, line):
+    """What is wrong with `mode`'s fault-history line, [] for nothing."""
+    shape = HISTORY.match(line)
+    if shape is None:
+        return [f"fault-history line {line!r}"]
+    (role, sites, islands, _, _, _, _, words, lib_open, lib_reads, lib_bytes, lib_maps, apk_open, apk_reads, apk_bytes,
+     apk_maps, shown, upto, after, events) = shape.groups()
+    problems = []
+    if role != "other":
+        problems.append(f"lib {role}")
+    if sites == "-" or int(islands) < 1 or words == "unknown" or int(words) < 2:
+        problems.append(f"sites {sites}: want the x18 islands and at least their two branch words")
+    # At most 32, and of a held fault only those the handler's later calls left in the ring of 64.
+    if shown is None or int(shown) == 0 or int(shown) != min(int(upto), 32, 64 - int(after or 0)):
+        problems.append(f"recent {shown}/{upto} after {after}")
+        return problems
+    if (mode in HELD) != (after is not None and int(after) > 0):
+        problems.append(f"after {after}: want calls after the fault only where a handler held it")
+    tokens = events.split()
+    if len(tokens) != int(shown) or not all(EVENT.match(token) for token in tokens):
+        problems.append(f"events {events!r}")
+    # The runtime's own syscalls (4096 and up: dlopen, dlsym, the session's) are never a thread's history.
+    own = [token for token in tokens if (number := re.match(r"\d+", token)) and int(number.group()) >= 4096]
+    if own:
+        problems.append(f"the runtime's own syscalls in the history: {own[:4]}")
+    lib = (lib_open, lib_reads, lib_bytes, lib_maps)
+    apk = (apk_open, apk_reads, apk_bytes, apk_maps)
+    if mode == "history":
+        if lib != ("1", "1", "64", "1") or apk != ("1", "1", "16", "1"):
+            problems.append(f"lib-file {lib}, apk {apk}: want (1, 1, 64, 1) and (1, 1, 16, 1)")
+        last = tokens[-len(TOUCHED):]
+        if len(last) != len(TOUCHED) or not all(re.fullmatch(want, got) for want, got in zip(TOUCHED, last)):
+            problems.append(f"the last events {last}, want {TOUCHED}")
+    elif lib != ("0", "0", "0", "0") or apk != ("0", "0", "0", "0"):
+        problems.append(f"lib-file {lib}, apk {apk}: this mode opens neither")
+    return problems
 
 
 def abort_sites(stderr):
@@ -112,8 +172,10 @@ def main():
     symbols = dynamic_symbols(library)
     system = os.path.join(work, "system-lib64")
     own = os.path.join(work, "data-local-tmp")
-    for folder in (system, own):
+    copy = os.path.join(own, "lib-copy")  # the library's own file, which "history" opens, reads and maps
+    for folder in (system, own, copy):
         os.makedirs(folder, exist_ok=True)
+    shutil.copyfile(library, os.path.join(copy, "libfault-site.so"))
     with open(os.path.join(work, "convert.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for name in sorted(os.listdir(bionic_lib)):
@@ -151,7 +213,8 @@ def main():
             ("chained", "fault_site_read", segv, [engine]), ("abort", "fault_site_read", abrt, [engine]),
             ("twice", "fault_site_read", segv, ["reporter handler: signal 11", engine]),
             ("crash", "fault_site_read", segv, [engine]), ("gx18", "fault_site_read_gx18", segv, []),
-            ("returned", "fault_site_read_returned", segv, []), ("sized", "fault_site_read_sized", segv, [])):
+            ("returned", "fault_site_read_returned", segv, []), ("sized", "fault_site_read_sized", segv, []),
+            ("history", "fault_site_read", segv, [])):
         if function not in symbols:
             failures.append(f"{mode}: libfault-site.so exports no {function}")
             continue
@@ -221,6 +284,11 @@ def main():
                         problems.append(f"x18 0x{x18}, rewritten-words {rewritten}")
             if problems:
                 failures.append(f"{where}: {'; '.join(problems)} in {lines[0]!r}")
+        histories = [line for line in result.stderr.splitlines() if line.startswith("E/apkrt: fault-history ")]
+        if len(histories) != 1:
+            failures.append(f"{where}: want one fault-history line, got {histories}")
+        elif problems := history_problems(mode, histories[0]):
+            failures.append(f"{where}: {'; '.join(problems)} in {histories[0]!r}")
         # The death's own signal; the fault address where the read's fault itself ends the process.
         if cause not in recorded or (mode in ("null", "x18", "chained", "gx18") and "fault: 0x1087b" not in recorded):
             failures.append(f"{where}: the exit report has no cause: {recorded.splitlines()[:4]}")
@@ -231,8 +299,8 @@ def main():
     result, recorded = run("recover", True)
     if result.returncode not in abrt[0] or result.stdout.splitlines() != ["reading recover", engine, "recovered"]:
         failures.append(f"recover: exit {result.returncode}, stdout {result.stdout.splitlines()}")
-    if any(line.startswith("E/apkrt: fault-site ") for line in result.stderr.splitlines()):
-        failures.append("recover: a fault-site line for a fault the handler recovered from")
+    if any(line.startswith(FAULT_LINES) for line in result.stderr.splitlines()):
+        failures.append("recover: a fault-site or fault-history line for a fault the handler recovered from")
     # abort() from the program: its pc in the guest libc, the program among the frames, no abort message, no output
     # (no session keeps it).
     aborts = abort_sites(result.stderr)
@@ -249,8 +317,8 @@ def main():
         failures.append(f"message: exit {result.returncode}, abort-site lines {aborts}")
     for mode in ("null", "recover"):
         result, recorded = run(mode, False)
-        if any(line.startswith("E/apkrt: fault-site ") for line in result.stderr.splitlines()):
-            failures.append(f"harness, {mode}: a fault-site line without the session's flag")
+        if any(line.startswith(FAULT_LINES) for line in result.stderr.splitlines()):
+            failures.append(f"harness, {mode}: a fault-site or fault-history line without the session's flag")
         if abort_sites(result.stderr):
             failures.append(f"harness, {mode}: an abort-site line without the session's flag")
     result, recorded = run("null", False)
@@ -260,8 +328,8 @@ def main():
     if result.returncode != 0 or result.stdout.splitlines() != ["reading exception", "caught"]:
         failures.append(f"exception: exit {result.returncode}, stdout {result.stdout.splitlines()}, stderr's end "
                         f"{result.stderr.splitlines()[-5:]}")
-    if any(line.startswith("E/apkrt: fault-site ") for line in result.stderr.splitlines()):
-        failures.append("exception: a fault-site line for an exception that was caught")
+    if any(line.startswith(FAULT_LINES) for line in result.stderr.splitlines()):
+        failures.append("exception: a fault-site or fault-history line for an exception that was caught")
     if failures:
         for failure in failures:
             print("FAIL: " + failure)

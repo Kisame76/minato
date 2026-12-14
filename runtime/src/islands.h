@@ -30,6 +30,10 @@ void add(const void *header, const apk_container_info &info, std::string_view na
 /// The container whose stub area holds `pc`, or null. Safe in signal handlers: no locks.
 const Container *container_at(std::uint64_t pc);
 
+/// The container whose image (the converted library's ELF addresses, from its __apk_info's image_offset over
+/// image_size) holds `address`, or null. Safe in signal handlers: no locks.
+const Container *image_container_at(std::uint64_t address);
+
 /// The x18 island of `container` that holds `pc`, or null: the stub area holds thread pointer
 /// islands and syscall veneers as well. Safe in signal handlers.
 const apk_island *island_at(const Container &container, std::uint64_t pc);

@@ -4,6 +4,7 @@
 // last one does, with the first thread's exit code, or at once with exit_group.
 #pragma once
 
+#include "crash_report.h"
 #include "guest_context.h"
 #include "signals.h"
 #include "syscall_frame.h"
@@ -39,6 +40,9 @@ struct GuestThread {
     // clone child (copy_process), then what PR_SET_NAME or a write of its /proc comm file sets. Read and set through
     // comm() and set_comm() once the thread is added, under the registry's lock.
     std::array<char, 16> comm{};
+    // Its last syscalls, in a real session (syscalls.cpp): the fault-history line shows them (crash_report.h). Only
+    // the thread itself writes them, and only its own signal handler reads them.
+    crash::SyscallHistory history{};
 };
 static_assert(offsetof(GuestThread, signals) == 0, "syscall_entry.S");
 

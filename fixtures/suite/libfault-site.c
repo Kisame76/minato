@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -40,6 +41,34 @@ __attribute__((noinline)) double fault_site_read_sized(void) {
     __asm__ volatile("ldr %d0, [%1, #0x408]" : "=w"(field) : "r"(status.st_size) : "memory");
     close(fd);
     return field;
+}
+
+// What an app's library may do before its fault, for the fault-history line ("history"): /proc/self/maps opened and
+// read, a /dev file that is not there, the library's own file (`own_file`) opened, read and mapped, an APK of the
+// app's (`apk`, made here) written, read at an offset, mapped and removed, and getppid last (bionic answers getpid
+// from its cache, without a syscall). 0, or the number of the step that failed.
+__attribute__((noinline)) int fault_site_touch_files(const char *own_file, const char *apk) {
+    char buffer[64];
+    int fd = open("/proc/self/maps", O_RDONLY);
+    if (fd < 0 || read(fd, buffer, sizeof buffer) != (ssize_t)sizeof buffer) return 1;
+    close(fd);
+    if (open("/dev/fault-site-none", O_RDONLY) >= 0) return 2;
+    fd = open(own_file, O_RDONLY);
+    if (fd < 0 || read(fd, buffer, sizeof buffer) != (ssize_t)sizeof buffer) return 3;
+    void *mapped = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (mapped == MAP_FAILED) return 4;
+    munmap(mapped, 4096);
+    close(fd);
+    fd = open(apk, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    memset(buffer, 'k', sizeof buffer);
+    if (fd < 0 || write(fd, buffer, sizeof buffer) != (ssize_t)sizeof buffer) return 5;
+    if (pread(fd, buffer, 16, 32) != 16) return 6;
+    mapped = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (mapped == MAP_FAILED) return 7;
+    munmap(mapped, 4096);
+    close(fd);
+    unlink(apk);
+    return getppid() >= 0 ? 0 : 8;
 }
 
 static struct sigaction engine_old;

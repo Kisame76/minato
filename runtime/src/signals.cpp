@@ -268,10 +268,64 @@ std::uint64_t guest_x18_at(const GuestContext &context, bool &renamed) {
     return apkrt_get_guest_x18();
 }
 
-/// The fault-site line for a guest's fatal SIGSEGV or SIGBUS, once per process, in a real session only. `guest_x18`
-/// and `renamed`: the guest's x18 when the fault came (guest_x18_at then).
+/// The words of a converted library's r-x runs that branch (B or BL) into its own stub area: every word its converter
+/// rewrote into a branch to an x18 island, an svc veneer or an entry hook, in the whole library. -1 for a container
+/// without runs (converted before version 3). The loader mapped every run, so the scan reads them directly; once per
+/// process, on the way to dying (~25 ms for 100 MiB of code). Async-signal-safe.
+long rewritten_words_in_library(const islands::Container &container) {
+    const apk_container_info &info = *container.info;
+    if (info.version < 3 || info.run_count == 0) return -1;  // runs came with version 3 (container_format.h)
+    const std::uint64_t stubs = container.header + info.stubs;
+    const std::uint64_t bias = container.header + info.image_offset - info.min_vaddr;
+    const auto *runs = reinterpret_cast<const apk_run *>(container.header + info.runs);
+    long count = 0;
+    for (std::uint32_t index = 0; index < info.run_count; ++index) {
+        if ((runs[index].flags & APK_RUN_WRITABLE) != 0) continue;
+        for (std::uint64_t address = bias + runs[index].start; address < bias + runs[index].end; address += 4) {
+            const std::uint32_t word = *reinterpret_cast<const volatile std::uint32_t *>(address);
+            if ((word & 0x7C00'0000u) != 0x1400'0000u) continue;  // B or BL imm26
+            const std::uint64_t imm26 = word & 0x03FF'FFFFu;
+            const auto offset = static_cast<std::int64_t>((imm26 ^ 0x0200'0000u) - 0x0200'0000u) * 4;
+            if (address + static_cast<std::uint64_t>(offset) - stubs < info.stubs_size) ++count;
+        }
+    }
+    return count;
+}
+
+/// The fault-history line right after the fault-site line (crash_report.h write_fault_history_line): what the
+/// converter rewrote in the faulting library, what the process did with its file and its APKs, and the faulting
+/// thread's last syscalls before `upto` (its history's count at the fault). On the faulting thread.
+void write_fault_history(std::uint64_t pc, std::uint64_t upto) {
+    crash::FaultHistory fault;
+    fault.pc = pc;
+    if (const islands::Container *container = islands::image_container_at(pc); container != nullptr) {
+        const apk_container_info &info = *container->info;
+        fault.sites_known = true;
+        fault.x18_islands = info.island_count;
+        fault.thread_pointer_reads = info.thread_pointer_reads;
+        fault.thread_pointer_writes = info.thread_pointer_writes;
+        fault.syscalls = info.syscalls;
+        fault.entry_hooks = info.version >= APK_CONTAINER_ENTRY_HOOKS_VERSION ? info.entry_hook_count : 0;
+        fault.branch_words = rewritten_words_in_library(*container);
+    }
+    if (const threads::GuestThread *thread = threads::current(); thread != nullptr) {
+        fault.history = &thread->history;
+        fault.upto = upto;
+    }
+    crash::write_fault_history_line(STDERR_FILENO, fault);
+}
+
+/// The thread's syscall history count now: what a fault's line shows the events up to.
+std::uint64_t history_now() {
+    const threads::GuestThread *thread = threads::current();
+    return thread != nullptr ? thread->history.count : 0;
+}
+
+/// The fault-site line for a guest's fatal SIGSEGV or SIGBUS, once per process, in a real session only, and the
+/// fault-history line after it. `guest_x18` and `renamed`: the guest's x18 when the fault came (guest_x18_at then);
+/// `history_upto`: the thread's syscall history count then.
 void write_fault_site(int signal, std::uint64_t address, const GuestContext &context, std::uint64_t guest_x18,
-                      bool renamed) {
+                      bool renamed, std::uint64_t history_upto) {
     if (!fault_site_enabled || (signal != sigsegv && signal != sigbus)) return;
     if (fault_site_written.exchange(true)) return;
     crash::FaultSite site;
@@ -305,6 +359,7 @@ void write_fault_site(int signal, std::uint64_t address, const GuestContext &con
     crash::guest_thread_stack(reinterpret_cast<std::uint64_t>(apkrt_get_guest_tls()), site.thread_stack_base,
                               site.thread_stack_size, site.thread_stack_guard);
     crash::write_fault_site_line(STDERR_FILENO, site);
+    write_fault_history(context.pc, history_upto);
 }
 
 // An app's own crash handler (an engine's, a crash-reporting SDK's) takes the fault first and ends the process its own
@@ -338,7 +393,8 @@ void write_abort_site(const GuestContext &context) {
 bool write_held_fault_site(const ThreadSignals &state) {
     const auto &held = state.held_fault;
     if (!held.held) return false;
-    write_fault_site(held.signal, held.address, held.context, held.guest_x18, held.guest_x18_renamed);
+    write_fault_site(held.signal, held.address, held.context, held.guest_x18, held.guest_x18_renamed,
+                     held.history_upto);
     return true;
 }
 
@@ -598,7 +654,8 @@ void handle_fault(int host_signal, siginfo_t *host_info, void *raw) {
         if (!write_held_fault_site(state)) {
             bool renamed = false;
             const std::uint64_t guest_x18 = guest_x18_at(context, renamed);
-            write_fault_site(translated.signal, translated.fault.address, context, guest_x18, renamed);
+            write_fault_site(translated.signal, translated.fault.address, context, guest_x18, renamed,
+                             history_now());
         }
         process::note_signal(translated.signal, translated.code, translated.fault.address, context.pc, context.x[30],
                              context.x[29]);
@@ -616,6 +673,7 @@ void handle_fault(int host_signal, siginfo_t *host_info, void *raw) {
     if (hold) {
         held.context = context;
         held.guest_x18 = guest_x18_at(context, held.guest_x18_renamed);
+        held.history_upto = history_now();
     }
     setup_frame(state, translated.signal, info, chosen, context, &translated.fault);
     if (hold) {
@@ -705,6 +763,7 @@ void install_handlers() {
     }
     fault_log_page_size = static_cast<std::uint64_t>(::getpagesize());
     fault_site_enabled = ::getenv("MINATO_LOADER_LOG") != nullptr;  // a real session's flag (see write_fault_site)
+    crash::enable_history(fault_site_enabled);  // the thread's last syscalls for the fault-history line
     ::pthread_key_create(&request_key, nullptr);
     struct sigaction action {};
     action.sa_sigaction = handle_runtime_signal;

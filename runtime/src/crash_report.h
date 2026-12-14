@@ -211,6 +211,107 @@ void reset_returns();
 /// async-signal-safe. Nothing is written for a pc in no registered module.
 void write_fault_site_line(int fd, const FaultSite &site);
 
+// --- The fault-history line (what led up to a guest's fatal fault) ---------------------------------------------------
+
+/// Where a syscall's path or descriptor leads, by Minato's own classes, never by name: a file under /proc (its entry
+/// kept, masked), /sys or /dev; the file of a loaded library (a path whose last component is a registered module's
+/// name, the module kept); an APK (a name ending in ".apk"); the app's code folder (/data/app); its data (/data/data,
+/// /data/user, /data/user_de, /storage, /sdcard); another absolute path; a relative one.
+enum class FileClass : std::uint8_t { none, proc, sys, dev, lib, apk, code, data, other, relative };
+
+/// A path's class, with the registered module's index + 1 for `lib` and, for `proc`, the path below "/proc/" masked:
+/// lowercase letters, '_', '.', '-' and '/' as they are, a run of digits as "N", any other byte as '?', at most 18
+/// bytes ("self/maps", "N/task/N/stat").
+struct PathClass {
+    FileClass file = FileClass::none;
+    std::uint16_t module = 0;
+    char entry[19] = {};
+};
+
+/// `path`'s class (at most its first 4096 bytes). Reads the module registry without a lock.
+PathClass classify_path(std::string_view path);
+
+/// One syscall of a thread, as the fault-history line shows it: its number, its result, and the class of the path or
+/// descriptor it used (FileClass::none for neither).
+struct SyscallEvent {
+    std::int64_t result = 0;
+    std::uint16_t number = 0;
+    std::uint16_t module = 0;
+    FileClass file = FileClass::none;
+    char entry[19] = {};
+};
+
+/// A thread's last syscalls, a ring the thread writes at each syscall's end in a real session (record_syscall) and its
+/// own signal handler reads (write_fault_history_line). `count` counts every syscall recorded; the newest is
+/// events[(count - 1) % history_size].
+inline constexpr std::size_t history_size = 64;
+inline constexpr std::size_t history_shown = 32;
+struct SyscallHistory {
+    std::uint64_t count = 0;
+    SyscallEvent events[history_size];
+};
+
+/// The runtime's own syscalls start here (loader_syscalls.h's dlopen, dlsym and the others, guest_interface.h's
+/// session, window and media calls): above Linux's numbers, made by the runtime's guest libraries, never by the app's
+/// code. A history leaves them out, so an engine's thread that resolves thousands of functions or posts a frame at
+/// every refresh keeps its own calls in the ring.
+inline constexpr std::uint64_t first_runtime_syscall = 4096;
+
+/// Records a syscall in `history`, the calling thread's own; no lock, no allocation. Not one of the runtime's own
+/// (first_runtime_syscall and up): those are left out.
+void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file);
+
+/// Whether syscalls are recorded (a real session's flag, as the fault-site line's), and setting it.
+bool history_enabled();
+void enable_history(bool enabled);
+
+/// What a process did with a loaded library's file or an APK through its own syscalls (the runtime's loader opens and
+/// maps libraries in host code, so none of its own work counts): opened it, read from it (calls and bytes), mapped
+/// it. Lock-free, any thread.
+enum class FileUse { open, read, map };
+void note_file_use(FileClass file, std::uint16_t module, FileUse use, std::uint64_t bytes = 0);
+struct FileUseCounts {
+    std::uint64_t opens = 0;
+    std::uint64_t reads = 0;
+    std::uint64_t bytes = 0;
+    std::uint64_t maps = 0;
+};
+/// The counts of the registered module `module` (index + 1) for FileClass::lib, of every APK for FileClass::apk.
+FileUseCounts file_use(FileClass file, std::uint16_t module);
+/// Zeroes the counts (tests).
+void reset_file_use();
+
+/// What the signal path knows of the library that faulted and of the faulting thread, for the fault-history line.
+struct FaultHistory {
+    std::uint64_t pc = 0;               // the fault's pc, which names the library
+    bool sites_known = false;           // the library's container was found: the counts below hold
+    std::uint32_t x18_islands = 0;      // what its converter rewrote (apk_container_info): x18 islands,
+    std::uint32_t thread_pointer_reads = 0;   // thread pointer reads and writes,
+    std::uint32_t thread_pointer_writes = 0;
+    std::uint32_t syscalls = 0;               // svc sites
+    std::uint32_t entry_hooks = 0;            // and entry hooks
+    std::int64_t branch_words = -1;     // words of its r-x runs that branch into its stub area; -1 unknown
+    const SyscallHistory *history = nullptr;  // the faulting thread's, null for none
+    std::uint64_t upto = 0;             // history->count at the fault (a held fault's line is written later)
+};
+
+/// The fault-history line, ONE write() to `fd`, right after the fault-site line:
+///   "E/apkrt: fault-history lib other sites x18 2 tp 0/0 svc 0 hooks 0 branch-words 3 lib-file open 1 read 1/64
+///    map 1 apk open 1 read 1/16 map 1 recent 32/57: 56@proc/self/maps=3 63@proc=64 56@dev=e2 ... 172=4242\n"
+/// "lib" is the library's role (library_role), never its name. "sites": what the converter rewrote in the whole
+/// library (x18 islands, thread pointer reads/writes, svc sites, entry hooks) and "branch-words" the words of its r-x
+/// runs that branch into its stub area ("-" without them, "unknown" for a container without runs); "sites -" when its
+/// container is not found. "lib-file": what the process did with the library's own file through its syscalls (opened,
+/// read calls/bytes, mapped), "apk" the same for every APK (file_use). "recent <shown>/<upto>": the faulting thread's
+/// last syscalls before the fault, oldest first, at most history_shown, each "<number>[@<class>]=<result>": the class
+/// of its path or descriptor ("proc/<entry>" for a path under /proc, "proc" for a descriptor of one, "sys", "dev",
+/// "lib-fault" for the faulting library's file, "lib-<role>" for another library's, "apk", "code", "data", "other",
+/// "rel"), the result "e<errno>" for an error, decimal up to 65535, else "0x<hex>". " after <n>" follows <upto> when
+/// the thread made n more syscalls before the line (a held fault's handler); "recent -" without a history. Resolves
+/// the library over the lock-free registry; no allocation, no lock: async-signal-safe. Nothing is written for a pc in
+/// no registered module.
+void write_fault_history_line(int fd, const FaultHistory &fault);
+
 /// Notes the mapping that holds a guest's abort message: bionic's android_set_abort_message maps it, names it "abort
 /// message" with prctl (syscalls.cpp), and writes two magic words, the size and the text into it, as debuggerd reads
 /// them on Android. The first one stands, as bionic keeps only the first message. Lock-free, any thread.
