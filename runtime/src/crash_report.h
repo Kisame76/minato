@@ -280,6 +280,15 @@ struct StderrWrite {
 /// writev(2, iov, count)) of the guest to fd 2, reading its vectors and texts with vm_read_overwrite (no fault).
 StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint64_t count);
 
+/// A text packet the calling thread sent to logd's socket (sys_sockets.cpp, /dev/socket/logdw): bionic's async-safe log
+/// sends there what it writes to fd 2 when the socket does not connect, so the ring shows the send as that write, shape
+/// log with the tag's and the format's numbers. Kept for the thread until take_log_packet; the last of a send's
+/// packets counts.
+void note_log_packet(std::string_view tag, std::string_view message);
+
+/// The calling thread's packet since the last take (shape none for none), which the take clears.
+StderrWrite take_log_packet();
+
 /// The number of the bionic format `message` matches (bionic_log_formats.h, index + 1), 0 for none: each literal
 /// piece of the format in order, the first at the message's start and the last at its end, the conversions matching
 /// anything; of several, the one with the most literal bytes, and a format without any never matches. `shape` log

@@ -85,6 +85,11 @@ public:
     int side = 0;
 
     std::unique_ptr<NetlinkEnd> netlink;  // an AF_NETLINK socket's, else none; set before the socket is shared
+
+    /// An AF_UNIX datagram socket connected to logd's write socket, /dev/socket/logdw (sys_sockets.cpp connect_logd):
+    /// the runtime's end of the Darwin datagram pair whose other end is the socket's host, emptied after each send;
+    /// -1 for none. Closed with the socket.
+    std::atomic<int> logd{-1};
 };
 
 /// The socket behind `description`, or null.
@@ -116,7 +121,7 @@ bool raises_sigpipe(int fd);
 long socket_ioctl(Socket &socket, std::uint32_t request, std::uint64_t argument, bool &handled);
 
 /// Whether read and write on `description` go as messages through the socket's own receive and send: a
-/// SOCK_SEQPACKET or AF_NETLINK socket's (transfer_message).
+/// SOCK_SEQPACKET or AF_NETLINK socket's, or one connected to logd's (transfer_message).
 bool takes_messages(const descriptors::Description &description);
 
 /// read, readv, write or writev of `vectors` on such a socket, as recv and send without flags.

@@ -7,7 +7,8 @@ set(apkrt_syscall_sources src/syscalls.cpp src/sys_files.cpp src/descriptors.cpp
   src/sys_events.cpp src/sys_futex.cpp src/sys_threads.cpp src/threads.cpp src/guest_context.cpp src/signals.cpp
   src/islands.cpp src/process_exit.cpp src/host_calls.cpp src/session.cpp src/windows.cpp src/channels.cpp src/audio.cpp
   src/audio_effects.cpp
-  src/proc.cpp src/sys_cpu.cpp src/properties.cpp src/sys_sockets.cpp src/sys_memfd.cpp src/hardware_buffers.cpp
+  src/proc.cpp src/sys_cpu.cpp src/properties.cpp src/sys_sockets.cpp src/log_packet.cpp src/sys_memfd.cpp
+  src/hardware_buffers.cpp
   src/netlink.cpp src/cameras.cpp
   src/video_decoders.cpp src/media_players.cpp src/watches.cpp src/sensor_syscalls.cpp src/location_syscalls.cpp
   src/battery.cpp src/network.cpp src/audio_decode.cpp src/audio_codec.cpp src/audio_encode.cpp src/sys_inotify.cpp)
@@ -203,6 +204,12 @@ if(APK_HOST_BUILD)
   target_include_directories(dns_proxy_test PRIVATE src)
   target_link_libraries(dns_proxy_test PRIVATE apkrt apk_defaults apk_testing)
   add_test(NAME runtime.dns_proxy COMMAND dns_proxy_test)
+
+  # The guest's /dev/socket/logdw (ADR-0054 step d): logd's packets as liblog's lines.
+  add_executable(log_packet_test tests/log_packet_test.cpp)
+  target_include_directories(log_packet_test PRIVATE src)
+  target_link_libraries(log_packet_test PRIVATE apkrt apk_defaults apk_testing)
+  add_test(NAME runtime.log_packet COMMAND log_packet_test)
 
   # The guest's hardware buffers (ADR-0058 a)): the IDs, references and locks against a fake table of host buffers.
   add_executable(hardware_buffers_test tests/hardware_buffers_test.cpp)

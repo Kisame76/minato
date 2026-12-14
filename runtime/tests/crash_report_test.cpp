@@ -895,6 +895,22 @@ TEST(a_stderr_write_is_named_by_its_bionic_format_and_tag_never_by_its_text) {
     CHECK(apkrt::crash::bionic_format_of(StderrShape::log, "libc", "Access denied finding property \"\"") == access);
 }
 
+TEST(a_packet_to_logds_socket_is_named_as_bionics_stderr_write) {
+    using apkrt::crash::StderrShape;
+    using apkrt::crash::take_log_packet;
+    CHECK(take_log_packet().shape == StderrShape::none);
+    // What async_safe_format_log sends logd where it writes {tag, ": ", msg, "\n"} to fd 2 without the socket.
+    apkrt::crash::note_log_packet("libc", "Access denied finding property \"ro.vendor.secret\"");
+    const auto packet = take_log_packet();
+    const std::uint16_t access = format_numbered("Access denied finding property \"%s\"");
+    CHECK(packet.shape == StderrShape::log && packet.format == access && access != 0);
+    CHECK(packet.tag != 0 && string_view(apkrt::crash::bionic_log_formats[packet.tag - 1].tag) == "libc");
+    CHECK(take_log_packet().shape == StderrShape::none);  // taken once
+    apkrt::crash::note_log_packet("MyGame", "level 3 loaded");
+    const auto own = take_log_packet();
+    CHECK(own.shape == StderrShape::log && own.tag == 0 && own.format == 0);
+}
+
 TEST(the_history_line_shows_a_paths_form_a_memory_reads_target_and_a_stderr_writes_format) {
     register_two();
     apkrt::crash::reset_file_use();

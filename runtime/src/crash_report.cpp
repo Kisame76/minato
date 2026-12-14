@@ -1423,4 +1423,19 @@ StderrWrite classify_stderr_write(bool vectored, std::uint64_t buffer, std::uint
     return write;
 }
 
+namespace {
+thread_local StderrWrite last_log_packet;
+}  // namespace
+
+void note_log_packet(string_view tag, string_view message) {
+    last_log_packet = {.shape = StderrShape::log, .tag = tag_number(tag),
+                       .format = bionic_format_of(StderrShape::log, tag, message)};
+}
+
+StderrWrite take_log_packet() {
+    const StderrWrite packet = last_log_packet;
+    last_log_packet = {};
+    return packet;
+}
+
 }  // namespace apkrt::crash

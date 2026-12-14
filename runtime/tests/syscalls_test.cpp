@@ -2293,23 +2293,50 @@ std::string stderr_of(Body body) {
     return text;
 }
 
-TEST(bionics_log_socket_finds_no_logd_quietly) {
-    // bionic's async_safe_log opens logd's socket before every message and writes to stderr when its connect fails.
-    // There is no logd here: the socket is made, and the connect to /dev/socket/logdw answers ENOENT, both without a
-    // report, which would reach the process's stderr past the guest's own (ADR-0054, which replaces ADR-0035's refusal
-    // of the socket). In a child, since a report comes once per process.
+TEST(bionics_log_socket_is_logds_and_its_packets_are_log_lines) {
+    // bionic's async_safe_log opens logd's socket before every message, sends it one packet and closes it; it writes to
+    // stderr only when the connect fails. The runtime serves /dev/socket/logdw (ADR-0054 step d, which replaces step
+    // b's ENOENT): the connect succeeds without a report, getpeername names logd's socket, and each text packet is the
+    // line liblog writes, on the runtime's stderr, never the guest's fd 2. In a child, since a report comes once per
+    // process.
     CHECK(in_child([] {
-        std::int64_t fd = 0, connected = 0;
+        constexpr std::uint64_t nr_connect = 203, nr_getpeername = 205;
+        constexpr std::int64_t eprototype = 91;
+        std::int64_t fd = 0, connected = 0, again = 0, sent = 0;
         struct {
             std::uint16_t family = af_unix;
             char path[108] = "/dev/socket/logdw";
         } logd;
-        CHECK(stderr_of([&] {
-                  fd = call(nr_socket, {af_unix, sock_dgram | sock_cloexec | sock_nonblock, 0});
-                  connected = call(203, {unsigned_of(fd), address(&logd), 2 + sizeof "/dev/socket/logdw"});
-              }).empty());
-        CHECK(fd >= 0 && connected == -enoent);
+        const std::uint64_t logd_length = 2 + sizeof "/dev/socket/logdw";
+        // async_safe_write_log's packet: the log id, the thread, the real time, the priority, the tag, the message.
+        unsigned char header[11] = {0, 0x34, 0x12};
+        unsigned char priority = 5;  // ANDROID_LOG_WARN
+        char tag[] = "libc", message[] = "Access denied finding property \"ro.vendor.secret\"";
+        const iovec packet[] = {{header, 1}, {header + 1, 2}, {header + 3, 8}, {&priority, 1}, {tag, sizeof tag},
+                                {message, sizeof message}};
+        const auto text = stderr_of([&] {
+            fd = call(nr_socket, {af_unix, sock_dgram | sock_cloexec | sock_nonblock, 0});
+            connected = call(nr_connect, {unsigned_of(fd), address(&logd), logd_length});
+            sent = call(nr_writev, {unsigned_of(fd), address(packet), 6});
+            // liblog's reconnect after a failed write keeps the socket logd's.
+            again = call(nr_connect, {unsigned_of(fd), address(&logd), logd_length});
+            call(nr_write, {unsigned_of(fd), address(header), 11});  // no priority and tag: no line
+        });
+        CHECK(fd >= 0 && connected == 0 && again == 0);
+        CHECK(sent == static_cast<std::int64_t>(11 + 1 + sizeof tag + sizeof message));
+        CHECK(text == "W/libc    : Access denied finding property \"ro.vendor.secret\"\n");
+        struct {
+            std::uint16_t family = 0;
+            char path[108] = {};
+        } peer;
+        std::uint32_t peer_length = sizeof peer;
+        CHECK(call(nr_getpeername, {unsigned_of(fd), address(&peer), address(&peer_length)}) == 0);
+        CHECK(peer.family == af_unix && std::string(peer.path) == "/dev/socket/logdw");
         call(nr_close, {unsigned_of(fd)});
+        // logd's socket is a datagram socket: a stream finds none (unix_find_bsd).
+        const auto stream = call(nr_socket, {af_unix, sock_stream | sock_cloexec, 0});
+        CHECK(call(nr_connect, {unsigned_of(stream), address(&logd), logd_length}) == -eprototype);
+        call(nr_close, {unsigned_of(stream)});
         // Linux takes the three as int: the upper halves of the registers do not count.
         fd = call(nr_socket, {af_unix | 0xdead'0000'0000, sock_dgram | sock_cloexec | sock_nonblock | 0xbeef'0000'0000,
                               0x1'0000'0000});

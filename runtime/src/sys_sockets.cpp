@@ -8,9 +8,11 @@
 
 #include "sockets.h"
 
+#include "crash_report.h"
 #include "descriptors.h"
 #include "dns_proxy.h"
 #include "identity.h"
+#include "log_packet.h"
 #include "netlink.h"
 #include "signals.h"
 #include "syscalls.h"
@@ -134,6 +136,9 @@ constexpr std::size_t linux_cmsg_space(std::size_t data) {
 
 /// An unnamed AF_UNIX socket's name, as getsockname, getpeername and accept give it: the family alone.
 const std::string unnamed("\1\0", 2);
+
+/// logd's write socket, where bionic's async-safe log and liblog send their messages (connect_logd).
+constexpr std::string_view logd_name = "/dev/socket/logdw";
 
 /// Linux's sockaddr_un holds 110 bytes; Linux's sockaddr_storage 128.
 constexpr std::uint64_t linux_unix_size = 110, linux_storage_size = 128;
@@ -606,6 +611,7 @@ struct HostName {
     std::string guest;       // AF_UNIX: the guest's name, as Linux keeps it
     bool unspecified = false;  // AF_UNSPEC to connect: the end of a datagram socket's association
     bool autobind = false;     // bind of the family alone
+    bool logd = false;         // AF_UNIX to connect: logd's write socket (connect_logd), which has no host name
 
     const sockaddr *address() const { return reinterpret_cast<const sockaddr *>(&storage); }
 };
@@ -705,6 +711,10 @@ long unix_name(const unsigned char *bytes, std::uint64_t length, Use use, HostNa
         const std::string guest_path(path, ::strnlen(path, size));
         out.guest = unnamed + guest_path;
         out.guest += '\0';
+        if (use == Use::connect && vfs::absolute(guest_path, vfs::working_directory()) == logd_name) {
+            out.logd = true;
+            return 0;
+        }
         if (use != Use::bind && vfs::absolute(guest_path, vfs::working_directory()) == dns_proxy::guest_name) {
             // The runtime's resolver (ADR-0054 step b); nothing else of /dev/socket is there.
             auto &names = unix_names();
@@ -1179,6 +1189,69 @@ long open_netlink(int type, bool nonblocking, bool close_on_exec) {
     return descriptors::add(std::move(socket), close_on_exec);
 }
 
+/// logd's write socket (ADR-0054 step d) for a connect of the guest's AF_UNIX `socket` to /dev/socket/logdw, whose
+/// name the guest gave as `guest`: the socket's host becomes one end of a Darwin datagram pair whose other end the
+/// runtime keeps (Socket::logd) and empties after each send (drain_logd). A socket of another type finds none, as
+/// unix_find_bsd answers EPROTOTYPE for a socket of another type. A second connect keeps the pair, as liblog's
+/// reconnect of its socket after a failed write expects.
+long connect_logd(Socket &socket, const std::string &guest) {
+    if (socket.type != sock_dgram) return -linux_errno::eprototype;
+    const std::lock_guard lock(socket.mutex);
+    if (socket.logd.load(std::memory_order_relaxed) < 0) {
+        int ends[2];
+        if (::socketpair(AF_UNIX, SOCK_DGRAM, 0, ends) != 0) return -sys::to_linux_errno(errno);
+        if (const long error = prepare(ends[0])) {
+            ::close(ends[1]);
+            return error;
+        }
+        if (const long error = prepare(ends[1])) {
+            ::close(ends[0]);
+            return error;
+        }
+        hold_datagrams(ends[0], socket.send_buffer);
+        hold_datagrams(ends[1], linux_buffer);
+        // The guest's descriptor keeps its host number, and the number its close-on-exec flag, which dup2 clears.
+        const int flags = ::fcntl(socket.host(), F_GETFD);
+        if (::dup2(ends[0], socket.host()) < 0) {
+            const int error = errno;
+            ::close(ends[0]);
+            ::close(ends[1]);
+            return -sys::to_linux_errno(error);
+        }
+        ::close(ends[0]);
+        if (flags >= 0) ::fcntl(socket.host(), F_SETFD, flags);
+        socket.logd.store(ends[1], std::memory_order_release);
+    }
+    socket.peer = guest;
+    socket.connected = true;
+    return 0;
+}
+
+/// Empties `logd`, the runtime's end of a guest socket connected to logd's (connect_logd), without waiting: each text
+/// packet as liblog's lines on the runtime's stderr in one write (log_packet.h), and in the calling thread's ring
+/// (crash_report.h note_log_packet). What is no text is dropped: nothing here reads logd's binary logs.
+void drain_logd(int logd) {
+    unsigned char packet[log_packet::header_size + log_packet::max_payload];
+    while (true) {
+        const ssize_t length = ::recv(logd, packet, sizeof packet, MSG_DONTWAIT);
+        if (length < 0) {
+            if (errno == EINTR) continue;
+            return;
+        }
+        const auto text = log_packet::text_of({packet, static_cast<std::size_t>(length)});
+        if (!text) continue;
+        if (crash::history_enabled()) crash::note_log_packet(text->tag, text->message);
+        const std::string lines = log_packet::lines_of(*text);
+        std::size_t at = 0;
+        while (at < lines.size()) {
+            const ssize_t written = ::write(STDERR_FILENO, lines.data() + at, lines.size() - at);
+            if (written < 0 && errno == EINTR) continue;
+            if (written <= 0) break;
+            at += static_cast<std::size_t>(written);
+        }
+    }
+}
+
 /// Copies `length` bytes of the guest's at `source` to `target`: false where the guest's memory cannot be read.
 bool copy_in(void *target, std::uint64_t source, std::size_t length) {
     return sys::memory::copy_checked(reinterpret_cast<std::uint64_t>(target), source, length);
@@ -1358,6 +1431,7 @@ long send_message(Socket &socket, const LinuxMsghdr &message, int flags) {
             rest.front().iov_base = static_cast<char *>(rest.front().iov_base) + left;
             rest.front().iov_len -= left;
         }
+        if (const int logd = socket.logd.load(std::memory_order_acquire); logd >= 0) drain_logd(logd);
         if (!stream || rest.empty() || dont_wait) return sent;
     }
 }
@@ -2106,6 +2180,7 @@ Socket::Socket(int host, bool nonblocking, int family_number, int type_number, i
 }
 
 Socket::~Socket() {
+    if (const int end = logd.load(std::memory_order_relaxed); end >= 0) ::close(end);
     if (netlink) {
         if (netlink->replies >= 0) ::close(netlink->replies);
         release_port(netlink->port);
@@ -2205,7 +2280,8 @@ bool raises_sigpipe(int fd) {
 
 bool takes_messages(const descriptors::Description &description) {
     const auto *socket = as_socket(description);
-    return socket != nullptr && (socket->pair != nullptr || socket->netlink != nullptr);
+    return socket != nullptr && (socket->pair != nullptr || socket->netlink != nullptr ||
+                                 socket->logd.load(std::memory_order_acquire) >= 0);
 }
 
 long socket_ioctl(Socket &socket, std::uint32_t request, std::uint64_t argument, bool &handled) {
@@ -2545,6 +2621,7 @@ long sys_connect(int fd, std::uint64_t address, std::uint64_t length) {
     }
     sockets::HostName name;
     if (const long error = sockets::host_name_of(socket, address, length, sockets::Use::connect, name)) return error;
+    if (name.logd) return sockets::connect_logd(socket, name.guest);
     if (name.unspecified) {
         sockaddr unspecified{};
         unspecified.sa_len = sizeof unspecified;

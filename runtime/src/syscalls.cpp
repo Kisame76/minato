@@ -1318,7 +1318,8 @@ apkrt::crash::CallDetail memory_read_detail(const apkrt_syscall_frame &frame) {
 /// Records the call in the calling guest thread's history: its number, its result and the class of its path or
 /// descriptor (an openat's new number keeps its path's class), and counts what it did with a loaded library's file or
 /// an APK: opened, read or mapped it. Not the runtime's own syscalls (crash_report.h first_runtime_syscall). A
-/// process_vm_readv adds its target, a write or writev to fd 2 its shape (crash_report.h CallDetail).
+/// process_vm_readv adds its target, a write or writev to fd 2 its shape (crash_report.h CallDetail), and so does a
+/// send of a text packet to logd's socket.
 void note_history(const apkrt_syscall_frame &frame, long result) {
     const std::uint64_t number = frame.x[8];
     if (number >= apkrt::crash::first_runtime_syscall) return;
@@ -1365,6 +1366,10 @@ void note_history(const apkrt_syscall_frame &frame, long result) {
         detail = memory_read_detail(frame);
     } else if ((number == nr::write || number == nr::writev) && static_cast<std::int32_t>(frame.x[31]) == 2) {
         detail.stderr_write = apkrt::crash::classify_stderr_write(number == nr::writev, frame.x[1], frame.x[2]);
+    } else if (number == nr::write || number == nr::writev || number == nr::sendto || number == nr::sendmsg ||
+               number == nr::sendmmsg) {
+        // A packet to logd's socket shows as the fd 2 write bionic makes of it where the socket does not connect.
+        detail.stderr_write = apkrt::crash::take_log_packet();
     }
     apkrt::crash::record_syscall(thread->history, number, result, file, detail);
 }
