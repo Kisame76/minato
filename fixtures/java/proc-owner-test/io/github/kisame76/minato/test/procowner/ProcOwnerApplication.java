@@ -10,9 +10,15 @@ import android.system.OsConstants;
 import android.system.StructStat;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /**
@@ -32,6 +38,11 @@ import java.util.Arrays;
  * start's value set back. Owners are written as whose they are, never as numbers, and a thread or descriptor number
  * as <tid> or <n>. Under the name with "-device", shown and not compared: the entries the runtime does not serve, and
  * every entry of /proc/self by readdir with its type, mode and owner (the kernel's whole table on this device).
+ * Then what the runtime serves outside /proc as the app sees it: the property folder init makes, its property_info
+ * and properties_serial, and the context property_info gives each property the runtime sets (property_info_parser's
+ * walk; not the names a vendor partition sets, whose contexts are the device's); tracefs's folder and its
+ * trace_marker at both places libcutils' atrace opens (trace-dev.cpp), with a write. The place under
+ * /sys/kernel/debug is shown only: a user build mounts no debugfs there, the emulator is a userdebug build.
  */
 public class ProcOwnerApplication extends Application {
     /** The app's name, its log tag: android-reference.sh reads each app's lines by it. */
@@ -92,6 +103,18 @@ public class ProcOwnerApplication extends Application {
                 "mountstats", "mem"}) {
             entry("/proc/self/" + name, "/proc/self/" + name, Kind.FILE);
         }
+
+        // Outside /proc (proc.h stat_entry), compared: the property folder and tracefs.
+        entry("/dev/__properties__", "/dev/__properties__", Kind.DIRECTORY);
+        Log.i(tag, "/dev/__properties__: access X " + access("/dev/__properties__", OsConstants.X_OK));
+        entry("/dev/__properties__/property_info", "/dev/__properties__/property_info", Kind.FILE);
+        entry("/dev/__properties__/properties_serial", "/dev/__properties__/properties_serial", Kind.FILE);
+        contexts();
+        entry("/sys/kernel/tracing", "/sys/kernel/tracing", Kind.DIRECTORY);
+        Log.i(tag, "/sys/kernel/tracing: access X " + access("/sys/kernel/tracing", OsConstants.X_OK));
+        Log.i(tag, "/sys/kernel/tracing/trace_marker: " + marker("/sys/kernel/tracing/trace_marker"));
+        Log.i(tag + "-device", "/sys/kernel/debug/tracing/trace_marker: "
+                + marker("/sys/kernel/debug/tracing/trace_marker"));
 
         flip("after PR_SET_DUMPABLE(1)", 1, task);
         flip("after PR_SET_DUMPABLE(0)", 0, task);
@@ -193,6 +216,142 @@ public class ProcOwnerApplication extends Application {
         } catch (ErrnoException thrown) {
             return errno(thrown);
         }
+    }
+
+    /**
+     * tracefs's trace_marker at `path`: lstat, access W and R, then what opening it for writing, a write of one event
+     * and fstat give, and opening it for reading; one line.
+     */
+    static String marker(String path) {
+        StringBuilder line = new StringBuilder(status(path, false));
+        line.append("; access W ").append(access(path, OsConstants.W_OK));
+        line.append(", R ").append(access(path, OsConstants.R_OK));
+        try {
+            FileDescriptor descriptor = Os.open(path, OsConstants.O_WRONLY | OsConstants.O_CLOEXEC, 0);
+            line.append("; opened for writing ok, a write ").append(write(descriptor));
+            line.append(", fstat ").append(fstat(descriptor));
+            Os.close(descriptor);
+        } catch (ErrnoException thrown) {
+            line.append("; opened for writing ").append(errno(thrown));
+        }
+        line.append("; opened for reading ").append(open(path, OsConstants.O_RDONLY));
+        return line.toString();
+    }
+
+    /** What a write of one atrace event to `descriptor` gives: the bytes written, or the errno. */
+    static String write(FileDescriptor descriptor) {
+        byte[] event = "I|0|minato".getBytes(StandardCharsets.US_ASCII);
+        try {
+            return Integer.toString(Os.write(descriptor, event, 0, event.length));
+        } catch (ErrnoException thrown) {
+            return errno(thrown);
+        } catch (InterruptedIOException thrown) {
+            return thrown.getClass().getSimpleName();
+        }
+    }
+
+    /** fstat's type, permission bits and owner, or its errno. */
+    static String fstat(FileDescriptor descriptor) {
+        try {
+            StructStat status = Os.fstat(descriptor);
+            return type(status.st_mode) + " " + octal(status.st_mode & 07777) + " " + owner(status);
+        } catch (ErrnoException thrown) {
+            return errno(thrown);
+        }
+    }
+
+    /**
+     * The properties the runtime sets (properties.cpp), a device profile's GPU name among them; not ro.soc.*, which a
+     * vendor partition sets on a device and gives its own contexts.
+     */
+    static final String[] PROPERTY_NAMES = {
+        "dalvik.vm.heapgrowthlimit", "dalvik.vm.heapmaxfree", "dalvik.vm.heapminfree", "dalvik.vm.heapsize",
+        "dalvik.vm.heapstartsize", "dalvik.vm.heaptargetutilization", "minato.install_sources",
+        "persist.sys.timezone", "ro.build.fingerprint", "ro.build.id", "ro.build.tags", "ro.build.type",
+        "ro.build.version.all_codenames", "ro.build.version.codename", "ro.build.version.incremental",
+        "ro.build.version.known_codenames", "ro.build.version.min_supported_target_sdk", "ro.build.version.release",
+        "ro.build.version.release_or_codename", "ro.build.version.release_or_preview_display",
+        "ro.build.version.sdk", "ro.build.version.security_patch", "ro.debuggable", "ro.hardware",
+        "ro.hardware.vulkan", "ro.minato.gpu.gl_renderer", "ro.opengles.version",
+        "ro.product.brand", "ro.product.cpu.abilist", "ro.product.cpu.abilist32", "ro.product.cpu.abilist64",
+        "ro.product.device", "ro.product.manufacturer", "ro.product.model", "ro.product.name", "ro.sf.lcd_density",
+        "ro.treble.enabled", "sys.use_memfd",
+    };
+
+    /** property_info's header, then the context it gives each of PROPERTY_NAMES. */
+    static void contexts() {
+        byte[] bytes;
+        try (FileInputStream in = new FileInputStream("/dev/__properties__/property_info")) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int count; (count = in.read(buffer)) > 0; ) out.write(buffer, 0, count);
+            bytes = out.toByteArray();
+        } catch (IOException thrown) {
+            Log.i(tag, "property_info read: " + thrown.getClass().getSimpleName());
+            return;
+        }
+        if (bytes.length < 24) {
+            Log.i(tag, "property_info read: " + bytes.length + " bytes");
+            return;
+        }
+        ByteBuffer info = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        Log.i(tag, "property_info: version " + info.getInt(0) + ", minimum " + info.getInt(4) + ", size "
+                + (info.getInt(8) == bytes.length ? "the file's" : info.getInt(8) + " of " + bytes.length));
+        for (String name : PROPERTY_NAMES) Log.i(tag, "context of " + name + ": " + context(info, name));
+    }
+
+    /**
+     * The context property_info gives `name`, walked as system/core's property_info_parser.cpp
+     * GetPropertyInfoIndexes walks it: down the nodes of its dot-separated parts, each node's context and then its
+     * first matching prefix taken on the way, at the last node an exact match, else its prefixes again.
+     * TrieNodeInternal: property_entry, num_child_nodes, child_nodes, num_prefixes, prefix_entries, num_exact_matches,
+     * exact_match_entries; PropertyEntry: name_offset, namelen, context_index, type_index.
+     */
+    static String context(ByteBuffer info, String name) {
+        int[] found = {-1};
+        int node = info.getInt(20);
+        String rest = name;
+        while (true) {
+            int own = info.getInt(info.getInt(node) + 8);
+            if (own != -1) found[0] = own;
+            prefixes(info, node, rest, found);
+            int dot = rest.indexOf('.');
+            if (dot < 0) break;
+            int child = -1;
+            for (int index = 0; index < info.getInt(node + 4); index++) {
+                int candidate = info.getInt(info.getInt(node + 8) + 4 * index);
+                if (text(info, info.getInt(info.getInt(candidate))).equals(rest.substring(0, dot))) child = candidate;
+            }
+            if (child < 0) break;
+            node = child;
+            rest = rest.substring(dot + 1);
+        }
+        boolean exact = false;
+        for (int index = 0; index < info.getInt(node + 20) && !exact; index++) {
+            int entry = info.getInt(info.getInt(node + 24) + 4 * index);
+            if (!text(info, info.getInt(entry)).equals(rest)) continue;
+            if (info.getInt(entry + 8) != -1) found[0] = info.getInt(entry + 8);
+            exact = true;
+        }
+        if (!exact) prefixes(info, node, rest, found);
+        return found[0] < 0 ? "none" : text(info, info.getInt(info.getInt(12) + 4 + 4 * found[0]));
+    }
+
+    /** CheckPrefixMatch: the first of `node`'s prefixes `rest` starts with sets found[0] to its context. */
+    static void prefixes(ByteBuffer info, int node, String rest, int[] found) {
+        for (int index = 0; index < info.getInt(node + 12); index++) {
+            int entry = info.getInt(info.getInt(node + 16) + 4 * index);
+            if (!rest.startsWith(text(info, info.getInt(entry)))) continue;
+            if (info.getInt(entry + 8) != -1) found[0] = info.getInt(entry + 8);
+            return;
+        }
+    }
+
+    /** The NUL-terminated string at `offset`. */
+    static String text(ByteBuffer info, int offset) {
+        int end = offset;
+        while (info.get(end) != 0) end++;
+        return new String(info.array(), offset, end - offset, StandardCharsets.US_ASCII);
     }
 
     /** PR_GET_DUMPABLE's answer, or its errno. */

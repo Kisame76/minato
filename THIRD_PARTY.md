@@ -38,10 +38,13 @@ AOSP sources at the tag `android-15.0.0_r1`, from `android.googlesource.com`. `t
   adopted.
 
 **Derived from Bionic in the runtime** (host code, ADR-0039 a):
-- `runtime/src/properties.cpp`: the system property area that the runtime writes for `/dev/__properties__`, in Bionic's
-  pre-split format. It follows `libc/system_properties/prop_area.cpp` (`prop_area::add` and the trie functions) and the
-  layouts of `prop_area.h` and `prop_info.h` at `361ba86734fb`. License as in the original: AOSP's BSD header, kept in
-  the file.
+- `runtime/src/properties.cpp`: the system property areas that the runtime writes into the folder `/dev/__properties__`,
+  one per property context. It follows `libc/system_properties/prop_area.cpp` (`prop_area::add` and the trie functions)
+  and the layouts of `prop_area.h` and `prop_info.h` at `361ba86734fb`. License as in the original: AOSP's BSD header,
+  kept in the file. Its `property_info` has the layout that system/core's
+  `property_service/libpropertyinfoparser/include/property_info_parser/property_info_parser.h` reads at
+  android-15.0.0_r1 (Apache-2.0; the layout only, no code adopted), and it names the contexts of system/sepolicy's
+  `private/property_contexts` at android15-release for the properties the runtime sets (the names only).
 
 **Derived from AOSP in libandroid** (`runtime/android/`, the guest's `lib64/libandroid.so`):
 - `runtime/android/sharedmem.cpp`: the NDK's ASharedMemory, from frameworks/base's `native/android/sharedmem.cpp` and

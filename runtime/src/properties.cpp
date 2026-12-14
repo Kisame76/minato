@@ -30,8 +30,10 @@
 // libc/system_properties/prop_area.cpp at android-15.0.0_r1 (commit 361ba86734fb2821a6adcfdf775db8abd04e0de0):
 // Area::add follows prop_area::add, find_property, find_prop_trie_node, new_prop_trie_node, new_prop_info and
 // allocate_obj, and prop_info.cpp's two constructors, on the layout of prop_area.h and prop_info.h, writing into a
-// buffer instead of a mapping. bionic's ContextsPreSplit reads the area when /dev/__properties__ is no folder: one
-// area for every property, without property contexts or a serialized tree.
+// buffer instead of a mapping. The folder's property_info follows the format that system/core's
+// libpropertyinfoparser reads (property_info_parser.h) at android-15.0.0_r1, one node with the rules as its prefixes
+// and exact matches; bionic's ContextsSerialized reads it once /dev/__properties__ is a folder, and opens the area of a
+// property's context.
 #include "properties.h"
 
 #include "APKRuntime/apkrt.h"
@@ -42,6 +44,7 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -52,6 +55,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace apkrt::properties {
 namespace {
@@ -114,6 +118,61 @@ constexpr std::pair<std::string_view, std::string_view> properties[] = {
     // ioctls themselves. Minato has no /dev/ashmem (the memfd step, the decision).
     {"ro.treble.enabled", "true"},
     {"sys.use_memfd", "true"},
+};
+
+/// Where Android 15 puts the names the runtime sets: the lines of AOSP's private/property_contexts at
+/// android15-release for them, exact names and prefixes; a name no line matches is default_prop's (its "*" line).
+/// The other partitions' property_contexts add none of these names on the emulator [to verify: props-trace-test's
+/// context lines on the AVD].
+struct ContextRule {
+    std::string_view name;
+    std::string_view context;
+    bool exact;
+};
+constexpr std::string_view default_context = "u:object_r:default_prop:s0";
+constexpr ContextRule context_rules[] = {
+    {"dalvik.vm.", "u:object_r:dalvik_config_prop:s0", false},
+    {"dalvik.vm.heapgrowthlimit", "u:object_r:dalvik_config_prop:s0", true},
+    {"dalvik.vm.heapmaxfree", "u:object_r:dalvik_config_prop:s0", true},
+    {"dalvik.vm.heapminfree", "u:object_r:dalvik_config_prop:s0", true},
+    {"dalvik.vm.heapsize", "u:object_r:dalvik_config_prop:s0", true},
+    {"dalvik.vm.heapstartsize", "u:object_r:dalvik_config_prop:s0", true},
+    {"dalvik.vm.heaptargetutilization", "u:object_r:dalvik_config_prop:s0", true},
+    {"hw.", "u:object_r:system_prop:s0", false},
+    {"persist.sys.", "u:object_r:system_prop:s0", false},
+    {"persist.sys.timezone", "u:object_r:timezone_prop:s0", true},
+    {"ro.build.fingerprint", "u:object_r:fingerprint_prop:s0", true},
+    {"ro.build.id", "u:object_r:build_prop:s0", true},
+    {"ro.build.tags", "u:object_r:build_prop:s0", true},
+    {"ro.build.type", "u:object_r:build_prop:s0", true},
+    {"ro.build.version.all_codenames", "u:object_r:build_prop:s0", true},
+    {"ro.build.version.codename", "u:object_r:build_prop:s0", true},
+    {"ro.build.version.incremental", "u:object_r:build_prop:s0", true},
+    {"ro.build.version.min_supported_target_sdk", "u:object_r:build_prop:s0", true},
+    {"ro.build.version.release", "u:object_r:build_prop:s0", true},
+    {"ro.build.version.release_or_codename", "u:object_r:build_prop:s0", true},
+    {"ro.build.version.sdk", "u:object_r:build_prop:s0", true},
+    {"ro.build.version.security_patch", "u:object_r:build_prop:s0", true},
+    {"ro.debuggable", "u:object_r:userdebug_or_eng_prop:s0", true},
+    {"ro.hardware", "u:object_r:bootloader_prop:s0", true},
+    {"ro.hardware.", "u:object_r:vendor_default_prop:s0", false},
+    {"ro.hardware.vulkan", "u:object_r:exported_default_prop:s0", true},
+    {"ro.hw.", "u:object_r:system_prop:s0", false},
+    {"ro.opengles.version", "u:object_r:graphics_config_prop:s0", true},
+    {"ro.product.brand", "u:object_r:build_prop:s0", true},
+    {"ro.product.cpu.abilist", "u:object_r:build_prop:s0", true},
+    {"ro.product.cpu.abilist32", "u:object_r:build_prop:s0", true},
+    {"ro.product.cpu.abilist64", "u:object_r:build_prop:s0", true},
+    {"ro.product.device", "u:object_r:build_prop:s0", true},
+    {"ro.product.manufacturer", "u:object_r:build_prop:s0", true},
+    {"ro.product.model", "u:object_r:build_prop:s0", true},
+    {"ro.product.name", "u:object_r:build_prop:s0", true},
+    {"ro.sf.lcd_density", "u:object_r:surfaceflinger_prop:s0", true},
+    {"ro.soc.manufacturer", "u:object_r:soc_prop:s0", true},
+    {"ro.soc.model", "u:object_r:soc_prop:s0", true},
+    {"ro.treble.enabled", "u:object_r:build_prop:s0", true},
+    {"sys.", "u:object_r:system_prop:s0", false},
+    {"sys.use_memfd", "u:object_r:use_memfd_prop:s0", true},
 };
 
 /// A device profile (ADR-0065): the names android.os.Build reads, as a phone's build properties give them, from the
@@ -351,39 +410,175 @@ private:
     }
 };
 
-}  // namespace
-
-std::string area() {
-    Area written;
-    // The profile's names first: an Area keeps the first value a name gets, so they win over the table's and the
-    // host's below. Loaded once, so that the line names the profile this area holds.
+/// Every property the runtime sets, in the order an Area takes them, each name once with its first value: the
+/// profile's names first, so they win over the table's and the host's below. The profile is loaded once, so that the
+/// line names the profile these values hold.
+std::vector<std::pair<std::string, std::string>> values() {
+    std::vector<std::pair<std::string, std::string>> all;
+    const auto add = [&all](std::string_view name, std::string_view value) {
+        for (const auto &[known, _] : all) {
+            if (known == name) return;
+        }
+        all.emplace_back(name, value);
+    };
     const DeviceProfile *const profile = device_profile.load();
     if (profile != nullptr) {
         for (const auto &[name, value] : profile->values) {
-            if (!name.empty()) written.add(name, value);  // a profile with fewer names leaves the rest empty
+            if (!name.empty()) add(name, value);  // a profile with fewer names leaves the rest empty
         }
     }
-    for (const auto &[name, value] : properties) written.add(name, value);
+    for (const auto &[name, value] : properties) add(name, value);
     const std::string model = machine();
-    written.add("ro.product.model", model);
-    written.add("ro.product.device", model);
+    add("ro.product.model", model);
+    add("ro.product.device", model);
     note_profile(profile, model);
     // The device's time zone, which Android keeps in persist.sys.timezone and every process reads: bionic's
     // localtime, libcore's default time zone and ICU's through it. Without it they
     // take GMT, as on an Android device whose zone was never set.
-    if (const std::string zone = time_zone(); !zone.empty()) written.add("persist.sys.timezone", zone);
+    if (const std::string zone = time_zone(); !zone.empty()) add("persist.sys.timezone", zone);
     // The Vulkan driver's name, which Android 15's libvulkan reads to load vulkan.<name>.so (driver.cpp), only while
     // graphics/host provides Vulkan: MoltenVK, none in the Simulator. The framework reports the vulkan.* features
     // only with it (ADR-0045). The host sets its providers before the program starts, so before libc opens the area.
-    if (host_calls::has_provider("vulkan")) written.add("ro.hardware.vulkan", "moltenvk");
+    if (host_calls::has_provider("vulkan")) add("ro.hardware.vulkan", "moltenvk");
     // ES 3.1 on ANGLE's Vulkan backend, ES 3.0 on Metal (ADR-0044 d)), set before the program starts as the
     // providers are.
-    written.add("ro.opengles.version", std::to_string(opengles_version.load()));
+    add("ro.opengles.version", std::to_string(opengles_version.load()));
     // The install-sources grant (apkrt_set_install_sources) for PackageManager.canRequestPackageInstalls, read at the
     // start; a run-time grant reaches the framework by APKRT_EVENT_INSTALL_SOURCES_RESULT (the area is a snapshot).
-    written.add("minato.install_sources", install_sources::granted() ? "1" : "0");
+    add("minato.install_sources", install_sources::granted() ? "1" : "0");
+    return all;
+}
+
+/// The area of the properties in `context`, or of all of them without one.
+std::string area_holding(std::optional<std::string_view> context) {
+    Area written;
+    for (const auto &[name, value] : values()) {
+        if (!context || context_of(name) == *context) written.add(name, value);
+    }
     return std::move(written).bytes();
 }
+
+/// The contexts property_info names, sorted as its FindContextIndex's binary search needs: every rule's and
+/// default_prop. Each has its area in the folder, an empty one where the runtime sets nothing in it, as init makes
+/// one for every context.
+std::vector<std::string_view> contexts_named() {
+    std::vector<std::string_view> names{default_context};
+    for (const auto &rule : context_rules) names.push_back(rule.context);
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
+/// property_info (property_info_parser.h): the header (current and minimum version 1, as libpropertyinfoserializer
+/// writes them), the contexts, the one type "string", and a root node "root" with default_prop's context, whose
+/// prefixes (the longest first: CheckPrefixMatch takes the first that matches) and exact matches are the rules.
+/// The node has no children, so GetPropertyInfoIndexes matches each rule against the whole name there.
+std::string serialized_info() {
+    const auto contexts = contexts_named();
+    std::string bytes(24, '\0');  // PropertyInfoAreaHeader, filled in last
+    const auto here = [&bytes] { return static_cast<std::uint32_t>(bytes.size()); };
+    const auto put = [&bytes](std::uint32_t value) { bytes.append(reinterpret_cast<const char *>(&value), 4); };
+    const auto text = [&bytes, &here](std::string_view string) {
+        const auto at = here();
+        bytes.append(string);
+        bytes.push_back('\0');
+        return at;
+    };
+    std::vector<std::uint32_t> context_names;
+    for (const auto context : contexts) context_names.push_back(text(context));
+    const auto type_name = text("string");
+    const auto root_name = text("root");
+    std::vector<const ContextRule *> prefixes, exacts;
+    for (const auto &rule : context_rules) (rule.exact ? exacts : prefixes).push_back(&rule);
+    std::stable_sort(prefixes.begin(), prefixes.end(),
+                     [](const ContextRule *a, const ContextRule *b) { return a->name.size() > b->name.size(); });
+    std::vector<std::uint32_t> rule_names;
+    for (const auto *rule : prefixes) rule_names.push_back(text(rule->name));
+    for (const auto *rule : exacts) rule_names.push_back(text(rule->name));
+    bytes.resize((bytes.size() + 3) & ~std::size_t{3});  // the arrays and structs that follow are read as uint32_t
+    const auto index_of = [&contexts](std::string_view context) {
+        return static_cast<std::uint32_t>(std::lower_bound(contexts.begin(), contexts.end(), context) -
+                                          contexts.begin());
+    };
+    const auto contexts_offset = here();
+    put(static_cast<std::uint32_t>(contexts.size()));
+    for (const auto name : context_names) put(name);
+    const auto types_offset = here();
+    put(1);
+    put(type_name);
+    const auto entry = [&](std::uint32_t name, std::size_t length, std::uint32_t context, std::uint32_t type) {
+        const auto at = here();  // PropertyEntry
+        put(name);
+        put(static_cast<std::uint32_t>(length));
+        put(context);
+        put(type);
+        return at;
+    };
+    const auto root_entry = entry(root_name, 4, index_of(default_context), 0);
+    std::vector<std::uint32_t> entries;
+    std::size_t next_name = 0;
+    for (const auto *rule : prefixes) {
+        entries.push_back(entry(rule_names[next_name++], rule->name.size(), index_of(rule->context), ~0u));
+    }
+    for (const auto *rule : exacts) {
+        entries.push_back(entry(rule_names[next_name++], rule->name.size(), index_of(rule->context), ~0u));
+    }
+    const auto prefix_array = here();
+    for (std::size_t index = 0; index < prefixes.size(); ++index) put(entries[index]);
+    const auto exact_array = here();
+    for (std::size_t index = prefixes.size(); index < entries.size(); ++index) put(entries[index]);
+    const auto root = here();  // TrieNodeInternal
+    put(root_entry);
+    put(0);  // no child nodes
+    put(0);
+    put(static_cast<std::uint32_t>(prefixes.size()));
+    put(prefix_array);
+    put(static_cast<std::uint32_t>(exacts.size()));
+    put(exact_array);
+    const std::uint32_t header[] = {1, 1, here(), contexts_offset, types_offset, root};
+    std::memcpy(bytes.data(), header, sizeof header);
+    return bytes;
+}
+
+}  // namespace
+
+std::string_view context_of(std::string_view name) {
+    for (const auto &rule : context_rules) {
+        if (rule.exact && rule.name == name) return rule.context;
+    }
+    const ContextRule *longest = nullptr;
+    for (const auto &rule : context_rules) {
+        if (rule.exact || !name.starts_with(rule.name)) continue;
+        if (longest == nullptr || rule.name.size() > longest->name.size()) longest = &rule;
+    }
+    return longest != nullptr ? longest->context : default_context;
+}
+
+std::optional<std::string> file(std::string_view name) {
+    if (name == "property_info") return serialized_info();
+    if (name == "properties_serial") return Area().bytes();  // init's serial area: an area without properties
+    for (const auto context : contexts_named()) {
+        if (context == name) return area_holding(context);
+    }
+    return std::nullopt;
+}
+
+std::optional<std::size_t> size_of(std::string_view name) {
+    if (name == "property_info") return serialized_info().size();
+    if (name == "properties_serial") return area_size;
+    for (const auto context : contexts_named()) {
+        if (context == name) return area_size;
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> files() {
+    std::vector<std::string> names{"property_info", "properties_serial"};
+    for (const auto context : contexts_named()) names.emplace_back(context);
+    return names;
+}
+
+std::string area() { return area_holding(std::nullopt); }
 
 }  // namespace apkrt::properties
 

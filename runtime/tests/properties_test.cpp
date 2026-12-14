@@ -5,7 +5,9 @@
 // the Vulkan driver's name only while graphics/host provides Vulkan; in a real session, the line that names the
 // device profile.
 // The area is read as bionic reads it (prop_area.cpp's find_property, prop_info's short and long values);
-// fixture.property-test reads it through bionic itself.
+// fixture.property-test reads it through bionic itself. Then the folder /dev/__properties__ as Android 15 lays it out:
+// property_info, walked as system/core's property_info_parser.cpp walks it, names each property's context as
+// AOSP's property_contexts does, and each context's area holds its properties and no others.
 #include "install_sources.h"
 #include "properties.h"
 
@@ -22,6 +24,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -35,42 +39,44 @@ constexpr std::string_view long_error = "Must use __system_property_read_callbac
 
 std::string area = apkrt::properties::area();  // without providers; the Vulkan test builds it again
 
-std::uint32_t load(std::uint32_t offset) {
+std::uint32_t load(std::uint32_t offset, const std::string &bytes = area) {
     std::uint32_t value;
-    std::memcpy(&value, area.data() + header_size + offset, sizeof value);
+    std::memcpy(&value, bytes.data() + header_size + offset, sizeof value);
     return value;
 }
 
-/// The offset of `name`'s prop_info, as bionic's find_property follows the trie; nothing when it is not there.
-std::optional<std::uint32_t> find(std::string_view name) {
+/// The offset of `name`'s prop_info in `bytes`, as bionic's find_property follows the trie; nothing when it is not
+/// there.
+std::optional<std::uint32_t> find(std::string_view name, const std::string &bytes = area) {
     std::uint32_t current = 0;  // the root node
     for (std::string_view rest = name;;) {
         const auto dot = rest.find('.');
         const auto part = rest.substr(0, dot);
-        std::uint32_t node = load(current + node_children);
+        std::uint32_t node = load(current + node_children, bytes);
         while (node != 0) {
-            const std::uint32_t length = load(node);
-            const std::string_view node_part(area.data() + header_size + node + node_name, length);
+            const std::uint32_t length = load(node, bytes);
+            const std::string_view node_part(bytes.data() + header_size + node + node_name, length);
             const int order = part.size() != length ? (part.size() < length ? -1 : 1) : part.compare(node_part);
             if (order == 0) break;
-            node = load(node + (order < 0 ? node_left : node_right));
+            node = load(node + (order < 0 ? node_left : node_right), bytes);
         }
         if (node == 0) return std::nullopt;
         current = node;
         if (dot == std::string_view::npos) break;
         rest = rest.substr(dot + 1);
     }
-    const std::uint32_t info = load(current + node_prop);
+    const std::uint32_t info = load(current + node_prop, bytes);
     return info != 0 ? std::optional(info) : std::nullopt;
 }
 
-/// `name`'s value as __system_property_read_callback gives it, a long one whole; nothing when it is not there.
-std::optional<std::string> get(std::string_view name) {
-    const auto info = find(name);
+/// `name`'s value in `bytes` as __system_property_read_callback gives it, a long one whole; nothing when it is not
+/// there.
+std::optional<std::string> get(std::string_view name, const std::string &bytes = area) {
+    const auto info = find(name, bytes);
     if (!info) return std::nullopt;
-    const std::uint32_t serial = load(*info);
-    const char *const at = area.data() + header_size + *info;
-    if ((serial & long_flag) != 0) return std::string(at + load(*info + info_long_offset));
+    const std::uint32_t serial = load(*info, bytes);
+    const char *const at = bytes.data() + header_size + *info;
+    if ((serial & long_flag) != 0) return std::string(at + load(*info + info_long_offset, bytes));
     return std::string(at + info_value, serial >> 24);
 }
 
@@ -342,6 +348,141 @@ TEST(install_sources_publishes_minato_install_sources_from_the_grant) {
     CHECK(get("minato.install_sources") == "1");
     apkrt::install_sources::reset();
     area = apkrt::properties::area();  // leave the default for any later test
+}
+
+/// The context property_info (`info`) gives `name`, walked as system/core's property_info_parser.cpp
+/// GetPropertyInfoIndexes walks it: down the nodes of its dot-separated parts, each node's context and then its
+/// first matching prefix taken on the way, at the last node an exact match, else its prefixes again. Empty when the
+/// file is too short to walk.
+std::string context_in(const std::string &info, std::string_view name) {
+    if (info.size() < 24) return {};
+    const auto word = [&info](std::uint32_t offset) {
+        std::uint32_t value = 0;
+        if (offset + 4 <= info.size()) std::memcpy(&value, info.data() + offset, sizeof value);
+        return value;
+    };
+    const auto text = [&info](std::uint32_t offset) { return std::string_view(info.data() + offset); };
+    // PropertyEntry: name_offset, namelen, context_index, type_index. TrieNodeInternal: property_entry,
+    // num_child_nodes, child_nodes, num_prefixes, prefix_entries, num_exact_matches, exact_match_entries.
+    constexpr std::uint32_t none = ~0u;
+    std::uint32_t context = none;
+    const auto check_prefixes = [&](std::uint32_t node, std::string_view rest) {
+        for (std::uint32_t index = 0; index < word(node + 12); ++index) {
+            const std::uint32_t entry = word(word(node + 16) + 4 * index);
+            if (!rest.starts_with(std::string_view(info.data() + word(entry), word(entry + 4)))) continue;
+            if (word(entry + 8) != none) context = word(entry + 8);
+            return;
+        }
+    };
+    std::uint32_t node = word(20);
+    std::string_view rest = name;
+    for (;;) {
+        if (const std::uint32_t own = word(word(node) + 8); own != none) context = own;
+        check_prefixes(node, rest);
+        const auto dot = rest.find('.');
+        if (dot == std::string_view::npos) break;
+        std::optional<std::uint32_t> child;
+        for (std::uint32_t index = 0; index < word(node + 4); ++index) {
+            const std::uint32_t candidate = word(word(node + 8) + 4 * index);
+            if (text(word(word(candidate))) == rest.substr(0, dot)) child = candidate;
+        }
+        if (!child) break;
+        node = *child;
+        rest = rest.substr(dot + 1);
+    }
+    bool exact = false;
+    for (std::uint32_t index = 0; index < word(node + 20) && !exact; ++index) {
+        const std::uint32_t entry = word(word(node + 24) + 4 * index);
+        if (text(word(entry)) != rest) continue;
+        if (word(entry + 8) != none) context = word(entry + 8);
+        exact = true;
+    }
+    if (!exact) check_prefixes(node, rest);
+    if (context == none || context >= word(word(12))) return {};
+    return std::string(text(word(word(12) + 4 + 4 * context)));
+}
+
+TEST(property_info_names_each_propertys_context_as_android_15) {
+    // AOSP's private/property_contexts at android15-release for the names the runtime sets, and default_prop for a
+    // name no line names.
+    const auto info = apkrt::properties::file("property_info");
+    CHECK(info.has_value());
+    if (!info) return;
+    std::uint32_t header[6] = {};
+    CHECK(info->size() >= sizeof header);
+    if (info->size() < sizeof header) return;
+    std::memcpy(header, info->data(), sizeof header);
+    CHECK(header[0] == 1 && header[1] == 1 && header[2] == info->size());  // versions, size (LoadPath's checks)
+    CHECK(apkrt::properties::size_of("property_info") == info->size());
+    const std::pair<std::string_view, std::string_view> wanted[] = {
+        {"dalvik.vm.heapsize", "dalvik_config_prop"},
+        {"dalvik.vm.usejit", "dalvik_config_prop"},
+        {"hw.cameras", "system_prop"},
+        {"minato.install_sources", "default_prop"},
+        {"persist.sys.locale", "system_prop"},
+        {"persist.sys.timezone", "timezone_prop"},
+        {"ro.build.fingerprint", "fingerprint_prop"},
+        {"ro.build.version.known_codenames", "default_prop"},
+        {"ro.build.version.release_or_preview_display", "default_prop"},
+        {"ro.build.version.sdk", "build_prop"},
+        {"ro.debuggable", "userdebug_or_eng_prop"},
+        {"ro.hardware", "bootloader_prop"},
+        {"ro.hardware.egl", "vendor_default_prop"},
+        {"ro.hardware.vulkan", "exported_default_prop"},
+        {"ro.hw.timeout_multiplier", "system_prop"},
+        {"ro.minato.gpu.renderer", "default_prop"},
+        {"ro.opengles.version", "graphics_config_prop"},
+        {"ro.product.cpu.abilist64", "build_prop"},
+        {"ro.product.model", "build_prop"},
+        {"ro.sf.lcd_density", "surfaceflinger_prop"},
+        {"ro.soc.model", "soc_prop"},
+        {"ro.treble.enabled", "build_prop"},
+        {"sys.boot_completed", "system_prop"},
+        {"sys.use_memfd", "use_memfd_prop"},
+    };
+    for (const auto &[name, type] : wanted) {
+        const std::string context = "u:object_r:" + std::string(type) + ":s0";
+        CHECK(context_in(*info, name) == context);
+        CHECK(apkrt::properties::context_of(name) == context);
+    }
+}
+
+TEST(each_context_has_an_area_with_its_properties_alone) {
+    // The folder's files: property_info, properties_serial (an area without properties), then one area of 128 KiB per
+    // context property_info names, each holding the properties of its context with the values of the one area.
+    const auto names = apkrt::properties::files();
+    CHECK(names.size() > 2 && names[0] == "property_info" && names[1] == "properties_serial");
+    const auto info = apkrt::properties::file("property_info");
+    CHECK(info.has_value());
+    if (!info || info->size() < 24 || names.size() <= 2) return;
+    std::uint32_t contexts = 0, count = 0;
+    std::memcpy(&contexts, info->data() + 12, sizeof contexts);
+    std::memcpy(&count, info->data() + contexts, sizeof count);
+    CHECK(count == names.size() - 2);
+    for (std::size_t index = 2; index < names.size(); ++index) {
+        std::uint32_t offset = 0;
+        std::memcpy(&offset, info->data() + contexts + 4 * index - 4, sizeof offset);
+        CHECK(names[index] == std::string_view(info->data() + offset));  // property_info's order, sorted
+        CHECK(index == 2 || names[index - 1] < names[index]);
+        const auto bytes = apkrt::properties::file(names[index]);
+        CHECK(bytes && bytes->size() == area.size() && apkrt::properties::size_of(names[index]) == area.size());
+    }
+    const auto serial = apkrt::properties::file("properties_serial");
+    CHECK(serial && serial->size() == area.size() && load(0 + node_children, *serial) == 0);
+    CHECK(serial && serial->compare(8, 8, area, 8, 8) == 0);  // the area's magic and version
+    for (const std::string_view name :
+         {"dalvik.vm.heapsize", "ro.build.version.sdk", "ro.build.version.known_codenames", "ro.debuggable",
+          "ro.product.model", "ro.opengles.version", "sys.use_memfd", "minato.install_sources"}) {
+        const std::string own(apkrt::properties::context_of(name));
+        const auto bytes = apkrt::properties::file(own);
+        CHECK(bytes.has_value() && get(name).has_value());
+        if (!bytes) continue;
+        CHECK(get(name, *bytes) == get(name));
+        const auto other = apkrt::properties::file(own == "u:object_r:build_prop:s0" ? "u:object_r:default_prop:s0"
+                                                                                     : "u:object_r:build_prop:s0");
+        CHECK(other && !get(name, *other));
+    }
+    CHECK(!apkrt::properties::file("nonsense") && !apkrt::properties::size_of("nonsense"));
 }
 
 }  // namespace

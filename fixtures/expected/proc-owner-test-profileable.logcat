@@ -34,6 +34,52 @@ I/proc-owner-test-profileable: /proc/self/pagemap: file 0400 the app's own; acce
 I/proc-owner-test-profileable: /proc/self/io: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
 I/proc-owner-test-profileable: /proc/self/mountstats: file 0400 the app's own; access R allowed, W EACCES; opened for reading ok
 I/proc-owner-test-profileable: /proc/self/mem: file 0600 the app's own; access R allowed, W allowed; opened for reading ok
+I/proc-owner-test-profileable: /dev/__properties__: dir 0711 root's; access R|X EACCES; opened EACCES
+I/proc-owner-test-profileable: /dev/__properties__: access X allowed
+I/proc-owner-test-profileable: /dev/__properties__/property_info: file 0444 root's; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-profileable: /dev/__properties__/properties_serial: file 0444 root's; access R allowed, W EACCES; opened for reading ok
+I/proc-owner-test-profileable: property_info: version 1, minimum 1, size the file's
+I/proc-owner-test-profileable: context of dalvik.vm.heapgrowthlimit: u:object_r:dalvik_config_prop:s0
+I/proc-owner-test-profileable: context of dalvik.vm.heapmaxfree: u:object_r:dalvik_config_prop:s0
+I/proc-owner-test-profileable: context of dalvik.vm.heapminfree: u:object_r:dalvik_config_prop:s0
+I/proc-owner-test-profileable: context of dalvik.vm.heapsize: u:object_r:dalvik_config_prop:s0
+I/proc-owner-test-profileable: context of dalvik.vm.heapstartsize: u:object_r:dalvik_config_prop:s0
+I/proc-owner-test-profileable: context of dalvik.vm.heaptargetutilization: u:object_r:dalvik_config_prop:s0
+I/proc-owner-test-profileable: context of minato.install_sources: u:object_r:default_prop:s0
+I/proc-owner-test-profileable: context of persist.sys.timezone: u:object_r:timezone_prop:s0
+I/proc-owner-test-profileable: context of ro.build.fingerprint: u:object_r:fingerprint_prop:s0
+I/proc-owner-test-profileable: context of ro.build.id: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.tags: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.type: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.all_codenames: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.codename: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.incremental: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.known_codenames: u:object_r:default_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.min_supported_target_sdk: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.release: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.release_or_codename: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.release_or_preview_display: u:object_r:default_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.sdk: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.build.version.security_patch: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.debuggable: u:object_r:userdebug_or_eng_prop:s0
+I/proc-owner-test-profileable: context of ro.hardware: u:object_r:bootloader_prop:s0
+I/proc-owner-test-profileable: context of ro.hardware.vulkan: u:object_r:exported_default_prop:s0
+I/proc-owner-test-profileable: context of ro.minato.gpu.gl_renderer: u:object_r:default_prop:s0
+I/proc-owner-test-profileable: context of ro.opengles.version: u:object_r:graphics_config_prop:s0
+I/proc-owner-test-profileable: context of ro.product.brand: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.product.cpu.abilist: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.product.cpu.abilist32: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.product.cpu.abilist64: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.product.device: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.product.manufacturer: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.product.model: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.product.name: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of ro.sf.lcd_density: u:object_r:surfaceflinger_prop:s0
+I/proc-owner-test-profileable: context of ro.treble.enabled: u:object_r:build_prop:s0
+I/proc-owner-test-profileable: context of sys.use_memfd: u:object_r:use_memfd_prop:s0
+I/proc-owner-test-profileable: /sys/kernel/tracing: dir 0755 root's, group another uid's; access R|X EACCES; opened EACCES
+I/proc-owner-test-profileable: /sys/kernel/tracing: access X allowed
+I/proc-owner-test-profileable: /sys/kernel/tracing/trace_marker: EACCES; access W allowed, R EACCES; opened for writing ok, a write EBADF, fstat EACCES; opened for reading EACCES
 I/proc-owner-test-profileable: after PR_SET_DUMPABLE(1): 0, PR_GET_DUMPABLE 1
 I/proc-owner-test-profileable: after PR_SET_DUMPABLE(1): /proc/self/status file 0444 the app's own
 I/proc-owner-test-profileable: after PR_SET_DUMPABLE(1): /proc/self/task/<tid> dir 0555 the app's own

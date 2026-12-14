@@ -81,6 +81,10 @@ void remap(std::uint64_t from, std::uint64_t old_length, std::uint64_t to, std::
 /// /proc/self/map_files opens as a folder listed_entries() lists; one of its links answers EPERM, as following it does
 /// on Linux without CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE (ELOOP with O_NOFOLLOW; O_PATH | O_NOFOLLOW, which opens
 /// the link itself on Linux, is not served).
+/// /dev/__properties__'s files open for reading (properties.h); the folder itself only with O_PATH, as an app may not
+/// read it (EACCES; EISDIR for writing). tracefs's trace_marker opens for writing only (EACCES for reading, its mode
+/// 0222), and a write answers EBADF, as tracing_mark_write does while the ring buffer is off (atrace.rc writes
+/// tracing_on 0 at boot); the folder /sys/kernel/tracing opens only with O_PATH (an app has search, no read).
 std::optional<long> open(std::string_view path, int linux_flags);
 
 /// An entry of a folder of /proc that the runtime lists itself, as getdents64 gives it: name, DT_* type and inode.
@@ -100,6 +104,11 @@ const std::vector<ListedEntry> *listed_entries(const descriptors::Description &d
 /// renames the thread (at most 15 bytes of each piece, the whole piece counted), EBADF when it was opened read-only,
 /// ESRCH once the thread is gone; nullopt for every other description.
 std::optional<long> write_comm(descriptors::Description &description, const iovec *vectors, int count);
+
+/// The access mode (O_RDONLY, O_WRONLY or O_RDWR) the guest opened `description` with when its host descriptor's
+/// differs, for F_GETFL and the link in /proc/self/fd: O_WRONLY for tracefs's trace_marker (open), whose host
+/// descriptor is read-only so that writes fail as Linux's do; nullopt for every other description.
+std::optional<int> guest_access(const descriptors::Description &description);
 
 /// readlinkat of `path`, an absolute guest path in normal form: for a link of /proc, the length of
 /// the target written to `buffer`, cut at `size` and not terminated, as readlink writes it, or -errno;
@@ -122,7 +131,7 @@ void set_dumpable(int value);
 /// file type, permission bits, link count and owner, and what access grants the process. `absent` marks a /proc
 /// path the runtime does not serve, which access and stat answer with ENOENT, so those names behave as they do for
 /// open(). `follow` is false for lstat and true for stat: /proc/self is a symlink by lstat and the process directory
-/// by stat. Nullopt for a path that is not under /proc, which the host file system answers; also for a followed
+/// by stat. Nullopt for another path outside /proc, which the host file system answers; also for a followed
 /// symlink (exe, cwd, root, fd/<n>), whose target the host resolves and which only lstat names here. `refused` marks
 /// a link of /proc/self/map_files followed, which only a process with CAP_SYS_ADMIN or CAP_CHECKPOINT_RESTORE may
 /// follow: EPERM.
@@ -134,6 +143,11 @@ void set_dumpable(int value);
 /// the process's exceptions: its threads' task/<tid>/comm reads and writes for it whoever owns it
 /// (proc_tid_comm_permission; /proc/<pid>/comm has none), and map_files lets it in (proc_fd_permission). [verified:
 /// proc-owner-test on the emulator, 2026-12-09, for a release, a debuggable and a shell-profileable app]
+///
+/// Outside /proc it names what the runtime serves elsewhere as Android 15 shows it to an app: the folder
+/// /dev/__properties__ (0711, root's) and its files (0444, root's, tmpfs's sizes: `tmpfs`), and tracefs's folder
+/// /sys/kernel/tracing (0755, root's, group readtracefs), which an app may stat and search, and its trace_marker,
+/// which it may write but not stat (`hidden`).
 struct StatEntry {
     enum class Type { absent, regular, directory, symlink, refused };
     Type type = Type::absent;
@@ -142,6 +156,10 @@ struct StatEntry {
     std::int64_t size = 0;      // procfs gives 0, a link of map_files 64
     bool own = false;           // the app's uid and gid own it, else root's
     std::uint32_t granted = 0;  // the R, W and X bits (4, 2, 1) access grants the process
+    // SELinux gives an app no getattr on it: stat, lstat and fstat answer EACCES; access still answers by `granted`.
+    bool hidden = false;
+    bool tmpfs = false;  // on tmpfs: a block size of a page and blocks for its size, not procfs's
+    std::uint32_t gid = 0;  // the group of an entry the app does not own: root's, tracefs's readtracefs (3012)
 };
 std::optional<StatEntry> stat_entry(std::string_view path, bool follow);
 

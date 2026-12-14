@@ -5,6 +5,7 @@
 #include "hwcap.h"
 #include "stall_watchdog.h"
 #include "proc.h"
+#include "properties.h"
 #include "sockets.h"
 #include "sys_cpu.h"
 #include "syscall_frame.h"
@@ -790,7 +791,7 @@ TEST(paths_outside_every_mount_do_not_exist) {
     apkrt::vfs::reset();
     constexpr std::uint64_t at_fdcwd = static_cast<std::uint64_t>(-100);
     LinuxStat buffer{};
-    CHECK(call(nr_newfstatat, {at_fdcwd, reinterpret_cast<std::uint64_t>("/dev/__properties__"),
+    CHECK(call(nr_newfstatat, {at_fdcwd, reinterpret_cast<std::uint64_t>("/etc/hosts"),
                                reinterpret_cast<std::uint64_t>(&buffer), 0}) == -enoent);
     CHECK(call(nr_openat, {at_fdcwd, reinterpret_cast<std::uint64_t>("/etc/hosts"), 0, 0}) == -enoent);
     CHECK(call(nr_openat, {at_fdcwd, reinterpret_cast<std::uint64_t>("/"), 0, 0}) == -enoent);
@@ -5884,6 +5885,109 @@ TEST(the_descriptor_folders_of_proc_list_the_open_numbers_at_their_first_read) {
     CHECK(open_guest(at_fdcwd, std::format("/proc/self/fdinfo/0{}", held).c_str(), o_rdonly | o_cloexec) == -enoent);
     CHECK(open_guest(at_fdcwd, "/proc/self/fd", o_wronly | o_cloexec) == -eisdir);
     for (const auto fd : {held, std::int64_t{ends[0]}, std::int64_t{ends[1]}}) call(nr_close, {unsigned_of(fd)});
+}
+
+// --- What the runtime serves outside /proc (proc.h stat_entry): the property folder and tracefs -------------------
+
+TEST(the_property_folder_is_inits_root_s_with_read_only_files) {
+    // Android 15's /dev/__properties__ (properties.h): the folder 0711 and root's, which an app may search and stat
+    // but not list; property_info, properties_serial and an area per context in it, 0444 and root's, on tmpfs.
+    apkrt::vfs::reset();
+    const std::int64_t page_bytes = ::getpagesize();
+    LinuxStat folder{};
+    CHECK(call(nr_newfstatat, {at_fdcwd, address("/dev/__properties__"), address(&folder), 0}) == 0);
+    CHECK(folder.mode == (0040000 | 0711) && folder.uid == 0 && folder.gid == 0 && folder.nlink == 2);
+    CHECK(call(nr_faccessat, {at_fdcwd, address("/dev/__properties__"), 0}) == 0);
+    CHECK(call(nr_faccessat, {at_fdcwd, address("/dev/__properties__"), 1 /* X_OK */}) == 0);
+    CHECK(call(nr_faccessat, {at_fdcwd, address("/dev/__properties__"), 4 /* R_OK */}) == -eacces);
+    CHECK(open_guest(at_fdcwd, "/dev/__properties__", o_rdonly | o_directory | o_cloexec) == -eacces);
+    CHECK(open_guest(at_fdcwd, "/dev/__properties__", o_rdonly | o_cloexec) == -eacces);  // no longer one area
+    CHECK(open_guest(at_fdcwd, "/dev/__properties__", o_wronly | o_cloexec) == -eisdir);
+    const auto path_only = open_guest(at_fdcwd, "/dev/__properties__", 010000000 /* O_PATH */ | o_cloexec);
+    CHECK(path_only >= 0);
+    if (path_only >= 0) {
+        LinuxStat same{};
+        CHECK(call(nr_fstat, {unsigned_of(path_only), address(&same)}) == 0 && same.mode == folder.mode);
+        call(nr_close, {unsigned_of(path_only)});
+    }
+    const auto names = apkrt::properties::files();
+    CHECK(names.size() >= 3 && names[0] == "property_info" && names[1] == "properties_serial");
+    for (const auto &name : names) {
+        const std::string path = std::string(apkrt::properties::path) + "/" + name;
+        const auto contents = apkrt::properties::file(name);
+        CHECK(contents.has_value());
+        if (!contents) continue;
+        LinuxStat file{};
+        CHECK(call(nr_newfstatat, {at_fdcwd, address(path.c_str()), address(&file), 0}) == 0);
+        CHECK(file.mode == (0100000 | 0444) && file.uid == 0 && file.gid == 0 && file.nlink == 1);
+        CHECK(file.size == static_cast<std::int64_t>(contents->size()));
+        CHECK(file.blksize == page_bytes);
+        CHECK(file.blocks == (file.size + page_bytes - 1) / page_bytes * (page_bytes / 512));  // shmem_getattr
+        CHECK(call(nr_faccessat, {at_fdcwd, address(path.c_str()), 4}) == 0);
+        CHECK(call(nr_faccessat, {at_fdcwd, address(path.c_str()), 2}) == -eacces);
+        CHECK(open_guest(at_fdcwd, path.c_str(), o_rdwr | o_cloexec) == -eacces);
+        const auto fd = open_guest(at_fdcwd, path.c_str(), o_rdonly | o_cloexec);
+        CHECK(fd >= 0);
+        if (fd < 0) continue;
+        LinuxStat opened{};
+        CHECK(call(nr_fstat, {unsigned_of(fd), address(&opened)}) == 0);
+        CHECK(opened.mode == file.mode && opened.uid == 0 && opened.gid == 0 && opened.size == file.size);
+        CHECK(read_text(fd, contents->size() + 1) == *contents);
+        call(nr_close, {unsigned_of(fd)});
+    }
+    LinuxStat none{};
+    CHECK(call(nr_newfstatat, {at_fdcwd, address("/dev/__properties__/nonsense"), address(&none), 0}) == -enoent);
+    CHECK(open_guest(at_fdcwd, "/dev/__properties__/nonsense", o_rdonly | o_cloexec) == -enoent);
+    CHECK(open_guest(at_fdcwd, "/dev/__properties__/nonsense", o_wronly | o_creat | o_cloexec, 0644) == -eacces);
+}
+
+TEST(tracefs_trace_marker_opens_for_writing_and_takes_nothing) {
+    // libcutils' atrace opens /sys/kernel/tracing/trace_marker O_WRONLY at an app's first trace call (trace-dev.cpp).
+    // Android 15 lets every app search tracefs and write the marker (private/domain.te), not read either (EACCES),
+    // and stat the folder (fs_type:dir getattr; root's, 0755, group readtracefs from init.rc's mount) but not the
+    // marker; with the ring buffer off, as atrace.rc leaves it, a write answers EBADF (tracing_mark_write). A user
+    // build mounts no debugfs, so the old place is not there.
+    apkrt::vfs::reset();
+    constexpr const char *marker = "/sys/kernel/tracing/trace_marker";
+    LinuxStat status{};
+    CHECK(call(nr_newfstatat, {at_fdcwd, address(marker), address(&status), 0}) == -eacces);
+    CHECK(call(nr_newfstatat, {at_fdcwd, address("/sys/kernel/tracing"), address(&status), 0}) == 0);
+    CHECK((status.mode & 0170000) == 0040000 && (status.mode & 07777) == 0755);  // S_IFDIR
+    CHECK(status.uid == 0 && status.gid == 3012);                                 // AID_READTRACEFS
+    const auto folder = open_guest(at_fdcwd, "/sys/kernel/tracing", 010000000 /* O_PATH */ | o_cloexec);
+    CHECK(folder >= 0);
+    if (folder >= 0) {
+        LinuxStat opened{};
+        CHECK(call(nr_fstat, {unsigned_of(folder), address(&opened)}) == 0 && opened.gid == 3012);
+        call(nr_close, {unsigned_of(folder)});
+    }
+    CHECK(call(nr_faccessat, {at_fdcwd, address(marker), 0}) == 0);
+    CHECK(call(nr_faccessat, {at_fdcwd, address(marker), 2 /* W_OK */}) == 0);
+    CHECK(call(nr_faccessat, {at_fdcwd, address(marker), 4 /* R_OK */}) == -eacces);
+    CHECK(call(nr_faccessat, {at_fdcwd, address("/sys/kernel/tracing"), 1 /* X_OK */}) == 0);
+    CHECK(call(nr_faccessat, {at_fdcwd, address("/sys/kernel/tracing"), 4}) == -eacces);
+    CHECK(open_guest(at_fdcwd, "/sys/kernel/tracing", o_rdonly | o_directory | o_cloexec) == -eacces);
+    CHECK(open_guest(at_fdcwd, marker, o_rdonly | o_cloexec) == -eacces);
+    CHECK(open_guest(at_fdcwd, marker, o_rdwr | o_cloexec) == -eacces);
+    const auto fd = open_guest(at_fdcwd, marker, o_wronly | o_cloexec);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        CHECK(write_text(fd, "B|1|start") == -ebadf);
+        char piece[] = "E|1";
+        const iovec vector{piece, 3};
+        CHECK(call(nr_writev, {unsigned_of(fd), address(&vector), 1}) == -ebadf);
+        CHECK(call(nr_pwrite64, {unsigned_of(fd), address(piece), 3, 0}) == -ebadf);
+        CHECK(read_text(fd, 8) == "error 9");  // vfs_read's EBADF: opened for writing only
+        CHECK((call(nr_fcntl, {unsigned_of(fd), 3 /* F_GETFL */}) & 03) == 01);
+        CHECK(call(nr_fstat, {unsigned_of(fd), address(&status)}) == -eacces);
+        char target[64] = {};
+        const auto link = std::format("/proc/self/fd/{}", fd);
+        CHECK(call(nr_readlinkat, {at_fdcwd, address(link.c_str()), address(target), sizeof target - 1}) ==
+              static_cast<std::int64_t>(std::strlen(marker)));
+        CHECK(std::string_view(target) == marker);
+        call(nr_close, {unsigned_of(fd)});
+    }
+    CHECK(open_guest(at_fdcwd, "/sys/kernel/debug/tracing/trace_marker", o_wronly | o_cloexec) == -enoent);
 }
 
 }  // namespace

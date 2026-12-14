@@ -242,6 +242,8 @@ long sys_fcntl(int fd, int command, std::uint64_t argument) {
             if (!description) return -linux_errno::ebadf;
             int flags = ::fcntl(description->host(), F_GETFL);
             if (flags < 0) return -to_linux_errno(errno);
+            // The guest's access mode where the host descriptor's differs (tracefs's trace_marker: proc::open).
+            if (const auto access = proc::guest_access(*description)) flags = (flags & ~O_ACCMODE) | *access;
             // An eventfd or an epoll is open for reading and writing, as Linux's anonymous files are.
             if (description->kind() != Description::Kind::file) flags = (flags & ~O_ACCMODE) | O_RDWR;
             // O_NONBLOCK is the guest's own (descriptors.h), whatever the host descriptor has.
@@ -528,8 +530,9 @@ LinuxStat anonymous_inode() {
 }
 
 /// The LinuxStat for a /proc entry proc::stat_entry named: its type and Android's permission bits, link count and
-/// size, the app's uid and gid for an entry the process owns, root's else (task_dump_owner). procfs regular files
-/// report size 0, as here.
+/// size, the app's uid and gid for an entry the process owns, root's uid and the entry's gid else (task_dump_owner;
+/// tracefs's folder has readtracefs's group). procfs regular files report size 0, as here. An entry on tmpfs
+/// (/dev/__properties__) has tmpfs's block size, the page, and the blocks of the pages its size takes (shmem_getattr).
 LinuxStat proc_stat(const proc::StatEntry &entry) {
     using Type = proc::StatEntry::Type;
     LinuxStat result{};
@@ -541,7 +544,12 @@ LinuxStat proc_stat(const proc::StatEntry &entry) {
     result.size = entry.size;
     result.blksize = procfs_block_size;
     result.uid = entry.own ? app_uid : 0;
-    result.gid = entry.own ? app_uid : 0;
+    result.gid = entry.own ? app_uid : entry.gid;
+    if (entry.tmpfs) {
+        const std::int64_t page = kernel_page_size();
+        result.blksize = static_cast<std::int32_t>(page);
+        result.blocks = (entry.size + page - 1) / page * (page / 512);
+    }
     return result;
 }
 
@@ -643,6 +651,15 @@ long sys_fstat(int fd, std::uint64_t buffer) {
     if (description->implied_directory) {
         *as_pointer<LinuxStat>(buffer) = implied_directory_status(description->written_path);
         return 0;
+    }
+    // What the runtime serves outside /proc (/dev/__properties__, tracefs's trace_marker): as stat names it, EACCES
+    // where SELinux gives the app no getattr, which fstat asks as stat does.
+    if (const std::string &guest = description->written_path; !guest.empty() && !guest.starts_with("/proc")) {
+        if (const auto entry = proc::stat_entry(guest, true); entry && entry->type != proc::StatEntry::Type::absent) {
+            if (entry->hidden) return -linux_errno::eacces;
+            *as_pointer<LinuxStat>(buffer) = proc_stat(*entry);
+            return 0;
+        }
     }
     if (proc::listed_entries(*description) != nullptr) {  // a folder of /proc the runtime lists: as stat names it
         const auto entry = proc::stat_entry(description->written_path, true);
@@ -1341,7 +1358,7 @@ long faccessat_unnoted(int directory, std::uint64_t path, int mode, int flags) {
     // The /proc names the runtime serves and the directories /proc, /proc/self, /proc/self/task; a name under
     // /proc it does not serve is ENOENT, as for open(), a link of map_files followed EPERM. Grant what stat_entry
     // grants: the bits of the owner task_dump_owner gives (the process's or root's), with the process's own exceptions
-    // (its threads' task/<tid>/comm, map_files).
+    // (its threads' task/<tid>/comm, map_files); outside /proc, the property folder's and tracefs's (proc.h).
     if (const auto absolute = guest_absolute(directory, path)) {
         if (const auto entry = proc::stat_entry(*absolute, (flags & linux_at_symlink_nofollow) == 0)) {
             if (entry->type == proc::StatEntry::Type::absent) return -linux_errno::enoent;
@@ -1410,12 +1427,14 @@ long newfstatat_unnoted(int directory, std::uint64_t path, std::uint64_t buffer,
     if (empty && (flags & linux_at_empty_path)) return sys_fstat(directory, buffer);
     // The /proc names the runtime serves and the directories /proc, /proc/self, /proc/self/task, with
     // Android's type, mode and link count; a name under /proc it does not serve is ENOENT, as for open(), a link of
-    // map_files followed EPERM.
+    // map_files followed EPERM. Outside /proc, the property folder and its files and tracefs's folder; tracefs's
+    // trace_marker SELinux keeps from the app's stat (EACCES).
     const bool follow = (flags & linux_at_symlink_nofollow) == 0;
     if (const auto absolute = guest_absolute(directory, path)) {
         if (const auto entry = proc::stat_entry(*absolute, follow)) {
             if (entry->type == proc::StatEntry::Type::absent) return -linux_errno::enoent;
             if (entry->type == proc::StatEntry::Type::refused) return -linux_errno::eperm;
+            if (entry->hidden) return -linux_errno::eacces;  // SELinux gives the app no getattr (trace_marker)
             *as_pointer<LinuxStat>(buffer) = proc_stat(*entry);
             return 0;
         }
@@ -1998,6 +2017,8 @@ long read_or_write(int fd, bool writing, const iovec *vectors, int count, Plain 
     }
     // An inotify instance is open for reading only (vfs_write's EBADF), and reads whole events.
     if (description->kind() == Description::Kind::inotify && writing) return -linux_errno::ebadf;
+    // A file the guest opened write-only on a readable host descriptor (tracefs's trace_marker): vfs_read's EBADF.
+    if (!writing && proc::guest_access(*description) == O_WRONLY) return -linux_errno::ebadf;
     if (count == 0) return 0;  // Linux moves nothing; Darwin answers EINVAL for no vectors
     // A folder of /proc the runtime lists (proc::listed_entries): generic_read_dir's EISDIR. A write finds it opened
     // read-only.

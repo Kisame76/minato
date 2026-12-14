@@ -933,6 +933,28 @@ struct CommFile final : descriptors::Description {
     const bool writable;
 };
 
+/// tracefs's trace_marker opened for writing (open): its host descriptor is /dev/null's read-only, so write, writev,
+/// pwrite and pwritev fail with EBADF, as tracing_mark_write does while the ring buffer is off ("return as if not
+/// open for write", kernel/trace/trace.c in Linux 6.6); F_GETFL and /proc/self/fd show the guest's O_WRONLY
+/// (guest_access).
+struct TraceMarkerFile final : descriptors::Description {
+    TraceMarkerFile(int host, bool nonblocking) : Description(host, false, false, nonblocking) {}
+};
+
+/// The guest paths of tracefs's folder and its trace_marker, which libcutils' atrace opens first (trace-dev.cpp;
+/// the one below /sys/kernel/debug only when this one fails, and debugfs is not mounted on a user build).
+constexpr std::string_view tracefs_folder = "/sys/kernel/tracing";
+constexpr std::string_view trace_marker = "/sys/kernel/tracing/trace_marker";
+
+/// The name of a file of /dev/__properties__ that `path` names, nullopt for a path outside the folder.
+std::optional<std::string_view> properties_entry(std::string_view path) {
+    const std::string_view folder = properties::path;
+    if (!path.starts_with(folder) || path.size() <= folder.size() + 1 || path[folder.size()] != '/') {
+        return std::nullopt;
+    }
+    return path.substr(folder.size() + 1);
+}
+
 /// An entry under /proc/self/ that is one thread's: "comm" (the main thread's) or task/<tid> and what lies in it,
 /// as its thread ID and the file's name ("" for the directory); nullopt for another entry. The ID is a number as
 /// proc's name_to_int reads it (no sign, no leading zero), not checked against the living threads.
@@ -982,6 +1004,8 @@ std::uint32_t fd_link_mode(const descriptors::Description &description) {
     int access = O_RDWR;
     if (const auto *comm = dynamic_cast<const CommFile *>(&description)) {
         access = comm->access;
+    } else if (const auto guest = guest_access(description)) {
+        access = *guest;
     } else if (description.kind() == Kind::inotify) {
         access = O_RDONLY;
     } else if (description.kind() != Kind::file) {
@@ -1346,9 +1370,28 @@ void remap(std::uint64_t from, std::uint64_t old_length, std::uint64_t to, std::
 std::optional<long> open(std::string_view path, int linux_flags) {
     std::optional<std::string> contents;
     std::string name(path);
-    if (path == properties::path) {
-        contents = properties::area();  // root's, read-only (sys_files.cpp)
-
+    if (path == properties::path || path == tracefs_folder) {
+        // Folders an app may search, not read (0711 and root's; tracefs's by SELinux): only O_PATH opens them, and
+        // EISDIR comes first for writing (open_listed), as may_open checks it before the permission.
+        constexpr int access_mode = 03, o_path = 010000000;
+        if ((linux_flags & access_mode) == 0 && (linux_flags & o_path) == 0) return -sys::linux_errno::eacces;
+        constexpr unsigned char dt_dir = 4;
+        std::vector<ListedEntry> dots{{".", dt_dir, listed_inode(name)}, {"..", dt_dir, listed_inode("..")}};
+        return open_listed(std::move(dots), std::move(name), linux_flags);
+    } else if (const auto property_file = properties_entry(path)) {
+        contents = properties::file(*property_file);  // root's, 0444: open_written refuses writing with EACCES
+        constexpr int o_creat = 0100;
+        if (!contents && (linux_flags & o_creat) != 0) return -sys::linux_errno::eacces;  // the folder is root's
+        if (!contents) return -sys::linux_errno::enoent;
+    } else if (path == trace_marker) {
+        constexpr int access_mode = 03, nonblock = 04000, directory = 040000, cloexec = 02000000;
+        if (linux_flags & directory) return -sys::linux_errno::enotdir;
+        if ((linux_flags & access_mode) != 01) return -sys::linux_errno::eacces;  // O_WRONLY only: 0222, no reader
+        const int host = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (host < 0) return -sys::to_linux_errno(errno);
+        auto marker = std::make_shared<TraceMarkerFile>(host, (linux_flags & nonblock) != 0);
+        marker->written_path = std::move(name);
+        return descriptors::add(std::move(marker), (linux_flags & cloexec) != 0);
     } else if (path == "/proc/cpuinfo") {
         contents = cpuinfo();
     } else if (path == "/proc/meminfo") {
@@ -1428,6 +1471,11 @@ std::optional<long> write_comm(descriptors::Description &description, const iove
     return written;
 }
 
+std::optional<int> guest_access(const descriptors::Description &description) {
+    if (dynamic_cast<const TraceMarkerFile *>(&description) != nullptr) return O_WRONLY;
+    return std::nullopt;
+}
+
 /// What the links exe, cwd and root of /proc/self show: the program's file, the working directory and the root, as
 /// Linux's proc_exe_link, proc_cwd_link and proc_root_link give them; nullopt for another entry.
 std::optional<std::string> process_link(std::string_view entry) {
@@ -1480,8 +1528,26 @@ std::optional<int> descriptor_entry(std::string_view path) {
 
 std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
     using Type = StatEntry::Type;
+    // /dev/__properties__ on its tmpfs (properties.h): the folder 0711, two links (no appcompat_override folder on a
+    // user build), its size tmpfs's 20 bytes per entry and two (BOGO_DIRENT_SIZE); each file 0444 with its size.
+    if (path == properties::path) {
+        const auto files = properties::files().size();
+        return StatEntry{Type::directory, 0711, 2, static_cast<std::int64_t>(20 * (files + 2)), false, 01, false, true};
+    }
+    if (const auto file = properties_entry(path)) {
+        const auto size = properties::size_of(*file);
+        if (!size) return StatEntry{};
+        return StatEntry{Type::regular, 0444, 1, static_cast<std::int64_t>(*size), false, 04, false, true};
+    }
+    // tracefs (init.rc mounts it at /sys/kernel/tracing with gid=3012, AID_READTRACEFS, and makes it 0755 at late-fs;
+    // atrace.rc makes trace_marker 0222): every domain may search the folder and write the marker (private/domain.te:
+    // debugfs_tracing_debug:dir search, debugfs_trace_marker:file w_file_perms) and get the folder's attributes, as
+    // of every file system's folder (fs_type:dir getattr; public/file.te gives both types fs_type), not the marker's.
+    constexpr std::uint32_t readtracefs_gid = 3012;
+    if (path == tracefs_folder) return StatEntry{Type::directory, 0755, 2, 0, false, 01, false, false, readtracefs_gid};
+    if (path == trace_marker) return StatEntry{Type::regular, 0222, 1, 0, false, 02, true};
     constexpr std::string_view proc = "/proc";
-    if (path != proc && !path.starts_with("/proc/")) return std::nullopt;  // the host answers non-/proc paths
+    if (path != proc && !path.starts_with("/proc/")) return std::nullopt;  // the host answers the other paths
     // Root's: /proc, its files of the system and the link /proc/self; generic_permission gives the app the others'
     // bits.
     const auto roots = [](Type type, std::uint32_t mode, std::uint32_t nlink) {
