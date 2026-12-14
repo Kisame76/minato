@@ -895,6 +895,23 @@ TEST(a_stderr_write_is_named_by_its_bionic_format_and_tag_never_by_its_text) {
     CHECK(apkrt::crash::bionic_format_of(StderrShape::log, "libc", "Access denied finding property \"\"") == access);
 }
 
+TEST(libsigchains_the_linkers_and_fdtracks_log_writes_are_named_as_libcs) {
+    // ART's signal chain, bionic's linker and its fd tracker log through async_safe as libc does, each with its own
+    // tag: an app process has libsigchain, and it may have the others.
+    const auto named = [](string_view tag, string_view message, string_view format) {
+        apkrt::crash::note_log_packet(tag, message);
+        const auto packet = apkrt::crash::take_log_packet();
+        return packet.tag != 0 && string_view(apkrt::crash::bionic_log_formats[packet.tag - 1].tag) == tag &&
+               packet.format != 0 && packet.format == format_numbered(format);
+    };
+    CHECK(named("libsigchain", "Setting SIGSEGV to SIG_DFL", "Setting SIGSEGV to SIG_DFL"));
+    CHECK(named("libsigchain", "reverting to SIG_DFL handler for signal 11, ucontext 0x7fc0001000",
+                "reverting to SIG_DFL handler for signal %d, ucontext %p"));
+    CHECK(named("linker", "Warning: \"libx.so\" unused DT entry: DT_FOO (type 0x70000001 arg 0x0) (ignoring)",
+                "Warning: \"%s\" unused DT entry: %s (type %p arg %p) (ignoring)"));
+    CHECK(named("fdtrack", "fd 7: (unowned)", "fd %d: (unowned)"));
+}
+
 TEST(a_packet_to_logds_socket_is_named_as_bionics_stderr_write) {
     using apkrt::crash::StderrShape;
     using apkrt::crash::take_log_packet;
