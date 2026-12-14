@@ -411,3 +411,7 @@ target_link_libraries(android_runtime PUBLIC utils PRIVATE androidfw art_libnati
 # app_process registers libandroid_runtime's natives with register_framework_natives, so it links the library, as
 # Android's app_process does, and sets liblog's default tag as zygote's SetThreadName does.
 target_link_libraries(app_process PRIVATE android_runtime)
+# libc, libm and libdl last and in this order, as Soong adds a program's system_shared_libs: linker64 links the
+# libraries of the program's namespace in the order the program needs them and lists them so for a debugger
+# (runtime/src/dl.cpp link_order), and Android 15's list has them so (fixtures/expected/module-walk-test.logcat).
+target_link_libraries(app_process PRIVATE c m dl)

@@ -846,6 +846,58 @@ void add_to_debug_list(State &state, std::size_t index, const Object &object) {
     __atomic_store_n(&state.debug->r_state, rt_consistent, __ATOMIC_RELEASE);
 }
 
+/// The positions in `added` (one load's new libraries, its root first) in the order linker64 links them, and so
+/// lists them for a debugger (notify_gdb_of_load in link_image), find_libraries steps 5 and 6: the root's local group,
+/// then each new library that a library of another namespace needs, in the order the load met them, with its own
+/// group; of a group, breadth first and not into a library its root's namespace cannot reach, only the new libraries
+/// of the root's namespace. New libraries that no group reaches (Minato's preloads, the vdso) follow in load order.
+/// A namespace reaches a library as android_namespace_t::is_accessible decides: it is the library's primary namespace
+/// or holds it besides, or it is the primary namespace of a library that needs it.
+std::vector<std::size_t> link_order(const State &state, const std::vector<Library *> &added) {
+    std::map<const Library *, std::size_t> position;
+    for (std::size_t at = 0; at < added.size(); ++at) position.emplace(added[at], at);
+    std::map<const Library *, std::set<const Namespace *>> needed_from;  // the primary namespaces of its parents
+    for (const auto &library : state.libraries) {
+        for (const auto *dependency : library.needed) needed_from[dependency].insert(library.ns);
+    }
+    std::vector<Library *> roots;
+    if (!added.empty()) roots.push_back(added.front());
+    for (const auto *library : added) {
+        for (auto *dependency : library->needed) {
+            if (dependency->ns != library->ns && position.contains(dependency) &&
+                std::ranges::find(roots, dependency) == roots.end()) {
+                roots.push_back(dependency);
+            }
+        }
+    }
+    std::vector<std::size_t> order;
+    std::set<const Library *> linked;
+    for (auto *root : roots) {
+        const Namespace *space = root->ns;
+        const std::set<const Library *> held(space->libraries.begin(), space->libraries.end());
+        const auto reaches = [&](const Library *library) {
+            if (library->ns == space || held.contains(library)) return true;
+            const auto parents = needed_from.find(library);
+            return parents != needed_from.end() && parents->second.contains(space);
+        };
+        std::vector<const Library *> group{root};
+        std::set<const Library *> seen{root};
+        for (std::size_t next = 0; next < group.size(); ++next) {
+            const Library *library = group[next];
+            if (library->ns == space && position.contains(library) && linked.insert(library).second) {
+                order.push_back(position.at(library));
+            }
+            for (const auto *dependency : library->needed) {
+                if (seen.insert(dependency).second && reaches(dependency)) group.push_back(dependency);
+            }
+        }
+    }
+    for (std::size_t at = 0; at < added.size(); ++at) {
+        if (linked.insert(added[at]).second) order.push_back(at);
+    }
+    return order;
+}
+
 void list(State &state, std::size_t count) {
     state.listed = count;
     if (state.loader != nullptr) __atomic_store_n(&state.loader->object_count, count, __ATOMIC_RELEASE);
@@ -1068,7 +1120,7 @@ void *guest_dlopen(const char *name, int flags, const void *caller, int *error_n
             // The local group root's target SDK version, which soinfo::get_target_sdk_version gives each of them.
             library->target_sdk = target_sdk_version(state);
         }
-        for (std::size_t at = 0; at < added.size(); ++at) add_to_debug_list(state, first + at, added[at]->object);
+        for (const auto at : link_order(state, added)) add_to_debug_list(state, first + at, added[at]->object);
         list(state, index);
         std::vector<const Object *> objects;
         for (auto *library : added) objects.push_back(&library->object);
@@ -1735,16 +1787,19 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
                 }
             }
         }
-        // The debug list as linker64 starts it (linker_main): the program, then linker64, then the libraries in load
-        // order.
+        // The debug list as linker64 starts it (linker_main): the program, linker64 and the vdso (add_vdso), then the
+        // libraries in the order linker64 links them (link_order).
         std::size_t interpreter = 0;
         for (std::size_t index = 1; index < added.size(); ++index) {
             if (added[index]->object.image.bias == state.interpreter_base) interpreter = index;
         }
+        const std::size_t vdso_at = vdso != nullptr ? 1 : 0;
         if (!added.empty()) add_to_debug_list(state, 0, added[0]->object);
         if (interpreter != 0) add_to_debug_list(state, interpreter, added[interpreter]->object);
-        for (std::size_t index = 1; index < added.size(); ++index) {
-            if (index != interpreter) add_to_debug_list(state, index, added[index]->object);
+        if (vdso_at != 0) add_to_debug_list(state, vdso_at, added[vdso_at]->object);
+        for (const auto index : link_order(state, added)) {
+            if (index == 0 || index == interpreter || index == vdso_at) continue;
+            add_to_debug_list(state, index, added[index]->object);
         }
     } catch (const std::exception &failure) {
         fail(failure.what());
