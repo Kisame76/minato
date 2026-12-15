@@ -1172,11 +1172,27 @@ Container convert(std::span<const std::byte> elf_bytes, const Options &options) 
     const std::uint64_t min_vaddr = layout.min_vaddr;
     const std::uint64_t end = layout.end;
     const auto &runs = layout.runs;
+    // The page size bionic's linker maps the file with: ours, but 4 KiB for a layout built for 4 KiB pages, as the
+    // runtime's /proc/self/maps names a library's lines.
+    const bool small_pages = std::ranges::any_of(file.segments, [](const elf::Segment &segment) {
+        return segment.type == elf::SegmentType::load && segment.alignment < page_size;
+    });
+    const std::uint64_t android_page = small_pages ? std::uint64_t{0x1000} : page_size;
+    // Whether p_vaddr and p_offset lie alike in their pages, so that the linker maps the segment's pages from the file.
+    const auto lies_alike = [&](const elf::Segment &segment) {
+        return (segment.address - segment.offset) % android_page == 0;
+    };
+    // The file bytes before a segment on its first page, which that page holds as the linker maps it (LoadSegments
+    // maps from page_start(p_offset)).
+    const auto bytes_before = [&](const elf::Segment &segment) -> std::uint64_t {
+        return lies_alike(segment) ? segment.address & (android_page - 1) : 0;
+    };
     const auto file_end = [&](const Run &run) {
         if (!run.writable) return run.end;
         std::uint64_t last = run.start;
         for (const auto *segment : loads) {
-            if (segment->address >= run.start && segment->address < run.end && segment->file_size > 0) {
+            if (segment->address >= run.start && segment->address < run.end &&
+                (segment->file_size > 0 || bytes_before(*segment) > 0)) {
                 last = std::max(last, run.start + align_up(segment->address + segment->file_size - run.start,
                                                            page_size));
             }
@@ -1368,9 +1384,8 @@ Container convert(std::span<const std::byte> elf_bytes, const Options &options) 
                                        elf_bytes.size(), segments_text(file)));
     }
     std::vector<std::byte> bytes(container_size, std::byte{0});
-    // Where `size` bytes at container address `address` lie in the file: within one segment's file part, or the
-    // conversion stops before writing.
-    const auto file_at = [&](std::uint64_t address, std::uint64_t size) -> std::byte * {
+    // Where `size` bytes at container address `address` lie in the file: within one segment's file part, or nowhere.
+    const auto in_file = [&](std::uint64_t address, std::uint64_t size) -> std::byte * {
         for (std::size_t index = 0; index < next; ++index) {
             const auto &segment = dylib.segments[index];
             if (address >= segment.address && size <= segment.file_size &&
@@ -1378,6 +1393,11 @@ Container convert(std::span<const std::byte> elf_bytes, const Options &options) 
                 return bytes.data() + segment.file_offset + (address - segment.address);
             }
         }
+        return nullptr;
+    };
+    // The same, or the conversion stops before writing.
+    const auto file_at = [&](std::uint64_t address, std::uint64_t size) -> std::byte * {
+        if (auto *at = in_file(address, size)) return at;
         throw Incompatible(std::format("{:#x} bytes at {:#x} of the container lie outside its file part", size,
                                        address));
     };
@@ -1385,6 +1405,27 @@ Container convert(std::span<const std::byte> elf_bytes, const Options &options) 
         if (segment->file_size == 0) continue;
         std::memcpy(file_at(container_address(segment->address), segment->file_size),
                     elf_bytes.data() + segment->offset, segment->file_size);
+    }
+    // The rest of each segment's pages as the linker maps them: the file's bytes before the segment on its first
+    // page and, but for a writable segment, whose page rest it zeroes, after its file bytes up to the page end (the
+    // ELF header again at the start of a later segment's page, for one). Never over another segment's memory or past
+    // the file; a byte the container's file part does not hold stays zero.
+    const auto fill = [&](std::uint64_t address, std::uint64_t offset, std::uint64_t size) {
+        if (size == 0 || offset >= elf_bytes.size()) return;
+        size = std::min<std::uint64_t>(size, elf_bytes.size() - offset);
+        if (auto *at = in_file(container_address(address), size)) std::memcpy(at, elf_bytes.data() + offset, size);
+    };
+    for (std::size_t index = 0; index < loads.size(); ++index) {
+        const auto &segment = *loads[index];
+        if (!lies_alike(segment)) continue;
+        const std::uint64_t floor = index == 0 ? 0 : loads[index - 1]->address + loads[index - 1]->memory_size;
+        const std::uint64_t ceiling = index + 1 < loads.size() ? loads[index + 1]->address : ~std::uint64_t{0};
+        const std::uint64_t from = std::max(segment.address - bytes_before(segment), floor);
+        if (from < segment.address) fill(from, segment.offset - (segment.address - from), segment.address - from);
+        if ((segment.flags & elf::segment_writable) != 0 || segment.file_size == 0) continue;
+        const std::uint64_t last = segment.address + segment.file_size;
+        const std::uint64_t to = std::min(align_up(last, android_page), ceiling);
+        if (to > last) fill(last, segment.offset + segment.file_size, to - last);
     }
 
     // What a signal handler needs to know of each x18 island (ADR-0020). Both offsets fit 32 bits:

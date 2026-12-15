@@ -931,9 +931,10 @@ TEST(splits_an_image_into_runs_of_protection) {
         CHECK(segments[4].name == "__LINKEDIT" && segments[4].address == image + 0x20000);
     }
 
-    // The data runs are in the file up to their last file byte's page only: dyld fills the rest with zeros.
+    // The data runs are in the file up to the page of their last file byte only, or of the file bytes the linker
+    // maps before a zero-filled segment (.bss's page from 0xc000): dyld fills the rest with zeros.
     if (segments.size() == 5) {
-        CHECK(segments[1].file_size == 0x4000 && segments[2].file_offset == segments[1].file_offset + 0x4000);
+        CHECK(segments[1].file_size == 0x8000 && segments[2].file_offset == segments[1].file_offset + 0x8000);
         CHECK(segments[3].file_size == 0x4000);
     }
     // Every byte at its ELF address; both executable sections rewritten, whichever run they lie in.
@@ -943,7 +944,7 @@ TEST(splits_an_image_into_runs_of_protection) {
     std::memcpy(&tag, mapped(bytes, image + 0x84c0), sizeof tag);
     CHECK(tag == dt_relr);
     CHECK(mapped_word(bytes, image + 0x18500) == 0x1234);
-    CHECK(!file_offset_of(bytes, image + 0xc500));  // .bss: zero filled
+    CHECK(mapped_word(bytes, image + 0xc500) == 0);  // .bss: zero filled
     for (const std::uint64_t text : {0x4400u, 0x10440u}) {
         const auto target = mapped_branch_target(bytes, image + text);
         CHECK(target.has_value() && *target < image);
@@ -951,6 +952,46 @@ TEST(splits_an_image_into_runs_of_protection) {
     }
     CHECK(info.syscalls == 2 && info.thread_pointer_reads == 4 && info.thread_pointer_writes == 2);
     CHECK(container.report.relocations == 1);
+}
+
+// bionic's linker maps a segment's pages from the file from page_start(p_offset) on (LoadSegments), so its pages
+// hold the file's bytes around it: before it on its first page, and after its file bytes up to the page end unless it
+// is writable (the rest of that page is zeroed). A page of a later segment starts with the ELF header again.
+TEST(fills_each_segments_pages_with_the_file_bytes_the_linker_maps_there) {
+    const auto header_at = [](const std::vector<std::byte> &bytes, std::uint64_t address, const ElfBuilder &builder) {
+        return file_offset_of(bytes, address) && std::memcmp(mapped(bytes, address), builder.bytes.data(), 64) == 0;
+    };
+    {
+        // Built for 16 KiB pages.
+        const auto builder = segment_runs_program();
+        const auto container = convert(builder);
+        const auto &bytes = container.bytes;
+        const auto image = read_info(bytes).image_offset;
+        for (const std::uint64_t page : {0x4000u, 0x8000u, 0xc000u, 0x10000u, 0x14000u, 0x18000u}) {
+            CHECK(header_at(bytes, image + page, builder));
+        }
+        // After the read-only headers, the code's file bytes; after the code, the dynamic table's.
+        CHECK(std::memcmp(mapped(bytes, image + 0x400), builder.bytes.data() + 0x400, sizeof code) == 0);
+        CHECK(std::memcmp(mapped(bytes, image + 0x44c0), builder.bytes.data() + 0x4c0, 0x40) == 0);
+        // After read-only data the file's next word; after writable data and in .bss's page, zeros.
+        CHECK(mapped_word(bytes, image + 0x14500) == 0x1234);
+        CHECK(mapped_word(bytes, image + 0x8500) == 0);
+        CHECK(mapped_word(bytes, image + 0xc500) == 0);
+        // The segments' own bytes as before.
+        CHECK(mapped_word(bytes, image + 0x18500) == 0x1234);
+        CHECK(std::memcmp(mapped(bytes, image + 0x14480), "read-only data after the data", 29) == 0);
+    }
+    {
+        // Built for 4 KiB pages and moved by 0x3000: the linker's pages are 4 KiB.
+        const auto builder = four_kib_program_with_read_only_after(0x5100);
+        const auto container = convert(builder);
+        const auto &bytes = container.bytes;
+        const auto image = read_info(bytes).image_offset;
+        CHECK(header_at(bytes, image + 0x1000, builder));  // the data's page, right after the code's 4 KiB page
+        CHECK(header_at(bytes, image + 0x5000, builder));
+        CHECK(std::memcmp(mapped(bytes, image + 0x2c0), builder.bytes.data() + 0x2c0, 0x40) == 0);
+        CHECK(std::memcmp(mapped(bytes, image + 0x12c0), builder.bytes.data() + 0x2c0, 0x40) == 0);
+    }
 }
 
 TEST(dyld_maps_each_run_with_its_protection) {
