@@ -1463,6 +1463,12 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last="app-start-test: MessageDigest"
       activity_class=android.app.Activity tag=System.out
       ;;
+    # split-walk-test is a Java app as those above, installed from its set (tools/build-split-walk.sh:
+    # APK_SET=build/split-walk/split-walk.apks tools/android-reference.sh --app split-walk-test); it logs no
+    # certificate, so nothing is marked.
+    split-walk-test)
+      apk="build/$app/$app.apk" build=tools/build-split-walk.sh last=done activity_class=android.app.Activity
+      ;;
     # canvas-test (ADR-0043 test 2): as those above, and its pixels follow its log.
     canvas-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity

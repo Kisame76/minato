@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A string in the default, English and German configurations, so that bundletool makes language splits. -->
+<resources>
+  <string name="title">Split walk</string>
+</resources>

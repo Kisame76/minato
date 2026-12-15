@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The split walk test (split-walk-test): installed as a split set that tools/build-split-walk.sh makes with
+     bundletool, whose JNI library sits compressed in the ABI config split (extractNativeLibs true), beside density and
+     language config splits, as Play serves an app. It logs, in forms only, what the app sees of the set: its
+     ApplicationInfo fields, its class loader's class path and native library directories, which of the set's files
+     /proc/self/maps lists, the names its own library goes by, and a summary of the whole module list. The launcher
+     activity is the framework's own android.app.Activity, so that `am start` starts the process on Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.splitwalk" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="Split Walk Test" android:extractNativeLibs="true"
+      android:name="io.github.kisame76.minato.test.splitwalk.SplitWalkApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

@@ -1,0 +1,2 @@
+-Wl,-z,common-page-size=16384
+-Wl,-z,separate-loadable-segments
