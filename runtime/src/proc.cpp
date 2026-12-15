@@ -702,7 +702,7 @@ std::vector<Label> guest_labels() {
             if (header.type != pt_load) continue;
             const std::uint64_t start = object.bias + header.vaddr;
             const std::uint64_t begin = granule_down(start);
-            const std::uint64_t file_end = header.filesz != 0 ? granule_up(start + header.filesz) : begin;
+            const std::uint64_t file_end = segment_file_end(header.offset, header.filesz, begin, granule);
             const std::uint64_t memory_end = granule_up(start + header.memsz);
             if (file_end > begin) {
                 file.begin = begin;
@@ -1719,6 +1719,12 @@ long sysinfo(std::uint64_t address) {
     info.procs = static_cast<std::uint16_t>(std::clamp<mach_msg_type_number_t>(thread_count, 1, 0xffff));
     std::memcpy(sys::as_pointer<void>(address), &info, sizeof info);
     return 0;
+}
+
+std::uint64_t segment_file_end(std::uint64_t offset, std::uint64_t file_size, std::uint64_t begin,
+                               std::uint64_t granule) {
+    const std::uint64_t file_length = (offset & (granule - 1)) + file_size;
+    return file_length == 0 ? begin : (begin + file_length + granule - 1) & ~(granule - 1);
 }
 
 }  // namespace apkrt::proc

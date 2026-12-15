@@ -176,4 +176,11 @@ std::optional<std::string> symlink_path(std::string_view path);
 /// sysinfo(2): Linux's struct sysinfo at `address`, with the memory /proc/meminfo shows. 0, or -EFAULT for NULL.
 long sysinfo(std::uint64_t address);
 
+/// Where the file pages of a LOAD segment end that /proc/self/maps names by its library, as Android's linker maps them
+/// (linker_phdr.cpp LoadSegments): file_length = p_offset - page_start(p_offset) + p_filesz bytes of the file from the
+/// segment's first page `begin`, up to the page they end in. With none (a .bss-only segment starting on its page),
+/// `begin`: no file page. `granule`: the page size the library is laid out for.
+std::uint64_t segment_file_end(std::uint64_t offset, std::uint64_t file_size, std::uint64_t begin,
+                               std::uint64_t granule);
+
 }  // namespace apkrt::proc

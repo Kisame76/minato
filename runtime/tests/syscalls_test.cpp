@@ -2825,6 +2825,19 @@ TEST(proc_self_cmdline_reads_the_arguments_as_they_are_now) {
     CHECK(read_guest_file("/proc/self/cmdline") == longer.substr(0, arguments.size() + environment.size()));
 }
 
+// A library's LOAD segment is named in /proc/self/maps over the file pages Android's linker maps for it
+// (linker_phdr.cpp LoadSegments): from its first page, p_offset - page_start(p_offset) + p_filesz bytes. lld's
+// .bss-only LOAD after the RELRO one in the NDK's default layout (p_offset 0x23e8, p_filesz 0) starts inside a page,
+// so Android maps that page from the file and names it; a .bss-only LOAD on its own page maps no file page.
+TEST(a_bss_only_load_segment_that_starts_inside_a_page_is_named_over_that_page) {
+    using apkrt::proc::segment_file_end;
+    CHECK(segment_file_end(0x23e8, 0, 0xc000, 0x4000) == 0x10000);    // vaddr 0xe3e8 on 16 KiB pages
+    CHECK(segment_file_end(0x23e8, 0, 0xe000, 0x1000) == 0xf000);     // the same on 4 KiB pages
+    CHECK(segment_file_end(0xc000, 0, 0xc000, 0x4000) == 0xc000);     // on its own page: none
+    CHECK(segment_file_end(0x2110, 0x2d8, 0x8000, 0x4000) == 0xc000);  // with file bytes: up to their last page
+    CHECK(segment_file_end(0, 0xe10, 0, 0x4000) == 0x4000);
+}
+
 TEST(proc_self_maps_shows_the_main_stack_and_no_host_path) {
     // Every mapping in Linux's format (show_map_vma), byte for byte: the name, where there is one, after
     // spaces up to column 73. The main stack is [stack]; whatever only the host maps (its libraries, its
