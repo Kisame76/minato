@@ -223,6 +223,7 @@ struct ProgramHeader {
 };
 constexpr std::uint32_t pt_load = 1;
 constexpr std::uint32_t pf_x = 1;
+constexpr std::uint32_t pf_w = 2;
 constexpr std::uint64_t small_page_size = 4096;  // the pages of a library laid out for 4 KiB (ADR-0007)
 
 /// What Linux's ELF loader records of the program's segments (load_elf_binary): its code, its data
@@ -645,7 +646,19 @@ struct Label {
     std::uint64_t inode = 0;
     bool shared = false;    // a MAP_SHARED file's
     bool writable = false;  // a file's open for writing (FileMapping::writable)
+    // A LOAD segment without PF_W and PF_X: Android's linker maps it r--, where the converter's run of non-writable
+    // pages, which holds R and R E segments alike, has it r-x (see shown_protection).
+    bool read_only_segment = false;
 };
+
+/// The protection maps shows for a part of a host region of protection `host` that `label` names: a read-only
+/// segment's r-- while the host has the r-x the converter gave it; else the host's, so that a guest mprotect shows.
+int shown_protection(int host, const Label *label) {
+    const int code = VM_PROT_READ | VM_PROT_EXECUTE;
+    return label != nullptr && label->read_only_segment && (host & code) == code && (host & VM_PROT_WRITE) == 0
+               ? VM_PROT_READ
+               : host;
+}
 
 std::vector<Label> guest_labels() {
     std::vector<Label> labels;
@@ -695,6 +708,7 @@ std::vector<Label> guest_labels() {
                 file.begin = begin;
                 file.end = file_end;
                 file.offset = header.offset >= start - begin ? header.offset - (start - begin) : 0;
+                file.read_only_segment = (header.flags & (pf_w | pf_x)) == 0;
                 labels.push_back(file);
             }
             if (memory_end > file_end) labels.push_back({.begin = file_end, .end = memory_end, .name = "[anon:.bss]"});
@@ -770,7 +784,8 @@ std::vector<Piece> pieces_of(const std::vector<Label> &labels) {
             if (next_label < labels.size() && labels[next_label].begin <= at) {
                 const auto &label = labels[next_label];
                 const auto end = std::min(region.end, label.end);
-                add({at, end, region.protection, region.shared, &label, label.offset + (at - label.begin)});
+                add({at, end, shown_protection(region.protection, &label), region.shared, &label,
+                     label.offset + (at - label.begin)});
                 at = end;
             } else {
                 const auto end =
