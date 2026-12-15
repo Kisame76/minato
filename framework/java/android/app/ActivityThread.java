@@ -558,8 +558,9 @@ public final class ActivityThread {
         // The app's loader below the boot class path's, as ApplicationLoaders makes it for a package with no parent
         // (its baseParent, the system class loader's parent), not below the system class loader: getParent() is
         // BootClassLoader, the loader Class.getClassLoader() gives a framework class, and ART's class loader context
-        // is "PCL[]", the one GuestStart's dex2oat compiles the app for.
-        ClassLoader loader = new PathClassLoader(pkg.codePaths(), libraryPath,
+        // is "PCL[]", the one GuestStart's dex2oat compiles the app for. Its library path is makePaths' (libraryPaths):
+        // the app's library folder, then each APK's ABI folder.
+        ClassLoader loader = new PathClassLoader(pkg.codePaths(), pkg.libraryPaths(),
                 ClassLoader.getSystemClassLoader().getParent());
         ActivityThread thread = new ActivityThread(packageName, process, loader, pkg);
         thread.mAndroidId = androidId;

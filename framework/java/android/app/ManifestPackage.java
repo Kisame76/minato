@@ -562,6 +562,24 @@ final class ManifestPackage {
     }
 
     /**
+     * The native library path of the app's loader, as LoadedApk.makePaths makes it for an app that is not bundled:
+     * nativeLibraryDir; for a target below Android N the fake libraries' folder; then, for each APK of the class path
+     * (codePaths), the primary ABI's folder inside it ("<apk>!/lib/arm64-v8a"), where a library that the APK stores
+     * uncompressed loads from. DexPathList adds the system's folders (java.library.path) after these.
+     */
+    String libraryPaths() {
+        ApplicationInfo ai = mApplication;
+        StringBuilder paths = new StringBuilder(ai.nativeLibraryDir);
+        if (ai.targetSdkVersion < android.os.Build.VERSION_CODES.N) {
+            paths.append(File.pathSeparatorChar).append("/system/fake-libs64");
+        }
+        for (String zip : codePaths().split(File.pathSeparator)) {
+            paths.append(File.pathSeparatorChar).append(zip).append("!/lib/").append(ai.primaryCpuAbi);
+        }
+        return paths.toString();
+    }
+
+    /**
      * The meta-data local_testing_dir = `folder`, where the base's manifest names none (ADR-0050 decision 2), as
      * bundletool's build-apks --local-testing adds it to a base that lacks it; getApplicationInfo gives it with
      * GET_META_DATA, as it gives the manifest's.
