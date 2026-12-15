@@ -72,6 +72,9 @@ constexpr std::int32_t rt_consistent = 0;
 constexpr std::int32_t rt_add = 1;
 // ld-android.so's realpath in the list: linker64's, the program's PT_INTERP (linker_main: solinker->set_realpath).
 constexpr char linker_path[] = "/system/bin/linker64";
+// ld-android.so's file in /proc/self/maps: the kernel maps linker64 through PT_INTERP's link into the ART module, and
+// the maps line names the file it found.
+constexpr char linker_file[] = "/apex/com.android.runtime/bin/linker64";
 
 // Where linker64 looks for a library by name after LD_LIBRARY_PATH, for a program in
 // /data/local/tmp: the default namespace of linkerconfig's [unrestricted] section (Android 15).
@@ -1343,7 +1346,9 @@ int guest_dladdr(const void *address, void *raw_info) {
     const std::lock_guard lock(state.mutex);
     const auto target = reinterpret_cast<std::uint64_t>(address);
     const Library *library = containing(state, target);
-    if (library == nullptr) return 0;
+    // An address of linker64 is in no library for dladdr: ld-android.so's soinfo, which stands for linker64 in the
+    // list, has no base and no size (dlfcn.cpp get_libdl_info), so find_containing_library passes over it.
+    if (library == nullptr || library->object.image.bias == state.interpreter_base) return 0;
     auto &info = *static_cast<DlInfo *>(raw_info);
     const auto &object = library->object;
     info = {object.shown_name().c_str(), reinterpret_cast<void *>(object.image.bias), nullptr, nullptr};
@@ -1830,7 +1835,8 @@ std::vector<MappedObject> mapped_objects() {
     for (const auto &library : state.libraries) {
         const auto &image = library.object.image;
         const auto &info = *image.info;
-        objects.push_back({.path = library.object.shown_name(),
+        objects.push_back({.path = image.bias == state.interpreter_base ? std::string(linker_file)
+                                                                         : library.object.shown_name(),
                            .container = library.container,
                            .bias = image.bias,
                            .image_begin = image.bias + info.min_vaddr,

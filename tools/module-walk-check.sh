@@ -6,7 +6,7 @@
 # module-walk-test): what dl_iterate_phdr lists of the program, linker64, the vdso, libc, libdl, libm, liblog,
 # libsigchain, libart and the app's library and what their dynamic sections hold; AT_BASE, AT_SYSINFO_EHDR, the
 # program's DT_DEBUG, r_debug and its link_map list; dlsym of _r_debug and dladdr; which module gives the app sigaction
-# and signal; and a SIGSEGV the app recovers from under its own handler.
+# and signal; a SIGSEGV the app recovers from under its own handler; and /proc/self/maps' line at linker64's base.
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/module-walk-check.sh
 set -euo pipefail

@@ -45,6 +45,8 @@ I/module-walk-test: link_map libmodule-walk-test.so: addr same, ld same
 I/module-walk-test: link_map: ends, back links agree, first app_process64 system
 I/module-walk-test: dladdr malloc: libc.so apex, base the entry's, symbol same
 I/module-walk-test: dladdr own: libmodule-walk-test.so app, base the entry's, symbol same
+I/module-walk-test: dladdr linker: none
+I/module-walk-test: maps linker: linker64 apex, starts at the base
 I/module-walk-test: sigaction from libsigchain.so
 I/module-walk-test: signal from libsigchain.so
 I/module-walk-test: probe siglongjmp: SIGSEGV code 1, address same, back

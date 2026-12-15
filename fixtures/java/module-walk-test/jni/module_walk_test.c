@@ -8,10 +8,11 @@
 //   2. the auxiliary vector: AT_BASE (linker64) and AT_SYSINFO_EHDR (the vdso) against those entries; the program's
 //      PT_DYNAMIC through AT_PHDR, its DT_DEBUG, the r_debug it points to and the link_map list from there: whether it
 //      ends, whether its back links agree, and per module of the list its l_addr and l_ld against dl_iterate_phdr;
-//   3. dlsym of _r_debug, and dladdr of malloc and of its own function;
+//   3. dlsym of _r_debug, and dladdr of malloc, of its own function and of the linker64 symbol the scan found;
 //   4. which module gives this library sigaction and signal (libsigchain interposes them in an app with ART);
 //   5. a SIGSEGV it causes itself under a handler of its own: leaving the handler by siglongjmp, and returning from it
-//      with the context changed.
+//      with the context changed;
+//   6. the line of /proc/self/maps at linker64's base: the file mapped there, by its name's form.
 // Every read of memory the routes find goes through process_vm_readv, so that a wrong pointer fails a call instead of
 // faulting.
 #define _GNU_SOURCE  // process_vm_readv
@@ -139,6 +140,7 @@ struct Entry {
     uintptr_t base;
     const ElfW(Phdr) *phdr;
     ElfW(Half) phnum;
+    uintptr_t symbol_address;  // where the scan found the module's symbol, 0 if it did not
 };
 
 static struct Entry entries[MODULE_COUNT];
@@ -315,6 +317,7 @@ static void walk_list(void) {
         void *expected = handle != NULL ? dlsym(handle, modules[index].symbol) : NULL;
         uintptr_t found = 0;
         const char *scan = fnv_scan(&dynamic, entry->base, modules[index].symbol, &found);
+        entries[index].symbol_address = found;
         const char *against = strcmp(scan, "found") != 0 ? "" : expected == NULL ? ", no dlsym"
                               : found == (uintptr_t)expected ? ", dlsym's" : ", not dlsym's";
         say("%s: fnv scan %s %s%s\n", modules[index].name, modules[index].symbol, scan, against);
@@ -422,6 +425,39 @@ static void say_dladdr(const char *label, void *address, size_t module, const ch
         info.dli_sname == NULL ? "null" : strcmp(info.dli_sname, symbol) == 0 ? "same" : "other");
 }
 
+// The line of /proc/self/maps whose range holds a listed module's base: the module its path names and the path's form.
+static void say_maps(const char *label, size_t module) {
+    if (!entries[module].listed) {
+        say("maps %s: not listed\n", label);
+        return;
+    }
+    FILE *maps = fopen("/proc/self/maps", "re");
+    if (maps == NULL) {
+        say("maps %s: unreadable\n", label);
+        return;
+    }
+    char line[1024];
+    bool found = false, starts = false;
+    while (!found && fgets(line, sizeof line, maps) != NULL) {
+        unsigned long begin, end;
+        int name_at = 0;
+        if (sscanf(line, "%lx-%lx %*s %*s %*s %*s %n", &begin, &end, &name_at) != 2 || name_at == 0) continue;
+        if (entries[module].base < begin || entries[module].base >= end) continue;
+        line[strcspn(line, "\n")] = '\0';
+        memmove(line, line + name_at, strlen(line + name_at) + 1);
+        found = true;
+        starts = begin == entries[module].base;
+    }
+    fclose(maps);
+    if (!found) {
+        say("maps %s: no line\n", label);
+        return;
+    }
+    const int index = module_index(line);
+    say("maps %s: %s %s, %s\n", label, index >= 0 ? modules[index].name : "other", form_of(line),
+        starts ? "starts at the base" : "starts below the base");
+}
+
 // Which module gives this library `address`, a function it calls through its own GOT.
 static void say_provider(const char *label, void *address) {
     Dl_info info;
@@ -487,6 +523,8 @@ JNIEXPORT jstring JNICALL Java_io_github_kisame76_minato_test_modulewalk_ModuleW
     walk_debug();
     say_dladdr("malloc", (void *)malloc, 3, "malloc");
     say_dladdr("own", (void *)module_walk_marker, 9, "module_walk_marker");
+    say_dladdr("linker", (void *)entries[1].symbol_address, 1, "__loader_dlopen");
+    say_maps("linker", 1);
     say_provider("sigaction", (void *)sigaction);
     say_provider("signal", (void *)signal);
     walk_probe();
