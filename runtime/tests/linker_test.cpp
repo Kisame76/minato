@@ -147,6 +147,45 @@ TEST(the_dynamic_section_names_libraries_tables_and_constructors) {
     CHECK(library->object.dynamic.symbols != nullptr && library->object.dynamic.strings != nullptr);
 }
 
+// linker64 makes every page PT_GNU_RELRO touches read-only once an object is relocated (phdr_table_protect_gnu_relro),
+// page_start of its start to page_end of its end: on 16 KiB pages for a library laid out for them, as on a 16 KiB
+// device. A library laid out for 4 KiB pages may have .data in the 16 KiB page its RELRO ends in, which a 4 KiB
+// device protects apart; that page stays writable, else the library's first write to .data would fault.
+TEST(relro_pages_are_every_page_relro_touches_but_one_that_holds_other_writable_memory) {
+    struct Header {
+        std::uint32_t type, flags;
+        std::uint64_t offset, vaddr, paddr, filesz, memsz, align;
+    };
+    constexpr std::uint32_t load = 1, relro = 0x6474'e552, rw = 6, r = 4;
+    using apkrt::linker::relro_pages;
+    const auto ranges = [](const std::vector<Header> &headers, std::uint64_t bias, std::uint64_t page) {
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> out;
+        for (const auto &range : relro_pages(headers.data(), headers.size(), bias, page)) {
+            out.emplace_back(range.begin, range.end);
+        }
+        return out;
+    };
+    using Ranges = std::vector<std::pair<std::uint64_t, std::uint64_t>>;
+    // The NDK's default layout on 16 KiB: RELRO in a LOAD of its own (to 0xb000), .data and .bss in the next one.
+    const std::vector<Header> ndk = {{load, r, 0, 0, 0, 0xe10, 0xe10, 0x4000},
+                                     {load, rw, 0x2110, 0xa110, 0xa110, 0x2d8, 0xef0, 0x4000},
+                                     {load, rw, 0x23e8, 0xe3e8, 0xe3e8, 0, 0x8a6c, 0x4000},
+                                     {relro, r, 0x2110, 0xa110, 0xa110, 0x2d8, 0xef0, 1}};
+    CHECK((ranges(ndk, 0x10'0000, 0x4000) == Ranges{{0x10'8000, 0x10'c000}}));
+    CHECK((ranges(ndk, 0x10'0000, 0x1000) == Ranges{{0x10'a000, 0x10'b000}}));
+    // Laid out for 4 KiB: one RW LOAD, RELRO to 0x3000, then .data in the same 16 KiB page.
+    const std::vector<Header> small = {{load, r, 0, 0, 0, 0x2c10, 0x2c10, 0x1000},
+                                       {load, rw, 0x2c10, 0x2c10, 0x2c10, 0x800, 0x900, 0x1000},
+                                       {relro, r, 0x2c10, 0x2c10, 0x2c10, 0x3f0, 0x3f0, 1}};
+    CHECK(ranges(small, 0x10'0000, 0x4000).empty());
+    CHECK((ranges(small, 0x10'0000, 0x1000) == Ranges{{0x10'2000, 0x10'3000}}));
+    // A RELRO over several pages whose last one holds .data too: the pages before it.
+    const std::vector<Header> large = {{load, rw, 0x8000, 0x8000, 0x8000, 0xe000, 0xe000, 0x4000},
+                                       {relro, r, 0x8000, 0x8000, 0x8000, 0xd000, 0xd000, 1}};
+    CHECK((ranges(large, 0, 0x4000) == Ranges{{0x8000, 0x14000}}));
+    CHECK((ranges({{load, rw, 0, 0, 0, 0x100, 0x100, 0x4000}}, 0, 0x4000).empty()));  // no RELRO
+}
+
 TEST(the_programs_writable_dt_debug_entry_is_found_where_linker64_points_it_at_r_debug) {
     const auto program = map_elf("raw-dyn", "raw-dyn");
     const auto library = map_elf("libraw-dyn.so", "libraw-dyn.so");

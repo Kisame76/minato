@@ -3,9 +3,11 @@
 #include "guest_call.h"
 #include "hwcap.h"
 
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstddef>
 #include <cstring>
 #include <format>
@@ -715,6 +717,47 @@ void run_constructors(std::span<const Object *const> objects, int argc, char **a
     for (const auto *object : initialization_order(objects)) {
         call(object->dynamic.init);
         for (const auto address : object->dynamic.init_array) call(address);
+    }
+}
+
+std::vector<PageRange> relro_pages(const void *headers, std::size_t count, std::uint64_t bias, std::uint64_t page) {
+    constexpr std::uint32_t pt_load = 1;
+    constexpr std::uint32_t pt_gnu_relro = 0x6474'e552;
+    constexpr std::uint32_t pf_x = 1;
+    const auto *table = static_cast<const ProgramHeader *>(headers);
+    const auto down = [&](std::uint64_t address) { return address & ~(page - 1); };
+    const auto up = [&](std::uint64_t address) { return down(address + page - 1); };
+    const auto overlap = [](std::uint64_t a, std::uint64_t b, std::uint64_t c, std::uint64_t d) {
+        return std::max(a, c) < std::min(b, d);
+    };
+    std::vector<PageRange> ranges;
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto &relro = table[index];
+        if (relro.type != pt_gnu_relro || relro.memory_size == 0) continue;
+        const std::uint64_t start = bias + relro.vaddr, end = start + relro.memory_size;
+        PageRange range{.begin = down(start), .end = up(end)};
+        for (std::size_t other = 0; other < count; ++other) {
+            const auto &load = table[other];
+            if (load.type != pt_load || (load.flags & (pf_w | pf_x)) == 0 || load.memory_size == 0) continue;
+            const std::uint64_t from = bias + load.vaddr, to = from + load.memory_size;
+            if (overlap(from, to, range.begin, start)) range.begin = up(start);
+            if (overlap(from, to, end, range.end)) range.end = down(end);
+        }
+        if (range.begin < range.end) ranges.push_back(range);
+    }
+    return ranges;
+}
+
+void protect_relro(const Object &object) {
+    const auto *info = object.image.info;
+    if (info == nullptr || info->phdr == 0 || info->phnum == 0) return;
+    const auto bias = object.image.bias;
+    const auto page = static_cast<std::uint64_t>(::getpagesize());
+    for (const auto &range : relro_pages(reinterpret_cast<const void *>(bias + info->phdr), info->phnum, bias, page)) {
+        if (::mprotect(reinterpret_cast<void *>(range.begin), range.end - range.begin, PROT_READ) == 0) continue;
+        const auto line = std::format("WARNING: linker: can't enable GNU RELRO protection for \"{}\": {}\n",
+                                      object.shown_name(), std::strerror(errno));
+        static_cast<void>(::write(STDERR_FILENO, line.data(), line.size()));
     }
 }
 

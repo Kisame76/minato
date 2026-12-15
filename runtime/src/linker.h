@@ -171,6 +171,22 @@ std::vector<Object> load_all(Object program, const std::function<Object(const st
 /// dlopen asked for, which comes last).
 std::vector<const Object *> initialization_order(std::span<const Object *const> objects);
 
+/// A range of pages, [begin, end).
+struct PageRange {
+    std::uint64_t begin = 0, end = 0;
+};
+
+/// The pages linker64 makes read-only after an object's relocations (phdr_table_protect_gnu_relro): for each
+/// PT_GNU_RELRO of the program header table `headers` (`count` Elf64_Phdr), every page of `page` bytes it touches, at
+/// host address bias + p_vaddr. A page at either end that also holds memory of a writable or executable LOAD segment
+/// outside RELRO keeps its protection: a library laid out for 4 KiB pages may keep its .data in the 16 KiB page its
+/// RELRO ends in, which a 4 KiB device protects apart. None where nothing is left.
+std::vector<PageRange> relro_pages(const void *headers, std::size_t count, std::uint64_t bias, std::uint64_t page);
+
+/// Makes `object`'s relro_pages read-only, as linker64 does once it is relocated and before its constructors run.
+/// Nothing without program headers in its image. Where the host refuses, they stay writable, with a warning on stderr.
+void protect_relro(const Object &object);
+
 /// Runs the constructors of `objects` in initialization_order: with `program`, first the program's
 /// DT_PREINIT_ARRAY (linker64 ignores it in libraries), then per object DT_INIT and DT_INIT_ARRAY,
 /// each with (argc, argv, envp) like linker64. Guest code: call it on a guest thread, after

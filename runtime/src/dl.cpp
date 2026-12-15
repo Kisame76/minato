@@ -1129,6 +1129,8 @@ void *guest_dlopen(const char *name, int flags, const void *caller, int *error_n
         for (auto *library : added) objects.push_back(&library->object);
         prepare_jit_engines(state, objects);
         note_heap_window(objects);
+        // GNU_RELRO read-only once relocated, before the constructors, as linker64's soinfo::protect_relro.
+        for (const auto *object : objects) linker::protect_relro(*object);
         linker::run_constructors(objects, state.argc, state.argv, state.envp, false);
         return root;
     } catch (const std::exception &failure) {
@@ -1870,6 +1872,8 @@ void finish_start(int argc, char **argv, char **envp) {
         }
         for (auto &library : state.libraries) library.linked = true;
         list(state, state.listed);
+        // GNU_RELRO read-only once the TLS relocations are in too, before the constructors, as linker64 does.
+        for (const auto *object : objects) linker::protect_relro(*object);
     }
     note_heap_window(objects);
     linker::run_constructors(objects, argc, argv, envp, true);
