@@ -426,6 +426,8 @@ void settle_handed(ThreadSignals::HandedFault &handed) {
     if (!handed.active) return;
     handed.active = false;
     handed_waiting.fetch_sub(1, std::memory_order_relaxed);
+    // The thread's calls are its own again (crash_report.h SyscallHistory).
+    if (threads::GuestThread *thread = threads::current(); thread != nullptr) thread->history.in_handler = false;
 }
 
 bool power_of_ten(std::uint32_t value) {
@@ -454,6 +456,8 @@ void hand_fault(ThreadSignals &state, int signal, std::int32_t code, std::uint64
         handed.syscalls = 0;
         handed.active = true;
         handed_waiting.fetch_add(1, std::memory_order_relaxed);
+        // The same fault: the history keeps what the process had done when it first went to the handler.
+        if (threads::GuestThread *thread = threads::current(); thread != nullptr) thread->history.in_handler = true;
         return;
     }
     handed = {};
@@ -463,6 +467,13 @@ void hand_fault(ThreadSignals &state, int signal, std::int32_t code, std::uint64
     handed.pc = pc;
     handed.active = true;
     handed_waiting.fetch_add(1, std::memory_order_relaxed);
+    // From here on the handler's calls are counted and kept out of the thread's history, so its fault-history line
+    // shows the calls that led up to the fault and what the process had done then (crash_report.h SyscallHistory).
+    if (threads::GuestThread *thread = threads::current(); thread != nullptr) {
+        thread->history.hand_over = crash::hand_over_state(pc, thread->history.count);
+        thread->history.handler_calls = 0;
+        thread->history.in_handler = true;
+    }
 }
 
 /// After setup_frame: where the handler's frame is, and so its stack, the alternate one when the frame lies on it.

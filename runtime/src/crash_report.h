@@ -331,31 +331,6 @@ struct SyscallEvent {
     CallDetail detail;
 };
 
-/// A thread's last syscalls, a ring the thread writes at each syscall's end in a real session (record_syscall) and its
-/// own signal handler reads (write_fault_history_line). `count` counts every syscall recorded; the newest is
-/// events[(count - 1) % history_size].
-inline constexpr std::size_t history_size = 64;
-inline constexpr std::size_t history_shown = 32;
-struct SyscallHistory {
-    std::uint64_t count = 0;
-    SyscallEvent events[history_size];
-};
-
-/// The runtime's own syscalls start here (loader_syscalls.h's dlopen, dlsym and the others, guest_interface.h's
-/// session, window and media calls): above Linux's numbers, made by the runtime's guest libraries, never by the app's
-/// code. A history leaves them out, so an engine's thread that resolves thousands of functions or posts a frame at
-/// every refresh keeps its own calls in the ring.
-inline constexpr std::uint64_t first_runtime_syscall = 4096;
-
-/// Records a syscall in `history`, the calling thread's own; no lock, no allocation. Not one of the runtime's own
-/// (first_runtime_syscall and up): those are left out.
-void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file,
-                    const CallDetail &detail = {});
-
-/// Whether syscalls are recorded (a real session's flag, as the fault-site line's), and setting it.
-bool history_enabled();
-void enable_history(bool enabled);
-
 /// What a process did with a loaded library's file or an APK through its own syscalls (the runtime's loader opens and
 /// maps libraries in host code, so none of its own work counts): opened it, read from it (calls and bytes), mapped
 /// it. Lock-free, any thread.
@@ -371,6 +346,57 @@ struct FileUseCounts {
 FileUseCounts file_use(FileClass file, std::uint16_t module);
 /// Zeroes the counts (tests).
 void reset_file_use();
+
+/// What the process had done when a fault went to the faulting thread's own signal handler (signals.cpp hand_fault):
+/// its dl_iterate_phdr calls and where the latest was, and its use of the faulting library's file and of APKs. The
+/// fault-history line of that fault shows these and not the counts at the line, to which the handler's own work (an
+/// unwinder reading /proc/self/maps and files, walking the modules) adds.
+struct HandOver {
+    std::uint64_t pc = 0;          // the fault's; 0 for none
+    std::uint64_t upto = 0;        // the thread's history count then
+    std::uint64_t walk_calls = 0;  // apkrt_loader's walk_calls, walk_state, walk_at and walk_count then
+    std::uint32_t walk_state = 0;
+    std::uint32_t walk_at = 0;
+    std::uint32_t walk_count = 0;
+    FileUseCounts lib;             // file_use of the library at pc
+    FileUseCounts apk;             // file_use of every APK
+};
+
+/// The counts now, for a fault at `pc` about to go to the thread's own handler with `upto` calls in its history.
+/// Reads the module registry and ld-android.so's loader block (note_loader) without a lock; no allocation:
+/// async-signal-safe.
+HandOver hand_over_state(std::uint64_t pc, std::uint64_t upto);
+
+/// A thread's last syscalls, a ring the thread writes at each syscall's end in a real session (record_syscall) and its
+/// own signal handler reads (write_fault_history_line). `count` counts every syscall recorded; the newest is
+/// events[(count - 1) % history_size]. While a fault is with the thread's own handler (`in_handler`, signals.cpp: from
+/// the hand-over until the handler returns, leaves or ends), record_syscall counts the calls in `handler_calls` and
+/// leaves the ring as it was, so the ring keeps the calls that led up to the fault however many the handler makes;
+/// `hand_over` holds what the process had done then.
+inline constexpr std::size_t history_size = 64;
+inline constexpr std::size_t history_shown = 32;
+struct SyscallHistory {
+    std::uint64_t count = 0;
+    bool in_handler = false;
+    std::uint64_t handler_calls = 0;  // since the latest fault went to the handler
+    HandOver hand_over;
+    SyscallEvent events[history_size];
+};
+
+/// The runtime's own syscalls start here (loader_syscalls.h's dlopen, dlsym and the others, guest_interface.h's
+/// session, window and media calls): above Linux's numbers, made by the runtime's guest libraries, never by the app's
+/// code. A history leaves them out, so an engine's thread that resolves thousands of functions or posts a frame at
+/// every refresh keeps its own calls in the ring.
+inline constexpr std::uint64_t first_runtime_syscall = 4096;
+
+/// Records a syscall in `history`, the calling thread's own; no lock, no allocation. Not one of the runtime's own
+/// (first_runtime_syscall and up): those are left out. A call while `in_handler` is only counted (handler_calls).
+void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file,
+                    const CallDetail &detail = {});
+
+/// Whether syscalls are recorded (a real session's flag, as the fault-site line's), and setting it.
+bool history_enabled();
+void enable_history(bool enabled);
 
 /// What the signal path knows of the library that faulted and of the faulting thread, for the fault-history line.
 struct FaultHistory {
@@ -411,7 +437,10 @@ struct FaultHistory {
 /// "stderr/fatal/f<n>" or "stderr/raw", the tag one of bionic's ("libc"), "proc" for the program's name (syslog's
 /// tag when the app named none) or "tag?", f<n> bionic_log_formats.h's entry
 /// n, "f?" for none. " after <n>" follows <upto> when
-/// the thread made n more syscalls before the line (a held fault's handler); "recent -" without a history. Resolves
+/// the thread made n more syscalls before the line. " handler <n>" follows them for the fault the thread's own handler
+/// had (its history's hand_over is at this pc and count: the handler's line or the same load faulting right after its
+/// return): its n calls, which the ring left out, and "phdr-walk", "lib-file" and "apk" as they were when the fault
+/// went to it (SyscallHistory, HandOver). "recent -" without a history. Resolves
 /// the library over the lock-free registry; no allocation, no lock: async-signal-safe. Nothing is written for a pc in
 /// no registered module.
 void write_fault_history_line(int fd, const FaultHistory &fault);

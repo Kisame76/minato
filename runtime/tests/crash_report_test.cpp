@@ -1043,6 +1043,63 @@ TEST(the_history_line_shows_where_the_latest_dl_iterate_phdr_was) {
     apkrt::crash::note_loader(nullptr);
 }
 
+TEST(a_fault_with_the_apps_own_handler_keeps_the_calls_before_it_and_what_the_process_had_done_then) {
+    // The app's library faults after 10 calls of its own, one walk of the loaded modules and one APK opened. ART's
+    // libsigchain or an engine's crash reporter takes the fault and makes 40 calls: its unwinder reads the faulting
+    // library's file and an APK, walks the modules, it writes the frames to stderr, re-arms SIG_DFL and returns, and
+    // the load faults again. The ring of 64 keeps the 10 calls that led up to the fault, the line counts the handler's
+    // and shows the walk and the files as they were when the fault went to it.
+    register_two();
+    apkrt::crash::reset_file_use();
+    apkrt_object objects[2] = {};
+    objects[0].phdr = reinterpret_cast<const void *>(0x100040);  // libil2cpp.so
+    objects[1].phdr = reinterpret_cast<const void *>(0x300040);  // libMyGame.so, the faulting library
+    apkrt_loader loader{};
+    loader.objects = objects;
+    loader.object_count = 2;
+    loader.walk_calls = 1;
+    loader.walk_count = 2;
+    loader.walk_at = 2;
+    loader.walk_state = APKRT_WALK_ALL;
+    apkrt::crash::note_loader(&loader);
+    using apkrt::crash::record_syscall;
+    apkrt::crash::SyscallHistory history;
+    for (std::int64_t index = 0; index < 10; ++index) record_syscall(history, 63, index, {});
+    apkrt::crash::note_file_use(FileClass::apk, 0, apkrt::crash::FileUse::open);
+    // The hand-over (signals.cpp hand_fault), the handler's work, its return to the faulting load (settle_handed).
+    history.hand_over = apkrt::crash::hand_over_state(0x300040, history.count);
+    history.in_handler = true;
+    apkrt::crash::note_file_use(FileClass::lib, 2, apkrt::crash::FileUse::open);
+    apkrt::crash::note_file_use(FileClass::apk, 0, apkrt::crash::FileUse::open);
+    loader.walk_calls = 2;
+    loader.walk_at = 1;
+    loader.walk_state = APKRT_WALK_IN_CALLBACK;
+    for (std::int64_t index = 0; index < 40; ++index) record_syscall(history, 66, 100 + index, {});
+    history.in_handler = false;
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x300040;
+    fault.history = &history;
+    fault.upto = history.count;
+    std::string before = " recent 10/10 handler 40:";
+    for (int index = 0; index < 10; ++index) before += std::format(" 63={}", index);
+    const std::string line = history_line(fault);
+    CHECK(line.ends_with(before + "\n"));
+    CHECK(line.find(" phdr-walk 1 all 2/2 app library 1 fault lib-file open 0 read 0/0 map 0 apk open 1 read 0/0 "
+                    "map 0 recent ") != std::string::npos);
+    // A later fault after a call of the thread's own: what it shows is no longer the handler's fault.
+    record_syscall(history, 57, 0, {});
+    fault.upto = history.count;
+    std::string later = " recent 11/11:";
+    for (int index = 0; index < 10; ++index) later += std::format(" 63={}", index);
+    const std::string next = history_line(fault);
+    CHECK(next.ends_with(later + " 57=0\n"));
+    CHECK(next.find(" phdr-walk 2 in 1/2 libil2cpp.so lib-file open 1 read 0/0 map 0 apk open 2 ")
+          != std::string::npos);
+    apkrt::crash::note_loader(nullptr);
+    apkrt::crash::reset_file_use();
+    apkrt::crash::reset_modules();
+}
+
 TEST(the_history_line_shows_a_paths_form_a_memory_reads_target_and_a_stderr_writes_format) {
     register_two();
     apkrt::crash::reset_file_use();

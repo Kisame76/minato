@@ -1014,6 +1014,11 @@ PathClass classify_path(string_view path) {
 void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file,
                     const CallDetail &detail) {
     if (number >= first_runtime_syscall) return;  // the runtime's own (crash_report.h)
+    if (history.in_handler) {
+        // A call of the handler that has the thread's fault: counted, and the ring keeps the calls before the fault.
+        history.handler_calls = history.handler_calls + 1;
+        return;
+    }
     SyscallEvent &event = history.events[history.count % history_size];
     event.result = result;
     event.number = static_cast<std::uint16_t>(number);  // Linux arm64's numbers are below 2^16
@@ -1072,17 +1077,21 @@ namespace {
 
 std::atomic<const apkrt_loader *> walk_loader{nullptr};
 
-/// " phdr-walk <calls>" and, after a call, where the latest is and its object (crash_report.h).
-void append_walk(char *out, std::size_t cap, std::size_t &at, std::uint16_t faulting) {
+/// " phdr-walk <calls>" and, after a call, where the latest is and its object (crash_report.h): now, or as `held` has
+/// them (the fault the thread's own handler had), with the loader's object list as it is now.
+void append_walk(char *out, std::size_t cap, std::size_t &at, std::uint16_t faulting, const HandOver *held) {
     const apkrt_loader *const loader = walk_loader.load(std::memory_order_acquire);
     if (loader == nullptr) return;
-    const std::uint64_t calls = __atomic_load_n(&loader->walk_calls, __ATOMIC_RELAXED);
+    const std::uint64_t calls =
+        held != nullptr ? held->walk_calls : __atomic_load_n(&loader->walk_calls, __ATOMIC_RELAXED);
     append(out, cap, at, " phdr-walk ");
     append_decimal(out, cap, at, static_cast<unsigned long>(calls));
     if (calls == 0) return;
-    const std::uint32_t state = __atomic_load_n(&loader->walk_state, __ATOMIC_RELAXED);
-    const std::uint32_t index = __atomic_load_n(&loader->walk_at, __ATOMIC_RELAXED);
-    const std::uint32_t count = __atomic_load_n(&loader->walk_count, __ATOMIC_RELAXED);
+    const std::uint32_t state =
+        held != nullptr ? held->walk_state : __atomic_load_n(&loader->walk_state, __ATOMIC_RELAXED);
+    const std::uint32_t index = held != nullptr ? held->walk_at : __atomic_load_n(&loader->walk_at, __ATOMIC_RELAXED);
+    const std::uint32_t count =
+        held != nullptr ? held->walk_count : __atomic_load_n(&loader->walk_count, __ATOMIC_RELAXED);
     append(out, cap, at, state == APKRT_WALK_ALL ? " all " : state == APKRT_WALK_STOPPED ? " stopped " : " in ");
     append_decimal(out, cap, at, index);
     append(out, cap, at, "/");
@@ -1108,6 +1117,21 @@ void append_walk(char *out, std::size_t cap, std::size_t &at, std::uint16_t faul
 
 void note_loader(const apkrt_loader *loader) {
     walk_loader.store(loader, std::memory_order_release);
+}
+
+HandOver hand_over_state(std::uint64_t pc, std::uint64_t upto) {
+    HandOver over;
+    over.pc = pc;
+    over.upto = upto;
+    if (const apkrt_loader *const loader = walk_loader.load(std::memory_order_acquire); loader != nullptr) {
+        over.walk_calls = __atomic_load_n(&loader->walk_calls, __ATOMIC_RELAXED);
+        over.walk_state = __atomic_load_n(&loader->walk_state, __ATOMIC_RELAXED);
+        over.walk_at = __atomic_load_n(&loader->walk_at, __ATOMIC_RELAXED);
+        over.walk_count = __atomic_load_n(&loader->walk_count, __ATOMIC_RELAXED);
+    }
+    over.lib = file_use(FileClass::lib, module_at(pc));
+    over.apk = file_use(FileClass::apk, 0);
+    return over;
 }
 
 void write_fault_history_line(int fd, const FaultHistory &fault) {
@@ -1140,9 +1164,16 @@ void write_fault_history_line(int fd, const FaultHistory &fault) {
             append_decimal(line, cap, at, static_cast<unsigned long>(fault.branch_words));
         }
     }
-    append_walk(line, cap, at, faulting);
-    append_use(line, cap, at, " lib-file", file_use(FileClass::lib, faulting));
-    append_use(line, cap, at, " apk", file_use(FileClass::apk, 0));
+    // The fault the thread's own handler had: the counts as they were when it went there (crash_report.h HandOver).
+    const HandOver *held = nullptr;
+    if (fault.history != nullptr) {
+        const HandOver &over = fault.history->hand_over;
+        const std::uint64_t count = fault.history->count;
+        if (over.pc != 0 && over.pc == fault.pc && over.upto == (fault.upto < count ? fault.upto : count)) held = &over;
+    }
+    append_walk(line, cap, at, faulting, held);
+    append_use(line, cap, at, " lib-file", held != nullptr ? held->lib : file_use(FileClass::lib, faulting));
+    append_use(line, cap, at, " apk", held != nullptr ? held->apk : file_use(FileClass::apk, 0));
     append(line, cap, at, " recent ");
     if (fault.history == nullptr) {
         append(line, cap, at, "-");
@@ -1161,6 +1192,10 @@ void write_fault_history_line(int fd, const FaultHistory &fault) {
         if (after != 0) {
             append(line, cap, at, " after ");
             append_decimal(line, cap, at, static_cast<unsigned long>(after));
+        }
+        if (held != nullptr) {
+            append(line, cap, at, " handler ");
+            append_decimal(line, cap, at, static_cast<unsigned long>(history.handler_calls));
         }
         append(line, cap, at, ":");
         for (std::uint64_t index = upto - shown; index < upto; ++index) {
