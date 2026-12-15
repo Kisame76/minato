@@ -19,9 +19,10 @@ namespace {
 using std::string_view;
 
 // Engine, Android and Minato libraries whose name may appear in a crash record; any other library is written
-// as "app library N" (privacy). Sorted by byte value, unique, basenames only: no "lib" prefix, no ".so".
+// as "app library N" (privacy). Sorted by byte value, unique, basenames only: no "lib" prefix, no ".so". "[vdso]" is
+// the vDSO's name in /proc/self/maps, which the exit record's frames take (process_exit.cpp).
 constexpr string_view keep_libs[] = {
-    "EGL", "GLESv1_CM", "GLESv2", "GLESv3", "OpenSLES", "SDL2", "SDL3",
+    "EGL", "GLESv1_CM", "GLESv2", "GLESv3", "OpenSLES", "SDL2", "SDL3", "[vdso]",
     "aaudio", "android", "android_runtime", "apkrt", "app", "art",
     "c", "c++", "c++_shared", "camera2ndk", "cocos2d", "crashlytics", "crypto",
     "dl", "flutter", "fmod", "gdx", "godot_android", "hermes", "hwui",

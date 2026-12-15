@@ -158,6 +158,21 @@ TEST(resolve_names_the_object_and_gives_the_guest_vaddr_as_the_offset) {
     CHECK(!apkrt::crash::resolve_in_objects(0x9999, objects).found);  // in no object
 }
 
+TEST(the_vdso_under_its_maps_name_is_kept_so_the_app_libraries_keep_their_numbers) {
+    // The exit record names the loaded images by their /proc/self/maps base names (process_exit.cpp), where the
+    // vDSO's stand-in is "[vdso]", loaded right after the program.
+    using apkrt::crash::LoadedObject;
+    const LoadedObject objects[] = {
+        {.image_begin = 0x1000, .image_end = 0x2000, .bias = 0x1000, .soname = "app_process64"},
+        {.image_begin = 0x3000, .image_end = 0x4000, .bias = 0x3000, .soname = "[vdso]"},
+        {.image_begin = 0x5000, .image_end = 0x6000, .bias = 0x5000, .soname = "libMyGame.so"},
+    };
+    const auto vdso = apkrt::crash::resolve_in_objects(0x3100, objects);
+    CHECK(vdso.found && vdso.app_index == 0);
+    CHECK(frame(0x3100, vdso) == "[vdso]+0x100");
+    CHECK(apkrt::crash::resolve_in_objects(0x5100, objects).app_index == 1);
+}
+
 TEST(resolve_registered_matches_resolve_in_objects_but_lock_free) {
     // The signal-frames resolver: the loader appends modules, a signal handler reads them with no lock or allocation.
     apkrt::crash::reset_modules();
