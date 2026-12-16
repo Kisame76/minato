@@ -36,6 +36,8 @@ extension Library {
         var summary = RecheckSummary(checked: [], failures: [])
         let all = ContinuousClock.now
         for id in entriesToRecheck() {
+            // A tap may have checked it meanwhile (`recheck` from the app, ahead of the others): nothing to announce.
+            guard entriesToRecheck().contains(id) else { continue }
             await starting(id)
             let started = ContinuousClock.now
             let why = stampDifferences(of: id)

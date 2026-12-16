@@ -478,6 +478,25 @@ final class LibraryModel {
         isLaunching = true
         defer { isLaunching = false }
         var entry = entries.first { $0.id == tapped.id } ?? tapped
+        // An app another Minato checked and the recheck has not reached, or the one it is checking now, is checked
+        // first: the library does one call at a time, so this call comes next, and the tap goes on with the new
+        // report instead of saying "Updating…" and asking for a second tap.
+        if let library {
+            await checks?.value
+            let waiting = await library.entriesToRecheck().contains(entry.id)
+            if recheckingIDs.contains(entry.id) || waiting {
+                signingBeforeStart.insert(entry.id)
+                let wasChecking = recheckingIDs.contains(entry.id)
+                _ = try? await library.recheck(id: entry.id)
+                signingBeforeStart.remove(entry.id)
+                recheckingIDs.remove(entry.id)
+                entries = await library.entries
+                entry = entries.first { $0.id == tapped.id } ?? entry
+                #if DEBUG
+                await library.trace("tap-recheck app=\(UpdateTrace.tag(entry.id)) was-checking=\(wasChecking ? 1 : 0)")
+                #endif
+            }
+        }
         var signer = currentSigner()
         var decision = LaunchDecision(entry: entry, isUpdating: isUpdating(entry), signer: signer,
                                       containerVersion: ContainerSigner.containerVersion,
