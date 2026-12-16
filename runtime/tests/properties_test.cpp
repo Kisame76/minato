@@ -1,9 +1,10 @@
 // Checks the device and version values of the property area (ADR-0039 decision 9) as android.os.Build reads them at
 // its start: the ABI lists, whose 64-bit one gives Build.CPU_ABI; Android 15's version as a user build, whose code
 // names give Build.VERSION.ACTIVE_CODENAMES, the list of known ones too long for a short value; the device as the
-// host names it, not an emulator, and no fingerprint, so that Build derives one; the density and the GLES version;
-// the Vulkan driver's name only while graphics/host provides Vulkan; in a real session, the line that names the
-// device profile.
+// host names it, not an emulator, with the fingerprint that Build would derive from its names; the properties of its
+// own that Android 15 gives an app, and no ro.debuggable, which no app may read there; the density and the GLES
+// version; the Vulkan driver's name only while graphics/host provides Vulkan; in a real session, the line that names
+// the device profile.
 // The area is read as bionic reads it (prop_area.cpp's find_property, prop_info's short and long values);
 // fixture.property-test reads it through bionic itself. Then the folder /dev/__properties__ as Android 15 lays it out:
 // property_info, walked as system/core's property_info_parser.cpp walks it, names each property's context as
@@ -136,10 +137,32 @@ TEST(the_device_is_the_host_and_no_emulator) {
     CHECK(get("ro.hardware") == "minato");
     CHECK(get("ro.product.model") == machine());
     CHECK(get("ro.product.device") == machine());
-    // Build derives its fingerprint from the values above; no emulator's flag.
-    CHECK(!get("ro.build.fingerprint"));
+    CHECK(get("ro.product.name") == machine());
+    CHECK(get("ro.product.board") == "minato");
+    CHECK(get("ro.soc.manufacturer") == "Apple");
+    CHECK(get("ro.soc.model") == machine());
+    CHECK(get("ro.hardware.egl") == "angle");  // ANGLE's GLES, named as Android names it
+    // The fingerprint and the flavor as the build makes them from the values above; no emulator's flag.
+    CHECK(get("ro.build.fingerprint") ==
+          "Apple/" + machine() + "/" + machine() + ":15/AE3A.240806.019/12368160:user/release-keys");
+    CHECK(get("ro.build.flavor") == machine() + "-user");
     CHECK(!get("ro.boot.qemu"));
     CHECK(!get("ro.kernel.qemu"));
+}
+
+TEST(the_properties_android_15_gives_an_app_of_its_own_device_are_there) {
+    // What an app reads of Android 15's own device beside Build's names [verified: the SDK's Android 15 image]: the
+    // ABI and a 64-bit zygote, no native bridge, the CPU that dex2oat compiles for, the build's date and display ID
+    // (its ID, as a user build shows it), and the characteristics and first API level of a device that sets none.
+    CHECK(get("ro.product.cpu.abi") == "arm64-v8a");
+    CHECK(get("ro.zygote") == "zygote64");
+    CHECK(get("ro.dalvik.vm.native.bridge") == "0");
+    CHECK(get("dalvik.vm.isa.arm64.variant") == "generic");
+    CHECK(get("dalvik.vm.isa.arm64.features") == "default");
+    CHECK(get("ro.build.date.utc") == "1726262582");
+    CHECK(get("ro.build.display.id") == "AE3A.240806.019");
+    CHECK(get("ro.build.characteristics") == "default");
+    CHECK(get("ro.product.first_api_level") == "35");
 }
 
 TEST(the_density_is_480_and_gles_3_0) {
@@ -150,8 +173,9 @@ TEST(the_density_is_480_and_gles_3_0) {
 TEST(the_earlier_values_stay) {
     CHECK(get("ro.build.version.sdk") == "35");
     CHECK(get("ro.build.version.release") == "15");
-    CHECK(get("ro.debuggable") == "0");
     CHECK(get("dalvik.vm.heapsize") == "512m");
+    // Android 15 never lets an app read ro.debuggable (userdebug_or_eng_prop), so an app finds none.
+    CHECK(!get("ro.debuggable"));
 }
 
 TEST(the_time_zone_is_the_hosts) {
@@ -200,8 +224,9 @@ TEST(the_gles_version_follows_angles_backend) {
 }
 
 TEST(a_device_profile_replaces_the_names_build_reads_and_nothing_else) {
-    // ADR-0065: the defaults are the host's (the test above); a profile gives a phone's names for the Build fields,
-    // and leaves the build type, the keys, the debuggable flag, the density and the fingerprint as they are.
+    // ADR-0065: the defaults are the host's (the test above); a profile gives a phone's names for the Build fields and
+    // its device's own properties, and leaves the build type, the keys, the density and the Vulkan driver's name as
+    // they are; the fingerprint follows its names.
     CHECK(apkrt_set_device_profile("pixel") == 0);
     area = apkrt::properties::area();
     CHECK(get("ro.product.manufacturer") == "Google");
@@ -212,6 +237,13 @@ TEST(a_device_profile_replaces_the_names_build_reads_and_nothing_else) {
     CHECK(get("ro.hardware") == "tokay");
     CHECK(get("ro.soc.manufacturer") == "Google");
     CHECK(get("ro.soc.model") == "Tensor G4");
+    CHECK(get("ro.product.board") == "tokay");
+    CHECK(get("ro.product.first_api_level") == "34");
+    CHECK(get("ro.build.characteristics") == "nosdcard");
+    CHECK(get("ro.hardware.egl") == "mali");
+    CHECK(get("dalvik.vm.isa.arm64.variant") == "cortex-a55");
+    CHECK(get("ro.build.fingerprint") == "google/tokay/tokay:15/AE3A.240806.019/12368160:user/release-keys");
+    CHECK(get("ro.build.flavor") == "tokay-user");
     CHECK(apkrt_set_device_profile("galaxy") == 0);
     area = apkrt::properties::area();
     CHECK(get("ro.product.manufacturer") == "samsung");
@@ -222,12 +254,20 @@ TEST(a_device_profile_replaces_the_names_build_reads_and_nothing_else) {
     CHECK(get("ro.hardware") == "s5e9945");
     CHECK(get("ro.soc.manufacturer") == "Samsung");
     CHECK(get("ro.soc.model") == "S5E9945");
+    CHECK(get("ro.product.board") == "s5e9945");
+    CHECK(get("ro.product.first_api_level") == "34");
+    CHECK(get("ro.build.characteristics") == "default");
+    CHECK(get("ro.hardware.egl") == "angle");
+    CHECK(get("dalvik.vm.isa.arm64.variant") == "cortex-a76");
+    CHECK(get("dalvik.vm.isa.arm64.features") == "default");
     CHECK(get("ro.build.type") == "user");
     CHECK(get("ro.build.tags") == "release-keys");
-    CHECK(get("ro.debuggable") == "0");
+    CHECK(!get("ro.debuggable"));
     CHECK(get("ro.sf.lcd_density") == "480");
     CHECK(get("ro.product.cpu.abilist") == "arm64-v8a");
-    CHECK(!get("ro.build.fingerprint"));
+    CHECK(get("ro.build.fingerprint") == "samsung/e1sxxx/e1s:15/AE3A.240806.019/12368160:user/release-keys");
+    CHECK(get("ro.build.flavor") == "e1sxxx-user");
+    CHECK(!get("ro.hardware.vulkan"));
     CHECK(!get("ro.boot.qemu"));
 }
 
@@ -283,8 +323,9 @@ TEST(an_unknown_profile_is_refused_and_the_default_comes_back) {
     CHECK(get("ro.hardware") == "minato");
     CHECK(get("ro.product.model") == machine());
     CHECK(get("ro.product.device") == machine());
-    CHECK(!get("ro.product.name"));
-    CHECK(!get("ro.soc.model"));
+    CHECK(get("ro.product.name") == machine());
+    CHECK(get("ro.soc.model") == machine());
+    CHECK(get("ro.product.board") == "minato");
     CHECK(apkrt_set_device_profile("galaxy") == 0);
     CHECK(apkrt_set_device_profile(nullptr) == 0);
     area = apkrt::properties::area();
@@ -416,27 +457,38 @@ TEST(property_info_names_each_propertys_context_as_android_15) {
     CHECK(apkrt::properties::size_of("property_info") == info->size());
     const std::pair<std::string_view, std::string_view> wanted[] = {
         {"dalvik.vm.heapsize", "dalvik_config_prop"},
+        {"dalvik.vm.isa.arm64.variant", "dalvik_config_prop"},
         {"dalvik.vm.usejit", "dalvik_config_prop"},
         {"hw.cameras", "system_prop"},
         {"minato.install_sources", "default_prop"},
         {"persist.sys.locale", "system_prop"},
         {"persist.sys.timezone", "timezone_prop"},
+        {"ro.build.characteristics", "build_prop"},
+        {"ro.build.date.utc", "build_prop"},
+        {"ro.build.display.id", "build_prop"},
         {"ro.build.fingerprint", "fingerprint_prop"},
+        {"ro.build.flavor", "build_prop"},
         {"ro.build.version.known_codenames", "default_prop"},
         {"ro.build.version.release_or_preview_display", "default_prop"},
         {"ro.build.version.sdk", "build_prop"},
+        {"ro.dalvik.vm.native.bridge", "dalvik_config_prop"},
         {"ro.debuggable", "userdebug_or_eng_prop"},
         {"ro.hardware", "bootloader_prop"},
-        {"ro.hardware.egl", "vendor_default_prop"},
+        {"ro.hardware.egl", "exported_default_prop"},
+        {"ro.hardware.gralloc", "vendor_default_prop"},
         {"ro.hardware.vulkan", "exported_default_prop"},
         {"ro.hw.timeout_multiplier", "system_prop"},
         {"ro.minato.gpu.renderer", "default_prop"},
         {"ro.opengles.version", "graphics_config_prop"},
+        {"ro.product.board", "build_vendor_prop"},
+        {"ro.product.cpu.abi", "build_prop"},
         {"ro.product.cpu.abilist64", "build_prop"},
+        {"ro.product.first_api_level", "build_vendor_prop"},
         {"ro.product.model", "build_prop"},
         {"ro.sf.lcd_density", "surfaceflinger_prop"},
         {"ro.soc.model", "soc_prop"},
         {"ro.treble.enabled", "build_prop"},
+        {"ro.zygote", "dalvik_config_prop"},
         {"sys.boot_completed", "system_prop"},
         {"sys.use_memfd", "use_memfd_prop"},
     };
@@ -471,7 +523,7 @@ TEST(each_context_has_an_area_with_its_properties_alone) {
     CHECK(serial && serial->size() == area.size() && load(0 + node_children, *serial) == 0);
     CHECK(serial && serial->compare(8, 8, area, 8, 8) == 0);  // the area's magic and version
     for (const std::string_view name :
-         {"dalvik.vm.heapsize", "ro.build.version.sdk", "ro.build.version.known_codenames", "ro.debuggable",
+         {"dalvik.vm.heapsize", "ro.build.version.sdk", "ro.build.version.known_codenames", "ro.product.board",
           "ro.product.model", "ro.opengles.version", "sys.use_memfd", "minato.install_sources"}) {
         const std::string own(apkrt::properties::context_of(name));
         const auto bytes = apkrt::properties::file(own);
@@ -482,6 +534,9 @@ TEST(each_context_has_an_area_with_its_properties_alone) {
                                                                                      : "u:object_r:build_prop:s0");
         CHECK(other && !get(name, *other));
     }
+    // ro.debuggable's context keeps its area, as init makes one for every context, with nothing in it.
+    const auto debuggable = apkrt::properties::file("u:object_r:userdebug_or_eng_prop:s0");
+    CHECK(debuggable && debuggable->size() == area.size() && load(0 + node_children, *debuggable) == 0);
     CHECK(!apkrt::properties::file("nonsense") && !apkrt::properties::size_of("nonsense"));
 }
 

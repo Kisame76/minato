@@ -101,18 +101,38 @@ constexpr std::pair<std::string_view, std::string_view> properties[] = {
     {"ro.build.id", "AE3A.240806.019"},
     {"ro.build.type", "user"},
     {"ro.build.tags", "release-keys"},
-    {"ro.debuggable", "0"},
+    // The same build's date [verified: the build.prop of the SDK's Android 15 image, build AE3A.240806.019 12368160],
+    // and its display ID as a user build shows it in Settings, the build's ID. No ro.debuggable: Android 15's policy
+    // never lets an app read it (a neverallow on userdebug_or_eng_prop for untrusted_app_all), so an app finds none
+    // and Build.IS_DEBUGGABLE reads its default, false.
+    {"ro.build.date.utc", "1726262582"},
+    {"ro.build.display.id", "AE3A.240806.019"},
     // The device (decision 9): Apple's, with the model as the host names it (area()), not the emulator's; the ABI
-    // arm64-v8a alone, whose 64-bit list gives Build.CPU_ABI; and the density that DisplayMetrics.DENSITY_DEVICE
-    // reads. GLES follows ANGLE's backend (area()). No ro.boot.qemu, and no ro.build.fingerprint, which Build then
-    // derives from these.
+    // arm64-v8a alone, whose 64-bit list gives Build.CPU_ABI, and a 64-bit zygote, from which ART's
+    // GetSupportedInstructionSets takes arm64 alone; and the density that DisplayMetrics.DENSITY_DEVICE reads (the
+    // emulator sets qemu.sf.lcd_density in its place; a device sets this one, and Android 15's policy lets every
+    // domain read it). GLES follows ANGLE's backend (area()), whose driver ro.hardware.egl names as Android does for
+    // ANGLE. No ro.boot.qemu. A profile replaces the names it has (device_profiles); the product's name, the SoC's
+    // model, the flavor and the fingerprint follow the names (area()).
     {"ro.product.manufacturer", "Apple"},
     {"ro.product.brand", "Apple"},
     {"ro.hardware", "minato"},
+    {"ro.product.board", "minato"},
+    {"ro.soc.manufacturer", "Apple"},
+    {"ro.hardware.egl", "angle"},
+    {"ro.product.cpu.abi", "arm64-v8a"},
     {"ro.product.cpu.abilist", "arm64-v8a"},
     {"ro.product.cpu.abilist32", ""},
     {"ro.product.cpu.abilist64", "arm64-v8a"},
+    {"ro.product.first_api_level", "35"},
+    {"ro.build.characteristics", "default"},
+    {"ro.zygote", "zygote64"},
     {"ro.sf.lcd_density", "480"},
+    // ART's: no native bridge ("0", as AndroidRuntime reads it), and the CPU that dex2oat compiles for, the generic
+    // ARMv8 of AOSP's arm64 targets with the features the variant implies [verified: the SDK's Android 15 image].
+    {"ro.dalvik.vm.native.bridge", "0"},
+    {"dalvik.vm.isa.arm64.variant", "generic"},
+    {"dalvik.vm.isa.arm64.features", "default"},
     // libcutils' ashmem takes memfd_create only with both (ashmem-dev.cpp, __has_memfd_support): ro.treble.enabled as
     // on every Android 15 device, and sys.use_memfd, which Android 15 keeps off for vendor processes that make ashmem's
     // ioctls themselves. Minato has no /dev/ashmem (the memfd step, the decision).
@@ -123,7 +143,9 @@ constexpr std::pair<std::string_view, std::string_view> properties[] = {
 /// Where Android 15 puts the names the runtime sets: the lines of AOSP's private/property_contexts at
 /// android15-release for them, exact names and prefixes; a name no line matches is default_prop's (its "*" line).
 /// The other partitions' property_contexts add none of these names on the emulator [to verify: props-trace-test's
-/// context lines on the AVD].
+/// context lines on the AVD]. The build's date, display ID, characteristics and flavor, the board, the first API
+/// level, the ABI, ro.hardware.egl, the zygote, the native bridge and the ISA's [verified: plat_property_contexts of
+/// the SDK's Android 15 image].
 struct ContextRule {
     std::string_view name;
     std::string_view context;
@@ -138,10 +160,16 @@ constexpr ContextRule context_rules[] = {
     {"dalvik.vm.heapsize", "u:object_r:dalvik_config_prop:s0", true},
     {"dalvik.vm.heapstartsize", "u:object_r:dalvik_config_prop:s0", true},
     {"dalvik.vm.heaptargetutilization", "u:object_r:dalvik_config_prop:s0", true},
+    {"dalvik.vm.isa.arm64.features", "u:object_r:dalvik_config_prop:s0", true},
+    {"dalvik.vm.isa.arm64.variant", "u:object_r:dalvik_config_prop:s0", true},
     {"hw.", "u:object_r:system_prop:s0", false},
     {"persist.sys.", "u:object_r:system_prop:s0", false},
     {"persist.sys.timezone", "u:object_r:timezone_prop:s0", true},
+    {"ro.build.characteristics", "u:object_r:build_prop:s0", true},
+    {"ro.build.date.utc", "u:object_r:build_prop:s0", true},
+    {"ro.build.display.id", "u:object_r:build_prop:s0", true},
     {"ro.build.fingerprint", "u:object_r:fingerprint_prop:s0", true},
+    {"ro.build.flavor", "u:object_r:build_prop:s0", true},
     {"ro.build.id", "u:object_r:build_prop:s0", true},
     {"ro.build.tags", "u:object_r:build_prop:s0", true},
     {"ro.build.type", "u:object_r:build_prop:s0", true},
@@ -153,17 +181,22 @@ constexpr ContextRule context_rules[] = {
     {"ro.build.version.release_or_codename", "u:object_r:build_prop:s0", true},
     {"ro.build.version.sdk", "u:object_r:build_prop:s0", true},
     {"ro.build.version.security_patch", "u:object_r:build_prop:s0", true},
+    {"ro.dalvik.vm.native.bridge", "u:object_r:dalvik_config_prop:s0", true},
     {"ro.debuggable", "u:object_r:userdebug_or_eng_prop:s0", true},
     {"ro.hardware", "u:object_r:bootloader_prop:s0", true},
     {"ro.hardware.", "u:object_r:vendor_default_prop:s0", false},
+    {"ro.hardware.egl", "u:object_r:exported_default_prop:s0", true},
     {"ro.hardware.vulkan", "u:object_r:exported_default_prop:s0", true},
     {"ro.hw.", "u:object_r:system_prop:s0", false},
     {"ro.opengles.version", "u:object_r:graphics_config_prop:s0", true},
+    {"ro.product.board", "u:object_r:build_vendor_prop:s0", true},
     {"ro.product.brand", "u:object_r:build_prop:s0", true},
+    {"ro.product.cpu.abi", "u:object_r:build_prop:s0", true},
     {"ro.product.cpu.abilist", "u:object_r:build_prop:s0", true},
     {"ro.product.cpu.abilist32", "u:object_r:build_prop:s0", true},
     {"ro.product.cpu.abilist64", "u:object_r:build_prop:s0", true},
     {"ro.product.device", "u:object_r:build_prop:s0", true},
+    {"ro.product.first_api_level", "u:object_r:build_vendor_prop:s0", true},
     {"ro.product.manufacturer", "u:object_r:build_prop:s0", true},
     {"ro.product.model", "u:object_r:build_prop:s0", true},
     {"ro.product.name", "u:object_r:build_prop:s0", true},
@@ -171,15 +204,18 @@ constexpr ContextRule context_rules[] = {
     {"ro.soc.manufacturer", "u:object_r:soc_prop:s0", true},
     {"ro.soc.model", "u:object_r:soc_prop:s0", true},
     {"ro.treble.enabled", "u:object_r:build_prop:s0", true},
+    {"ro.zygote", "u:object_r:dalvik_config_prop:s0", true},
     {"sys.", "u:object_r:system_prop:s0", false},
     {"sys.use_memfd", "u:object_r:use_memfd_prop:s0", true},
 };
 
 /// A device profile (ADR-0065): the names android.os.Build reads, as a phone's build properties give them, from the
-/// public device listings; the default has none and keeps the host's own (area()).
+/// public device listings; the default has none and keeps the host's own (area()). With them the device's own
+/// properties that Android 15 gives an app: its board, the API level it shipped with, its characteristics, its GLES
+/// driver's name and the CPU its ART compiles for, from the phone's public device tree where one exists.
 struct DeviceProfile {
     std::string_view name;
-    std::pair<std::string_view, std::string_view> values[18];
+    std::pair<std::string_view, std::string_view> values[24];
 };
 constexpr DeviceProfile device_profiles[] = {
     {"pixel",
@@ -191,6 +227,14 @@ constexpr DeviceProfile device_profiles[] = {
       {"ro.hardware", "tokay"},
       {"ro.soc.manufacturer", "Google"},
       {"ro.soc.model", "Tensor G4"},
+      // device/google/caimito and zumapro: SHIPPING_API_LEVEL 34, PRODUCT_CHARACTERISTICS nosdcard, ro.hardware.egl
+      // mali, TARGET_CPU_VARIANT cortex-a55; the board by the codename, as Pixels name it. Its ro.hardware.vulkan
+      // (mali) is not taken: libvulkan loads vulkan.<value>.so, and the driver is MoltenVK's (area()).
+      {"ro.product.board", "tokay"},
+      {"ro.product.first_api_level", "34"},
+      {"ro.build.characteristics", "nosdcard"},
+      {"ro.hardware.egl", "mali"},
+      {"dalvik.vm.isa.arm64.variant", "cortex-a55"},
       // The GPU's identity (step 4 and the amendment), which the front libs of GLES and Vulkan read to replace
       // ANGLE's and MoltenVK's, only under a profile: the real device's, from its public gpuinfo.org reports (Android
       // 15, driver r50p0). Numbers in decimal: vendorID 0x13B5 (ARM's), deviceID 0xB8A20000, driverVersion
@@ -215,6 +259,13 @@ constexpr DeviceProfile device_profiles[] = {
       {"ro.hardware", "s5e9945"},
       {"ro.soc.manufacturer", "Samsung"},
       {"ro.soc.model", "S5E9945"},
+      // The s5e9945 board's public tree: PRODUCT_SHIPPING_API_LEVEL 34, ro.hardware.egl angle (its GLES is ANGLE, as
+      // the renderer below says), TARGET_CPU_VARIANT cortex-a76; no characteristics, so the build's default stays;
+      // the board by the hardware's name.
+      {"ro.product.board", "s5e9945"},
+      {"ro.product.first_api_level", "34"},
+      {"ro.hardware.egl", "angle"},
+      {"dalvik.vm.isa.arm64.variant", "cortex-a76"},
       // The real device's GPU identity (Android 15, driver 24.3.9): its GLES is ANGLE on Vulkan, as ours. vendorID
       // 0x144D (Samsung's), deviceID 0x02600200, driverVersion 0x06003009; driverID 21 is
       // VK_DRIVER_ID_SAMSUNG_PROPRIETARY. The GL_RENDERER is longer than PROP_VALUE_MAX: a long read-only value.
@@ -431,6 +482,8 @@ std::vector<std::pair<std::string, std::string>> values() {
     const std::string model = machine();
     add("ro.product.model", model);
     add("ro.product.device", model);
+    add("ro.product.name", model);
+    add("ro.soc.model", model);
     note_profile(profile, model);
     // The device's time zone, which Android keeps in persist.sys.timezone and every process reads: bionic's
     // localtime, libcore's default time zone and ICU's through it. Without it they
@@ -446,6 +499,21 @@ std::vector<std::pair<std::string, std::string>> values() {
     // The install-sources grant (apkrt_set_install_sources) for PackageManager.canRequestPackageInstalls, read at the
     // start; a run-time grant reaches the framework by APKRT_EVENT_INSTALL_SOURCES_RESULT (the area is a snapshot).
     add("minato.install_sources", install_sources::granted() ? "1" : "0");
+    // The build's flavor and fingerprint, made of the names above as the build makes them: the product and the
+    // build's type, and the form Build.deriveFingerprint gives where a device has none, so Build.FINGERPRINT stays.
+    const auto value_of = [&all](std::string_view name) {
+        for (const auto &[known, value] : all) {
+            if (known == name) return value;
+        }
+        return std::string();
+    };
+    const std::string flavor = value_of("ro.product.name") + "-" + value_of("ro.build.type");
+    const std::string fingerprint =
+        std::format("{}/{}/{}:{}/{}/{}:{}/{}", value_of("ro.product.brand"), value_of("ro.product.name"),
+                    value_of("ro.product.device"), value_of("ro.build.version.release"), value_of("ro.build.id"),
+                    value_of("ro.build.version.incremental"), value_of("ro.build.type"), value_of("ro.build.tags"));
+    add("ro.build.flavor", flavor);
+    add("ro.build.fingerprint", fingerprint);
     return all;
 }
 

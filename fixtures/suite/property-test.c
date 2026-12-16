@@ -4,7 +4,8 @@
 // libbase's GetProperty reads for Java's SystemProperties.get: find, then read_callback, which gives a long value
 // whole. The values are ours: the heap of AOSP's phone-xhdpi-6144-dalvik-heap.mk, Android 15's version as a user
 // build, and the device as the host names it, so the emulator prints its own. The model and the device differ by
-// host, so only whether they agree is printed; runtime.properties checks them against the host's hw.machine.
+// host, so only whether they agree is printed, and of the fingerprint only whether it is made of the names as Build
+// derives one; runtime.properties checks them against the host's hw.machine.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -78,7 +79,6 @@ int main(void) {
         "ro.hardware",
         "ro.sf.lcd_density",
         "ro.opengles.version",
-        "ro.build.fingerprint",
         "ro.boot.qemu",
     };
     char build_value[512];
@@ -96,5 +96,21 @@ int main(void) {
     printf("build ro.product.model and ro.product.device: the same, not empty: %s\n",
            got_model != NULL && got_device != NULL && *got_model != '\0' && strcmp(got_model, got_device) == 0 ? "yes"
                                                                                                              : "no");
+    // Build.deriveFingerprint's form: brand/name/device:release/id/incremental:type/tags.
+    static const char *const parts[] = {
+        "ro.product.brand", "ro.product.name", "ro.product.device", "ro.build.version.release",
+        "ro.build.id",      "ro.build.version.incremental", "ro.build.type", "ro.build.tags",
+    };
+    static const char *const after[] = {"/", "/", ":", "/", "/", ":", "/", ""};
+    char form[1024] = "", part[512];
+    for (size_t index = 0; index < sizeof parts / sizeof *parts; index++) {
+        const char *got = build_read(parts[index], part);
+        strncat(form, got != NULL ? got : "", sizeof form - strlen(form) - 1);
+        strncat(form, after[index], sizeof form - strlen(form) - 1);
+    }
+    char fingerprint[512];
+    const char *got_fingerprint = build_read("ro.build.fingerprint", fingerprint);
+    printf("build ro.build.fingerprint: Build's form of the names: %s\n",
+           got_fingerprint != NULL && strcmp(got_fingerprint, form) == 0 ? "yes" : "no");
     return 0;
 }
