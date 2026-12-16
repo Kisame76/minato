@@ -12,7 +12,8 @@
 # main and its patch OBB, picked after it as a unit of its own, which the library gives to it by its name; on the iPhone
 # the unit is copied into incoming/ with devicectl), splits-test and isolated-splits-test (ADR-0048 c's bundletool sets,
 # picked as units too; splits-test's greeting on a device whose language is not English is the base's, as Android's
-# would be for it),
+# would be for it), split-walk-test (tools/build-split-walk.sh's set, picked as a unit too, of whose lines only those
+# of the system's library folders are compared: they depend on neither the device's language nor its screen),
 # packs-test (ADR-0050 test 2's, a bundletool .apks of tools/build-packs-test.sh with a fast-follow and an on-demand
 # pack, whose slices the library keeps and the start lays out in local_testing, read-only, with the meta-data
 # local_testing_dir; its lines are the Mac's, fixtures/expected/packs-test-packs.logcat, with that set's sizes) and
@@ -268,6 +269,8 @@ APPS+=("obb-test io.github.kisame76.minato.test.obb")
 # run removes again with the app.
 [[ -z "${LARGE_XAPK:-}" ]] || APPS+=("obb-large-test io.github.kisame76.minato.test.obblarge")
 APPS+=("splits-test io.github.kisame76.minato.test.splits")
+# split-walk-test comes as tools/build-split-walk.sh's bundletool set, a unit of its own as splits-test's.
+APPS+=("split-walk-test io.github.kisame76.minato.test.splitwalk")
 # Ren'Py's splashscreen that calls a screen at once (ADR-0055), from tools/renpy-splash-build.sh, which this check
 # does not make: Interface start comes early, which game mode's turn to landscape must not catch without a window.
 [[ ! -f build/renpy-splash-test/renpy-splash-test.apk ]] ||
@@ -444,6 +447,7 @@ apk() {
     packs-test) echo "build/packs-test/packs-test.apks" ;;
     pad-test) echo "build/pad-test/pad-test.apks" ;;
     splits-test|isolated-splits-test) echo "build/$1/$1.apks" ;;
+    split-walk-test) echo "build/split-walk/split-walk.apks" ;;
     vk-ahb-test|window-formats-test|gles-procs-test|present-limit-*) echo "build/fixtures/apks/$1.apk" ;;
     renpy-splash-test|renpy-stay-test) echo "build/renpy-splash-test/$1.apk" ;;
     renpy-returns-test) echo "build/renpy-returns-test/renpy-returns-test.apk" ;;
@@ -464,6 +468,7 @@ for app in "${APPS[@]}"; do
     workmanager-test) tools/build-workmanager-test.sh >/dev/null ;;
     pad-test) tools/build-pad-test.sh >/dev/null ;;
     splits-test|isolated-splits-test) tools/build-splits-test.sh "${app%% *}" >/dev/null ;;
+    split-walk-test) tools/build-java-test-app.sh split-walk-test >/dev/null && tools/build-split-walk.sh >/dev/null ;;
     vk-ahb-test|window-formats-test|gles-procs-test|present-limit-*) tools/build-fixtures.sh >/dev/null ;;
     renpy-splash-test|renpy-stay-test) ;;
     renpy-returns-test)
@@ -2209,7 +2214,9 @@ reset_events
 for app in "${APPS[@]}"; do
   # packs-test's and pad-test's sets come as unit folders of their own (pick_set), as the library takes only APKs
   # lying flat here.
-  case "${app%% *}" in packs-test|pad-test|splits-test|isolated-splits-test|obb-large-test) continue ;; esac
+  case "${app%% *}" in
+    packs-test|pad-test|splits-test|isolated-splits-test|split-walk-test|obb-large-test) continue ;;
+  esac
   if [[ "$ON_DEVICE" == yes ]]; then
     devicectl_copy to --source "$(apk "${app%% *}")" --destination "$SUPPORT_REL/incoming/${app%% *}.apk"
   else
@@ -2250,6 +2257,7 @@ if wanted packs-test && [[ "$ON_DEVICE" == no ]]; then pick_set packs-test; fi
 if listed pad-test; then pick_set pad-test; fi
 if listed splits-test; then pick_set splits-test; fi
 if listed isolated-splits-test; then pick_set isolated-splits-test; fi
+if listed split-walk-test; then pick_set split-walk-test; fi
 # obb-large-test's .xapk (an APK and a main OBB of 2 GiB and 128 MiB, a few MiB packed), a unit folder that appears whole.
 pick_large_xapk() {
   rm -rf "$WORK/unit-obb-large" && mkdir -p "$WORK/unit-obb-large"
@@ -3964,6 +3972,30 @@ if listed splits-test; then
   run_one splits-test io.github.kisame76.minato.test.splits fixtures/expected/splits-test.logcat locale
 fi
 if listed isolated-splits-test; then run_one isolated-splits-test io.github.kisame76.minato.test.isolated; fi
+# split-walk-test's lines of the system's library folders, of log $1 against expected file $2: the system library
+# path, java.library.path, /system/lib64 and /system_ext/lib64 as folders, and done. The VFS gives those folders (on
+# the iPhone the bundle's lib64 serves /system/lib64, no host folder). Its other lines, the split names and the density
+# split among them, depend on the device's language and screen, which the set was picked for on the AVD; the Mac's
+# tools/split-walk-check.sh compares them all.
+split_walk_proof() {
+  local line missing="" count=0
+  local proof='^I/split-walk-test: (system library path: |java\.library\.path: |folder /system(_ext)?/lib64: |done$)'
+  while IFS= read -r line; do
+    count=$((count + 1))
+    grep -qxF -- "$line" "$1" 2>/dev/null || missing+="${missing:+; }${line#I/split-walk-test: }"
+  done < <(grep -E "$proof" "$2")
+  if (( count != 5 )); then
+    fail "split-walk-test: $2 has $count of the five lines of the library folders"
+  elif [[ -z "$missing" ]]; then
+    ok "split-walk-test: java.library.path's folders are folders"
+  else
+    fail "split-walk-test: $missing"
+  fi
+}
+if listed split-walk-test; then
+  run_start split-walk-test io.github.kisame76.minato.test.splitwalk 1
+  split_walk_proof "$WORK/split-walk-test-1.log" fixtures/expected/split-walk-test.logcat
+fi
 
 if [[ -n "$JAVA_TEST" ]] && wanted java-test; then
   run_lifecycle 1
