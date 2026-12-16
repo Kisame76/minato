@@ -191,7 +191,15 @@ final class LibraryModel {
         let publicText = try? String(contentsOf: publicList, encoding: .utf8)
         platformLibraries = publicText.map(AppReport.platformLibraries(from:)) ?? []
         if let openedLibrary {
-            checks = Task { await Self.useChecks(in: openedLibrary, guest: Bundle.main.bundleURL.appending(path: "Guest")) }
+            // Why an app says "Updating…", in numbers (UpdateTrace): Library/Caches/update-trace.txt,
+            // debug builds only.
+            let traceFile = openedPaths?.caches.appending(path: "update-trace.txt")
+            checks = Task {
+                #if DEBUG
+                if let traceFile { await openedLibrary.use(updateTrace: .file(at: traceFile)) }
+                #endif
+                await Self.useChecks(in: openedLibrary, guest: Bundle.main.bundleURL.appending(path: "Guest"))
+            }
             Task { await recheckAll() }
             Task { await takeCompileWork() }
         }
@@ -221,6 +229,7 @@ final class LibraryModel {
         entries = await library.entries
         #if DEBUG
         let seconds = Date.now.timeIntervalSince(taking)
+        await library.trace("optimize apps=\(work.count) seconds=\(String(format: "%.2f", seconds))")
         for (item, sizes) in zip(work, sizesBefore) {
             let kept = entries.first { $0.id == item.package }.map {
                 Self.fileSizes(paths.oatContainerDirectory(for: $0), ["base.odex.dylib"])
@@ -282,6 +291,7 @@ final class LibraryModel {
     private func recheckAll() async {
         guard let library else { return }
         await checks?.value
+        await library.traceLaunch(conversion: Self.converterStamp)
         guard !(await library.entriesToRecheck()).isEmpty else { return }
         let summary = await library.recheckAll { [weak self] id in
             await MainActor.run { self?.recheckingIDs = [id] }
@@ -428,6 +438,21 @@ final class LibraryModel {
             || optimizingIDs.contains(entry.id)
     }
 
+    #if DEBUG
+    /// A tap's line of the update trace: what the app was doing (busy), what the tap decided and which part of its
+    /// record made it sign first (differs). Numbers and words of this file only, never the app's text.
+    private func traceTap(_ entry: LibraryEntry, _ decision: LaunchDecision, signer: CurrentSigner) async {
+        let busy = [(resigningIDs, "resigning"), (signingBeforeStart, "signing"), (recheckingIDs, "rechecking"),
+                    (optimizingIDs, "optimizing")].filter { $0.0.contains(entry.id) }.map(\.1)
+        let differs = LaunchDecision.differences(entry: entry, signer: signer,
+                                                 containerVersion: ContainerSigner.containerVersion,
+                                                 converterStamp: Self.converterStamp)
+        await library?.trace("tap app=\(UpdateTrace.tag(entry.id)) decision=\(decision.traceName) "
+            + "busy=\(busy.isEmpty ? "none" : busy.joined(separator: ",")) "
+            + "differs=\(differs.isEmpty ? "none" : differs.joined(separator: ","))")
+    }
+    #endif
+
     /// One tap on an installed app (decision 3): starts it, after signing its native code when the current
     /// signer did not sign it; nil once it starts or an error message says why not. A tap while another
     /// is handled does nothing: the app that tap starts would be left behind anyway.
@@ -471,6 +496,8 @@ final class LibraryModel {
         }
         #if DEBUG
         SessionCheck.event("decision \(decision) signer \(signer.fingerprint ?? "none")")
+        await traceTap(entry, decision, signer: signer)
+        let tapped = ContinuousClock.now
         #endif
         switch decision {
         case .start:
@@ -489,6 +516,8 @@ final class LibraryModel {
                 entries = await library.entries
                 #if DEBUG
                 SessionCheck.event("signed \(entry.id) \(files) \(entries.first { $0.id == entry.id }?.signedWith ?? "none")")
+                await library.trace("tap-signed app=\(UpdateTrace.tag(entry.id)) files=\(files) "
+                    + "seconds=\(UpdateTrace.seconds(ContinuousClock.now - tapped))")
                 #endif
             } catch is ConversionRefused {
                 // Its code cannot run: the app is incompatible now, with the converter's reason.
@@ -497,6 +526,10 @@ final class LibraryModel {
             } catch {
                 errorMessage = "“\(entry.displayName)” could not be signed: \(error.localizedDescription)"
                 entries = await library.entries
+                #if DEBUG
+                await library.trace("tap-sign-failed app=\(UpdateTrace.tag(entry.id)) "
+                    + "error=\(UpdateTrace.kind(of: error))")
+                #endif
                 return nil
             }
             await start(entry, startIntent: startIntent)

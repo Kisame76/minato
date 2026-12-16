@@ -39,6 +39,37 @@ public enum LaunchDecision: Equatable, Sendable {
     case waitForSigner
     case explain(Reason)
 
+    /// What of an entry's record differs from what the current signer and converter would write, which is what makes a
+    /// tap sign first: "signedWith" (another certificate, or none), "containerVersion" (another format, or none),
+    /// "convertedBy" (another converter build, or none), each with ":other" or ":none". Empty for an entry that
+    /// starts at once, and for a signer that is none yet.
+    public static func differences(entry: LibraryEntry, signer: CurrentSigner, containerVersion: UInt32,
+                                   converterStamp: String?) -> [String] {
+        guard let fingerprint = signer.fingerprint else { return [] }
+        var differences: [String] = []
+        if entry.signedWith != fingerprint {
+            differences.append(entry.signedWith == nil ? "signedWith:none" : "signedWith:other")
+        }
+        if entry.containerVersion != containerVersion {
+            differences.append(entry.containerVersion == nil ? "containerVersion:none" : "containerVersion:other")
+        }
+        if entry.convertedBy != converterStamp {
+            differences.append(entry.convertedBy == nil ? "convertedBy:none" : "convertedBy:other")
+        }
+        return differences
+    }
+
+    /// The decision as one word for the update trace; never the entry's text.
+    public var traceName: String {
+        switch self {
+        case .start: "start"
+        case .signFirst: "signFirst"
+        case .openSigning: "openSigning"
+        case .waitForSigner: "waitForSigner"
+        case .explain(let reason): "explain-\(reason)"
+        }
+    }
+
     /// An app that cannot start says why before anything else, so it needs no certificate; a ready app, a
     /// NativeActivity app or one with Java code (ADR-0039 c5), starts once the current signer signed its native code
     /// in the containers' format `containerVersion`, which the converter writes now. Code of another format, or signed
@@ -57,9 +88,9 @@ public enum LaunchDecision: Equatable, Sendable {
         case .ready:
             if isUpdating {
                 self = .explain(.updating)
-            } else if let fingerprint = signer.fingerprint {
-                let current = entry.signedWith == fingerprint && entry.containerVersion == containerVersion
-                    && entry.convertedBy == converterStamp
+            } else if signer.fingerprint != nil {
+                let current = Self.differences(entry: entry, signer: signer, containerVersion: containerVersion,
+                                               converterStamp: converterStamp).isEmpty
                 self = current ? .start : .signFirst
             } else if signer == .pending {
                 self = .waitForSigner

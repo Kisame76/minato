@@ -34,15 +34,55 @@ extension Library {
     /// import. An entry that fails keeps its report and is reported; the others go on.
     public func recheckAll(starting: @Sendable (String) async -> Void = { _ in }) async -> RecheckSummary {
         var summary = RecheckSummary(checked: [], failures: [])
+        let all = ContinuousClock.now
         for id in entriesToRecheck() {
             await starting(id)
+            let started = ContinuousClock.now
+            let why = stampDifferences(of: id)
             do {
                 if try recheck(id: id) { summary.checked.append(id) }
+                traceRecheck(id, why: why, since: started, failure: nil)
             } catch {
                 summary.failures.append("\(id): \(error.localizedDescription)")
+                traceRecheck(id, why: why, since: started, failure: error)
             }
         }
+        trace("recheck-all checked=\(summary.checked.count) failed=\(summary.failures.count) "
+            + "seconds=\(UpdateTrace.seconds(ContinuousClock.now - all))")
         return summary
+    }
+
+    /// Which part of the recheck stamp the entry's report differs in (`UpdateTrace.stampDifferences`).
+    private func stampDifferences(of id: String) -> [String] {
+        guard updateTrace != nil, let checkStamp, let entry = entries.first(where: { $0.id == id }) else { return [] }
+        return UpdateTrace.stampDifferences(recorded: entry.report?.checkedBy, analysis: checkStamp,
+                                            publicLibraries: listDigests.publicLibraries,
+                                            exportTable: listDigests.exportTable)
+    }
+
+    /// One line of the update trace for a recheck that ended: why it ran, and what it did or why it failed. An entry
+    /// that fails keeps its old stamp, so its line comes again at every launch.
+    private func traceRecheck(_ id: String, why: [String], since started: ContinuousClock.Instant,
+                              failure: (any Error)?) {
+        guard updateTrace != nil else { return }
+        var line = "recheck app=\(UpdateTrace.tag(id)) why=\(why.isEmpty ? "none" : why.joined(separator: ","))"
+        if let failure {
+            line += " result=fail error=\(UpdateTrace.kind(of: failure))"
+        } else if let entry = entries.first(where: { $0.id == id }) {
+            let files = libraryFiles(of: id)
+            let bytes = files.reduce(0) {
+                $0 + ((try? FileManager.default.attributesOfItem(atPath: $1.path)[.size] as? NSNumber)?.intValue ?? 0)
+            }
+            let state = switch entry.state {
+            case .ready: "ready"
+            case .needsSplits: "needs-splits"
+            case .incompatible: "incompatible"
+            case .invalid: "invalid"
+            }
+            line += " result=ok state=\(state) libs=\(files.count) bytes=\(bytes) "
+                + "kept=\(entry.signedWith == nil ? 0 : 1)"
+        }
+        trace(line + " seconds=\(UpdateTrace.seconds(ContinuousClock.now - started))")
     }
 
     /// Checks the entry again as an import of its installed APKs would (ADR-0055 decision 5): the analyzer over the APK

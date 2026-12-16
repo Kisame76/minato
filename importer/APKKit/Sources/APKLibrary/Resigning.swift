@@ -51,12 +51,22 @@ extension Library {
     @discardableResult
     public func resign(id: String, fingerprint: String, with converter: some ContainerConverting) throws -> Int {
         let files = libraryFiles(of: id)
+        let started = ContinuousClock.now
+        var bytes = 0
+        var slowest = Duration.zero
         for elf in files {
+            let one = ContinuousClock.now
             do {
                 try converter.convert(elf, to: elf.appendingPathExtension("dylib"))
             } catch let refusal as ConversionRefused {
                 try refuse(id: id, RefusedLibrary(library: elf.lastPathComponent, reason: refusal.reason))
+                trace("resign app=\(UpdateTrace.tag(id)) result=refused libs=\(files.count)")
                 throw refusal
+            }
+            if updateTrace != nil {
+                let attributes = try? FileManager.default.attributesOfItem(atPath: elf.path)
+                bytes += (attributes?[.size] as? NSNumber)?.intValue ?? 0
+                slowest = max(slowest, ContinuousClock.now - one)
             }
         }
         try record(id: id) {
@@ -64,6 +74,8 @@ extension Library {
             $0.containerVersion = converter.containerVersion
             $0.convertedBy = converter.converterStamp
         }
+        trace("resign app=\(UpdateTrace.tag(id)) result=ok libs=\(files.count) bytes=\(bytes) "
+            + "slowest=\(UpdateTrace.seconds(slowest)) seconds=\(UpdateTrace.seconds(ContinuousClock.now - started))")
         return files.count
     }
 
@@ -74,7 +86,11 @@ extension Library {
     public func resignAll(fingerprint: String, with converter: some ContainerConverting,
                           starting: @Sendable (String) async -> Void = { _ in }) async -> ResignSummary {
         var summary = ResignSummary(entries: 0, files: 0, failures: [])
-        for id in entriesToResign(resignCandidates(), current: fingerprint) {
+        let started = ContinuousClock.now
+        let due = entriesToResign(resignCandidates(), current: fingerprint)
+        // The certificate changed (or an entry was never signed): the one trigger of a signing that no tap asked for.
+        trace("resign-all due=\(due.count) of=\(entries.count)")
+        for id in due {
             await starting(id)
             do {
                 summary.files += try resign(id: id, fingerprint: fingerprint, with: converter)
@@ -82,6 +98,10 @@ extension Library {
             } catch {
                 summary.failures.append("\(id): \(error.localizedDescription)")
             }
+        }
+        if !due.isEmpty {
+            trace("resign-all done apps=\(summary.entries) files=\(summary.files) failed=\(summary.failures.count) "
+                + "seconds=\(UpdateTrace.seconds(ContinuousClock.now - started))")
         }
         return summary
     }

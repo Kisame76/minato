@@ -321,6 +321,11 @@ extension Library {
         let originals = libraryFiles(of: id)
         guard originals.isEmpty, entry.state == .ready else { return originals.count }
         let version = paths.versionDirectory(for: entry)
+        let started = ContinuousClock.now
+        // An app with no originals in lib/ has them extracted and checked again at its tap: the trace says so.
+        defer {
+            trace("prepare app=\(UpdateTrace.tag(id)) seconds=\(UpdateTrace.seconds(ContinuousClock.now - started))")
+        }
         do {
             var archives: [String?: ZipArchive] = [:]
             for file in [entry.base].compactMap({ $0 }) + entry.splits {

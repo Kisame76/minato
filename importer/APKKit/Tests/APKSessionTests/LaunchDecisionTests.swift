@@ -101,6 +101,29 @@ struct LaunchDecisionTests {
         #expect(LaunchDecision(entry: try Entry.entry(state: .needsSplits), isUpdating: false, signer: .none, containerVersion: Self.current) == .explain(.needsSplits))
     }
 
+    /// The update trace says which part of an entry's record made a tap sign first, and an entry that starts has none.
+    @Test func namesWhatMadeATapSignFirst() throws {
+        func differences(_ entry: LibraryEntry, signer: CurrentSigner = .certificate(sha256: "aa")) -> [String] {
+            LaunchDecision.differences(entry: entry, signer: signer, containerVersion: Self.current,
+                                       converterStamp: "current")
+        }
+        let current = try Entry.entry(signedWith: "aa", convertedBy: "current")
+
+        #expect(differences(current).isEmpty)
+        #expect(differences(try Entry.entry(signedWith: "aa", convertedBy: "older")) == ["convertedBy:other"])
+        #expect(differences(try Entry.entry(signedWith: "aa", convertedBy: nil)) == ["convertedBy:none"])
+        #expect(differences(try Entry.entry(signedWith: "bb", convertedBy: "current")) == ["signedWith:other"])
+        #expect(differences(try Entry.entry(signedWith: nil, containerVersion: nil, convertedBy: nil))
+            == ["signedWith:none", "containerVersion:none", "convertedBy:none"])
+        #expect(differences(try Entry.entry(signedWith: "aa", containerVersion: Self.current - 1,
+                                            convertedBy: "current")) == ["containerVersion:other"])
+        #expect(differences(current, signer: .none).isEmpty)
+        // The decision follows the same differences.
+        #expect(LaunchDecision(entry: current, isUpdating: false, signer: .certificate(sha256: "aa"),
+                               containerVersion: Self.current, converterStamp: "current").traceName == "start")
+        #expect(LaunchDecision.explain(.updating).traceName == "explain-updating")
+    }
+
     @Test func namesTheAdHocSigner() {
         #expect(CurrentSigner.certificate(sha256: "aa").fingerprint == "aa")
         #expect(CurrentSigner.adHoc.fingerprint == "ad hoc")

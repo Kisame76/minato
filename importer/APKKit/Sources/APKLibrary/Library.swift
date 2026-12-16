@@ -71,6 +71,8 @@ public actor Library {
             ([$0] + [listDigests.publicLibraries, listDigests.exportTable].compactMap { $0 }).joined(separator: " ")
         }
     }
+    /// Where the library notes why an app is "Updating…" and how long each step takes; nil writes nothing.
+    var updateTrace: UpdateTrace?
     /// The free space of the volume a container's files are taken out on (iOS's figure for data the user asked for);
     /// a test gives its own.
     private let availableSpace: @Sendable (URL) throws -> UInt64
@@ -256,6 +258,26 @@ public actor Library {
     /// which `recheckAll` finds the entries another Minato checked (ADR-0055 decision 5).
     public func use(checkStamp stamp: String?) {
         checkStamp = stamp
+    }
+
+    /// Sets where the library notes why an app is "Updating…" (`UpdateTrace`); the app sets it in debug builds only.
+    public func use(updateTrace: UpdateTrace?) {
+        self.updateTrace = updateTrace
+    }
+
+    /// Writes one line of the update trace, when there is one.
+    public func trace(_ line: String) {
+        updateTrace?.write(line)
+    }
+
+    /// The launch's line of the update trace: this build's stamps and list digests (first eight characters), the
+    /// converter's stamp the app passes, how many apps there are and how many of them another Minato checked.
+    public func traceLaunch(conversion: String) {
+        guard let updateTrace else { return }
+        updateTrace.write("launch analysis=\(UpdateTrace.short(checkStamp)) "
+            + "public=\(UpdateTrace.short(listDigests.publicLibraries)) "
+            + "export=\(UpdateTrace.short(listDigests.exportTable)) "
+            + "conversion=\(UpdateTrace.short(conversion)) apps=\(entries.count) stale=\(entriesToRecheck().count)")
     }
 
     /// Sets the guest's public libraries, the content of its public.libraries.txt, so that the import checks the
