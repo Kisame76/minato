@@ -707,6 +707,7 @@ run_app() {
       | elf-self-parse-test | elf-self-parse-test-stored \
       | logdw-test \
       | module-walk-test \
+      | android-walk-test \
       | text-classifier-test | links-answers-test | services-b-test | services-c-test | accessibility-answers-test | bluetooth-gatt-test | services-e-test | activity-options-test | batch-g-test | media-browser-test | biometric-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       mask=yes

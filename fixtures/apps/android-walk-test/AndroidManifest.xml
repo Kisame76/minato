@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The android walk test (android-walk-test): its JNI library reads what an app's native code can learn of the
+     device without a file or a framework call (dl_iterate_phdr's module list, the system properties, the environment
+     and the auxiliary vector) and logs it by Android's own names where they are AOSP's, as counts per class for the
+     rest. The launcher activity is the framework's own android.app.Activity, so that `am start` starts the process
+     on Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.androidwalk" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="Android Walk Test" android:extractNativeLibs="true"
+      android:name="io.github.kisame76.minato.test.androidwalk.AndroidWalkApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
