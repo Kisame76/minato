@@ -1,6 +1,6 @@
 // Thread syscalls of the Linux syscall layer (M2 step 5c, ARCHITECTURE.md 4.5): clone for new
 // threads, as bionic's pthread_create uses it, and the thread IDs. Processes cannot be cloned: iOS
-// has no fork (F11).
+// has no fork (F11), and a process clone fails with EAGAIN, as on a device that can make no new process.
 #include "crash_report.h"
 #include "guest_context.h"
 #include "signals.h"
@@ -75,12 +75,13 @@ long sys_clone(const apkrt_syscall_frame &frame, std::uint64_t flags, std::uint6
                std::uint64_t tls, std::uint64_t child_tid) {
     auto start = context_at_syscall(frame);
     if ((flags & thread_flags) != thread_flags || (flags & clone_vfork) != 0) {
-        // iOS has no fork (F11).
+        // iOS has no fork (F11). Android never answers ENOSYS here: its seccomp filter lets every app call clone,
+        // and the kernel's answer when it can make no new process is EAGAIN, a failure programs handle.
         const std::string_view why = (flags & clone_vfork) != 0 ? "vfork"
                                      : (flags & clone_vm) != 0  ? "process with CLONE_VM"
                                                                 : "fork";
         report_refused(why, flags, start ? start->pc : 0, start ? start->x[30] : frame.x[30]);
-        return -linux_errno::enosys;
+        return -linux_errno::eagain;
     }
     if (!start) {
         report_refused("outside a syscall veneer", flags, 0, frame.x[30]);

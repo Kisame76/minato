@@ -54,7 +54,7 @@ constexpr std::uint64_t nr_exit = 93, nr_futex = 98, nr_set_tid_address = 96, nr
                         nr_mremap = 216;
 constexpr std::uint64_t mremap_maymove = 1;
 constexpr std::uint64_t futex_wait = 0, futex_wake = 1;
-constexpr long enosys = 38, eagain = 11;
+constexpr long eagain = 11;
 
 constexpr std::size_t stack_size = 256 * 1024;
 
@@ -235,18 +235,19 @@ TEST(a_threads_exit_unmaps_its_stack_only_after_an_mremap_that_has_looked) {
 }
 
 TEST(fork_and_vfork_are_refused) {
-    // iOS has no fork (F11); Linux never answers ENOSYS for clone, so programs see a clear failure. Each refusal
-    // names its case and flags in an own line ("W/apkrt:"), which the device readers keep.
+    // iOS has no fork (F11). A refusal answers EAGAIN, the kernel's answer when it can make no new process: Android
+    // never answers ENOSYS for clone, its seccomp filter lets every app call it. Each refusal names its case and
+    // flags in an own line ("W/apkrt:"), which the device readers keep.
     int ends[2];
     CHECK(::pipe(ends) == 0);
     const int saved = ::dup(STDERR_FILENO);
     ::dup2(ends[1], STDERR_FILENO);
     void *stack = map_stack();  // the probe pushes onto it before the syscall
-    CHECK(probe_clone(linux_sigchld, top_of(stack), nullptr, nullptr, nullptr, nullptr, nullptr) == -enosys);
+    CHECK(probe_clone(linux_sigchld, top_of(stack), nullptr, nullptr, nullptr, nullptr, nullptr) == -eagain);
     CHECK(probe_clone(clone_vm | clone_vfork | linux_sigchld, top_of(stack), nullptr, nullptr, nullptr, nullptr,
-                      nullptr) == -enosys);
+                      nullptr) == -eagain);
     CHECK(probe_clone(clone_vm | linux_sigchld, top_of(stack), nullptr, nullptr, nullptr, nullptr, nullptr) ==
-          -enosys);
+          -eagain);
     ::munmap(stack, stack_size);
     ::dup2(saved, STDERR_FILENO);
     ::close(saved);
