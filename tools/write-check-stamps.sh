@@ -18,9 +18,22 @@ out="${1:-$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/check-stamps.txt}
 conversion=(importer/converter/CMakeLists.txt importer/converter/capi importer/converter/include
   importer/converter/src runtime/include/APKRuntime/apkrt.h runtime/include/APKRuntime/container_format.h
   app/Sources/Signing/CodeSigning.swift)
-# The analyzer, the import's checks and the app's setup of them, and the converter's own check.
-analysis=(importer/APKKit/Package.swift importer/APKKit/Sources app/Sources/Signing
-  app/Sources/Library/LibraryModel.swift "${conversion[@]}")
+# The analyzer, the import's checks and the app's setup of them, and the converter's own check: the Swift targets that
+# make a report (APKKit <- APKFormats <- APKLibrary, with APKSigning) and, of the app, the setup and the signing.
+reporting=(APKKit APKFormats APKLibrary APKSigning)
+# The targets that make no report: APKSession and what only the app's session reads, the benchmark, the APK packer
+# and the command-line tools. tools/tests/check_stamps_imports_test.sh checks that no reporting target imports them.
+others=(APKSession APKBench APKPack apk-inspect bench-plan make-apk)
+# A target in neither list is a hole in the stamp, whichever way it should count: name it in one of them.
+for target in importer/APKKit/Sources/*/; do
+  name="$(basename "$target")"
+  case " ${reporting[*]} ${others[*]} " in
+    *" $name "*) ;;
+    *) echo "write-check-stamps: importer/APKKit/Sources/$name is in neither list (reporting or others)" >&2; exit 1 ;;
+  esac
+done
+analysis=(importer/APKKit/Package.swift app/Sources/Signing app/Sources/Library/LibraryModel.swift "${conversion[@]}")
+for name in "${reporting[@]}"; do analysis+=("importer/APKKit/Sources/$name"); done
 
 stamp() { python3 "$here/prepared-stamp.py" compute "$@"; }
 mkdir -p "$(dirname "$out")"

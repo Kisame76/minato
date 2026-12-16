@@ -151,6 +151,8 @@ if(APK_HOST_BUILD)
     COMMAND "${PROJECT_SOURCE_DIR}/tools/tests/converter_fixture_check_test.sh")
   # tools/write-check-stamps.sh on a made tree: which source changes move the analysis and conversion stamps.
   add_test(NAME tools.check_stamps COMMAND "${PROJECT_SOURCE_DIR}/tools/tests/check_stamps_test.sh")
+  # The real tree against the analysis stamp's lists: no reporting target imports or depends on one it leaves out.
+  add_test(NAME tools.check_stamps_imports COMMAND "${PROJECT_SOURCE_DIR}/tools/tests/check_stamps_imports_test.sh")
   # tools/docs-check.sh (the public texts' checks in one command) on a fake tree with stand-in checks.
   add_test(NAME tools.docs_check COMMAND "${PROJECT_SOURCE_DIR}/tools/tests/docs_check_test.sh")
   # tools/swift-sil-check.sh on a package of its own: a race only the SIL passes find is RED and named.
