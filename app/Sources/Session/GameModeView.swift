@@ -71,9 +71,10 @@ struct GameModeView: View {
             .statusBarHidden(!Self.showsStatusBar)
             .persistentSystemOverlays(.hidden)
             .defersSystemGestures(on: .all)
-            .confirmationDialog(session.entry.displayName, isPresented: menuShown, titleVisibility: .visible) {
-                // Not the cancel role: iOS leaves that button out of the dialog, and a tap beside it closes
-                // the menu anyway.
+            .alert(session.entry.displayName, isPresented: menuShown) {
+                // An alert, so that it is centred: a confirmation dialog is a popover from its source view since
+                // iOS 26, and the menu's gesture has none. Not the cancel role: an alert puts that button last,
+                // behind Quit, and a tap beside an alert does not close it, so Continue is a button like the others.
                 Button("Continue") { session.closeMenu() }
                 Button(session.showsFPS ? "Hide FPS" : "Show FPS") {
                     session.showFPS(!session.showsFPS)

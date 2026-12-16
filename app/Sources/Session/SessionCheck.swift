@@ -968,7 +968,9 @@ enum SessionCheck {
     /// The title of the alert on top of the window, if one is up.
     @MainActor
     private static func alertTitle() -> String? {
-        guard let alert = topmost() as? UIAlertController, alert.preferredStyle == .alert else { return nil }
+        // Not the menu's alert, which is still on top while it goes away after Quit.
+        guard let alert = topmost() as? UIAlertController, alert.preferredStyle == .alert,
+              !alert.isBeingDismissed else { return nil }
         return alert.title
     }
 
