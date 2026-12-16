@@ -509,7 +509,9 @@ const ImpliedStorage *implied_storage_of(std::string_view guest) {
 
 /// What stat answers for a directory above the app's storage mounts that no mount covers, such as /storage/emulated/0:
 /// the guest sees it as a directory, as Android does; one of the storage parents above with its own mode and owner,
-/// else (another synthesised parent) an APEX's folder's owner and mode, or android_owner's owner with 0771.
+/// else (another synthesised parent) an APEX's folder's owner and mode, or android_owner's owner with 0771, or with
+/// 0755 on a system partition (read_only), such as Android's empty folders /system/lib64 and /system_ext/lib64 (vfs.h),
+/// as fs_config gives a folder it does not list there (root's, 0755: libcutils/fs_config.cpp, android15-release).
 LinuxStat implied_directory_status(const std::string &guest) {
     LinuxStat dir{};
     dir.nlink = 2;
@@ -522,7 +524,7 @@ LinuxStat implied_directory_status(const std::string &guest) {
     }
     const Owner found = android_owner(guest);
     const Owner owner = by_type(found, S_IFDIR);
-    dir.mode = S_IFDIR | (found.typed ? owner.mode : mode_t{0771});
+    dir.mode = S_IFDIR | (found.typed ? owner.mode : read_only(guest) ? mode_t{0755} : mode_t{0771});
     dir.uid = owner.uid;
     dir.gid = owner.gid;
     return dir;
@@ -1329,6 +1331,15 @@ long openat_unnoted(int directory, std::uint64_t path, int flags, int mode) {
         }
         return number;
     }
+    // One of Android's empty folders (vfs.h is_empty_folder): it opens as a folder that lists only "." and ".."; with
+    // O_CREAT it is EEXIST (O_EXCL) or EISDIR, with a write mode EISDIR, as Linux's do_open and may_open answer a
+    // folder.
+    if (host.error == -linux_errno::enoent && vfs::is_empty_folder(host.guest)) {
+        if ((flags & linux_open::create) != 0) {
+            return (flags & linux_open::exclusive) != 0 ? -linux_errno::eexist : -linux_errno::eisdir;
+        }
+        return proc::open_empty_folder(host.guest, flags);
+    }
     if (host.error != 0) return host.error;
     // A file that is there needs write permission to be written or truncated (O_PATH only names it), and on a read-only
     // partition answers EROFS first, a folder EISDIR first, the host's; one that is not there needs its folder to be
@@ -1436,13 +1447,14 @@ long faccessat_unnoted(int directory, std::uint64_t path, int mode, int flags) {
         // A virtual parent directory of the app's storage (e.g. /storage/emulated/0): without this exists() is false
         // and a path walk or canonicalization (realpath) stops before reaching the storage below. The storage parents
         // answer each mode as an app uid sees them on Android: F_OK and X_OK pass, W_OK is refused
-        // everywhere, R_OK only on some; other synthesised parents keep the earlier "everything passes".
+        // everywhere, R_OK only on some; other synthesised parents keep the earlier "everything passes", but for
+        // W_OK on a system partition (Android's empty folders, vfs.h), which is EROFS first (sb_permission).
         if (host.error == -linux_errno::enoent && vfs::is_implied_directory(host.guest)) {
             if (const ImpliedStorage *storage = implied_storage_of(host.guest)) {
                 const int granted = X_OK | (storage->readable ? R_OK : 0);  // W_OK never, X_OK and F_OK always
                 return (mode & 07 & ~granted) == 0 ? 0 : -storage->deny_errno;
             }
-            return 0;
+            return (mode & 02) != 0 && read_only(host.guest) ? -linux_errno::erofs : 0;
         }
         return host.error;
     }

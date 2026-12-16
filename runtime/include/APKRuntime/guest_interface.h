@@ -103,6 +103,11 @@ struct apkrt_loader {
     /// its link_map list (the program, linker64, then the libraries in load order), as linker64 keeps it for debuggers
     /// and for code that walks the list. r_brk is ld-android.so's rtld_db_dlactivity, which the runtime does not call.
     void *debug;
+    /// linker64's answer to android_get_LD_LIBRARY_PATH (do_android_get_LD_LIBRARY_PATH): the default library paths of
+    /// the program's namespace, separated by colons, which libcore makes java.library.path when there is no
+    /// LD_LIBRARY_PATH. The runtime writes it before the program's libraries run; null from an older runtime, where
+    /// ld-android.so answers "".
+    const char *default_library_path;
 };
 #define APKRT_LOADER "apkrt_loader"
 #define APKRT_WALK_IN_CALLBACK 0  // the callback of object walk_at has not returned (yet)

@@ -33,13 +33,6 @@ if [[ -z "$names" || "$names" == null ]]; then
   echo "split-walk-check: $expected names no splits" >&2
   exit 1
 fi
-# known gap: the system's part of the library path. Android 15 lists /system/lib64 and /system_ext/lib64 there, the
-# folders of the linker's default namespace (java.library.path), which DexPathList keeps only as folders that exist;
-# the runtime gives neither the property nor the folders yet. These lines (of the folder lines, only these two
-# folders') are left out of both logs (java_app_run.py --gap) until both are in; the app still logs them.
-known_gap=("system library path: " "java.library.path: " "folder /system/lib64: " "folder /system_ext/lib64: ")
-gaps=()
-for line in "${known_gap[@]}"; do gaps+=(--gap "$line"); done
 splits=()
 IFS=', ' read -r -a chosen <<<"$names"
 for name in "${chosen[@]}"; do
@@ -50,7 +43,7 @@ for name in "${chosen[@]}"; do
   fi
   splits+=(--split "$file")
 done
-python3 framework/tests/java_app_run.py "${gaps[@]}" "${splits[@]}" "$app" "$package" "$package.SplitWalkApplication" \
+python3 framework/tests/java_app_run.py "${splits[@]}" "$app" "$package" "$package.SplitWalkApplication" \
   build/art build/bionic/lib build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
   "$NATIVE/importer/converter/apk-convert" "$NATIVE/runtime/apk-run" "build/$app-check" \
   build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \

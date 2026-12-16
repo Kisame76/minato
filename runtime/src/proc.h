@@ -87,6 +87,11 @@ void remap(std::uint64_t from, std::uint64_t old_length, std::uint64_t to, std::
 /// tracing_on 0 at boot); the folder /sys/kernel/tracing opens only with O_PATH (an app has search, no read).
 std::optional<long> open(std::string_view path, int linux_flags);
 
+/// The guest's new descriptor of one of Android's empty folders (vfs.h is_empty_folder) at `path`, a guest path in
+/// normal form: it lists "." and ".." as a folder of /proc does (listed_entries), and fstat answers what stat answers
+/// for the path (descriptors.h implied_directory); EISDIR for an open with a write mode.
+long open_empty_folder(std::string path, int linux_flags);
+
 /// An entry of a folder of /proc that the runtime lists itself, as getdents64 gives it: name, DT_* type and inode.
 struct ListedEntry {
     std::string name;

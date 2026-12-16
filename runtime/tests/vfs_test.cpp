@@ -263,6 +263,40 @@ TEST(a_missing_library_is_offered_to_the_hook_before_the_lookup) {
     ::rmdir(dir.c_str());
 }
 
+TEST(androids_empty_folders_are_there_where_no_host_folder_is) {
+    // java.library.path's folders, /system/lib64 and /system_ext/lib64: below a mount whose host folder has no entry
+    // there, nothing lies at or below them but deeper mounts, as below a mount whose host path is not there, and they
+    // count as folders (is_implied_directory), /system_ext with them. A host folder that is there wins.
+    apkrt::vfs::reset();
+    const std::string dir = temp_dir();
+    CHECK(!dir.empty());
+    const std::string system = dir + "/system", lib64 = dir + "/system/lib64";
+    CHECK(::mkdir(system.c_str(), 0755) == 0);
+    apkrt::vfs::mount("/system", system);
+    CHECK(apkrt::vfs::is_empty_folder("/system/lib64") && apkrt::vfs::is_empty_folder("/system_ext/lib64"));
+    CHECK(!apkrt::vfs::is_empty_folder("/system") && !apkrt::vfs::is_empty_folder("/system/lib64/libfoo.so"));
+    CHECK(!apkrt::vfs::locate("/system/lib64"));
+    CHECK(!apkrt::vfs::locate("/system/lib64/libfoo.txt"));
+    CHECK(apkrt::vfs::locate("/system/etc").has_value());  // the rest of the mount as before
+    CHECK(apkrt::vfs::is_implied_directory("/system/lib64"));
+    CHECK(!apkrt::vfs::locate("/system_ext/lib64"));
+    CHECK(apkrt::vfs::is_implied_directory("/system_ext/lib64") && apkrt::vfs::is_implied_directory("/system_ext"));
+    CHECK(!apkrt::vfs::is_implied_directory("/system_ext/lib64/libfoo.so"));
+    CHECK(!apkrt::vfs::is_implied_directory("/system_ext/lib"));
+    // A mount below the folder is found: a library file the missing-library hook mounts.
+    apkrt::vfs::mount("/system/lib64/libfoo.so", "/dev/null");
+    const auto file = apkrt::vfs::locate("/system/lib64/libfoo.so");
+    CHECK(file && file->folder == AT_FDCWD && file->path == "/dev/null");
+    CHECK(::mkdir(lib64.c_str(), 0755) == 0);
+    const auto folder = apkrt::vfs::locate("/system/lib64");
+    CHECK(folder && folder->folder >= 0 && folder->path == "lib64");
+    CHECK(apkrt::vfs::locate("/system/lib64/libfoo.txt").has_value());
+    apkrt::vfs::reset();
+    ::rmdir(lib64.c_str());
+    ::rmdir(system.c_str());
+    ::rmdir(dir.c_str());
+}
+
 // The app makes its library folders, and so sweeps, before it sets MINATO_LOADER_LOG: the sweep keeps its counts and
 // the program's start (load_program) writes its line, once, and nothing when no sweep ran. Before the next test, whose
 // sweep runs in this process too.

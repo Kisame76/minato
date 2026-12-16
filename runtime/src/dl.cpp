@@ -81,6 +81,13 @@ constexpr char linker_file[] = "/apex/com.android.runtime/bin/linker64";
 constexpr std::string_view default_library_paths[] = {"/system/lib64", "/system_ext/lib64", "/odm/lib64",
                                                       "/vendor/lib64", "/product/lib64"};
 
+// The same for a program of the system's bin folders, app_process64 among them: the default namespace of the
+// [system] section, which an app on Android 15's emulator sees as java.library.path.
+constexpr std::string_view system_default_library_paths[] = {"/system/lib64", "/system_ext/lib64"};
+
+// The folders whose programs linkerconfig runs in the [system] section.
+constexpr std::string_view system_section_programs[] = {"/system/bin/", "/system/xbin/", "/system_ext/bin/"};
+
 // The libraries that linkerconfig's [system] section links from the default namespace, that of a program
 // outside the APEXes, to com_android_art and com_android_i18n (/linkerconfig/ld.config.txt on Android 15). They
 // resolve in ART's folder, after the default directories. ICU's libraries live with ART's there, in
@@ -194,6 +201,8 @@ struct State {
     GuestRDebug *debug = nullptr;
     GuestLinkMap links[max_objects] = {};
     GuestLinkMap *debug_tail = nullptr;
+    // The default namespace's default folders, joined with colons: ld-android.so's android_get_LD_LIBRARY_PATH.
+    std::string default_library_path;
     std::size_t listed = 0;
     int argc = 0;
     char **argv = nullptr;
@@ -223,15 +232,30 @@ std::string_view base_name(std::string_view path) {
     return slash == std::string_view::npos ? path : path.substr(slash + 1);
 }
 
+/// Folders separated by colons, as linker64 joins them for its messages.
+std::string joined(const std::vector<std::string> &folders) {
+    std::string text;
+    for (const auto &folder : folders) text += (text.empty() ? "" : ":") + folder;
+    return text;
+}
+
 /// The namespaces at the start (ADR-0040 decision 2), as linkerconfig's [system] section has them for a program
 /// outside the APEXes on Android 15: default with LD_LIBRARY_PATH and the system's folders, linked to
 /// com_android_art for linked_to_art's sonames; com_android_art and com_android_conscrypt isolated, each with its
-/// APEX's lib64, linked to default for what their libraries need of the system's.
-void make_namespaces(State &state) {
+/// APEX's lib64, linked to default for what their libraries need of the system's. The default namespace's folders are
+/// the [system] section's for a program in the system's bin folders (`program`, its guest path), else [unrestricted]'s.
+void make_namespaces(State &state, std::string_view program) {
     state.namespaces.clear();
     state.anonymous = nullptr;
     auto &system = state.namespaces.emplace_back(Namespace{.name = "default", .ld_library_paths = state.library_path});
-    for (const auto folder : default_library_paths) system.default_library_paths.emplace_back(folder);
+    const bool system_section = std::ranges::any_of(
+        system_section_programs, [&](std::string_view folder) { return program.starts_with(folder); });
+    if (system_section) {
+        for (const auto folder : system_default_library_paths) system.default_library_paths.emplace_back(folder);
+    } else {
+        for (const auto folder : default_library_paths) system.default_library_paths.emplace_back(folder);
+    }
+    state.default_library_path = joined(system.default_library_paths);
     auto &art = state.namespaces.emplace_back(Namespace{.name = "com_android_art", .isolated = true,
                                                         .default_library_paths = {std::string(art_libraries)}});
     auto &conscrypt = state.namespaces.emplace_back(Namespace{
@@ -372,13 +396,6 @@ void warn(std::string_view text) {
     log_line('W', text);
     const auto line = std::format("WARNING: linker: {}\n", text);
     static_cast<void>(::write(STDERR_FILENO, line.data(), line.size()));
-}
-
-/// Folders separated by colons, as linker64 joins them for its messages.
-std::string joined(const std::vector<std::string> &folders) {
-    std::string text;
-    for (const auto &folder : folders) text += (text.empty() ? "" : ":") + folder;
-    return text;
 }
 
 /// The library file at the guest path `path` (in normal form), if a library directory holds it.
@@ -1727,7 +1744,7 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
         log_library_folders_sweep();
         state.library_path = library_path(state, envp);
         linker::watch_resolves(envp);
-        make_namespaces(state);
+        make_namespaces(state, path);
 
         auto &program = state.libraries.emplace_back();
         program.object = Object{.name = container.stem().string(), .image = image,
@@ -1791,6 +1808,9 @@ void load_program(const std::filesystem::path &container, const loader::Image &i
                 }
                 if (symbol->size >= offsetof(apkrt_loader, debug) + sizeof loader.debug) {
                     state.debug = static_cast<GuestRDebug *>(loader.debug);
+                }
+                if (symbol->size >= offsetof(apkrt_loader, default_library_path) + sizeof loader.default_library_path) {
+                    loader.default_library_path = state.default_library_path.c_str();
                 }
             }
         }

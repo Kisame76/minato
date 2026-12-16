@@ -1125,9 +1125,10 @@ std::uint64_t listed_inode(std::string_view name) {
 
 /// The guest's new descriptor of a folder of /proc the runtime lists, `listed` ("." and ".." first) or what `later`
 /// gives at the first read, named `name`; EISDIR for an open with a write mode, as Linux's may_open gives a folder.
-/// The host descriptor is /dev/null's, which only carries the description.
+/// The host descriptor is /dev/null's, which only carries the description. `implied_directory`: fstat answers for it
+/// as stat does for a folder no mount holds (descriptors.h), set before the guest can reach the descriptor.
 long open_listed(std::vector<ListedEntry> listed, std::string name, int linux_flags,
-                 ListedDirectory::Lister later = {}) {
+                 ListedDirectory::Lister later = {}, bool implied_directory = false) {
     constexpr int access_mode = 03, nonblock = 04000, cloexec = 02000000;
     if ((linux_flags & access_mode) != 0) return -sys::linux_errno::eisdir;
     const int host = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
@@ -1135,6 +1136,7 @@ long open_listed(std::vector<ListedEntry> listed, std::string name, int linux_fl
     auto description =
         std::make_shared<ListedDirectory>(host, (linux_flags & nonblock) != 0, std::move(listed), std::move(later));
     description->written_path = std::move(name);
+    description->implied_directory = implied_directory;
     return descriptors::add(std::move(description), (linux_flags & cloexec) != 0);
 }
 
@@ -1387,6 +1389,12 @@ void remap(std::uint64_t from, std::uint64_t old_length, std::uint64_t to, std::
     forget(current, from, from + old_length);
     forget(current, to, to + new_length);
     for (auto &part : moved) insert(current, std::move(part));
+}
+
+long open_empty_folder(std::string path, int linux_flags) {
+    constexpr unsigned char dt_dir = 4;
+    std::vector<ListedEntry> dots{{".", dt_dir, listed_inode(path)}, {"..", dt_dir, listed_inode("..")}};
+    return open_listed(std::move(dots), std::move(path), linux_flags, {}, true);
 }
 
 std::optional<long> open(std::string_view path, int linux_flags) {

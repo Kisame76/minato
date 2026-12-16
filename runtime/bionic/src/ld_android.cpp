@@ -54,6 +54,7 @@ __attribute__((visibility("default"))) apkrt_loader apkrt_loader = {
     .walk_at = 0,
     .walk_state = APKRT_WALK_ALL,
     .debug = &_r_debug,
+    .default_library_path = nullptr,
 };
 
 namespace {
@@ -330,8 +331,17 @@ int __loader_dl_iterate_phdr(int (*callback)(dl_phdr_info* info, size_t size, vo
   return 0;
 }
 
+// As linker64's do_android_get_LD_LIBRARY_PATH: the default library paths of the program's namespace, joined with
+// colons, which the runtime wrote into apkrt_loader.default_library_path ("" from an older runtime). linker64 ends the
+// process when they do not fit; libcore's buffer is PATH_MAX, so this one does too, without linker64's message.
 void __loader_android_get_LD_LIBRARY_PATH(char* buffer, size_t buffer_size) {
-  if (buffer_size > 0) buffer[0] = '\0';
+  const char* paths = apkrt_loader.default_library_path != nullptr ? apkrt_loader.default_library_path : "";
+  if (buffer_size == 0) {
+    if (paths[0] != '\0') __builtin_trap();
+    return;
+  }
+  buffer[0] = '\0';
+  if (!append(buffer, buffer_size, paths)) __builtin_trap();
 }
 
 void __loader_android_update_LD_LIBRARY_PATH(const char*) {}

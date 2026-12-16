@@ -54,8 +54,17 @@ std::optional<std::string> host_path(std::string_view guest);
 /// directory even though no mount covers it: the parent directories of the app's storage mounts and links, such as
 /// /storage/emulated/0 and /storage/self (over the link /storage/self/primary), which Android has as real
 /// directories. stat/lstat synthesise a directory for such a path (sys_files.cpp), so a path walk and canonicalization
-/// reach the storage below.
+/// reach the storage below. One of Android's empty folders (is_empty_folder) and its parents count as well.
 bool is_implied_directory(std::string_view guest);
+
+/// Whether `guest` (in normal form) is one of the folders of Android 15 that the guest sees as empty folders where no
+/// host folder lies: the default namespace's library folders /system/lib64 and /system_ext/lib64, which linker64 gives
+/// libcore as java.library.path and which DexPathList keeps only as folders that exist [verified: split-walk-test on
+/// the emulator, 2026-12-15]. Unless the mount that covers such a folder has a host entry at its path, locate() finds
+/// nothing at or below it but deeper mounts, as below a mount whose host path is not there; stat then synthesises the
+/// folder (is_implied_directory), and an open lists only "." and ".." (sys_files.cpp). The libraries Android keeps
+/// there are the library directories' files, which the missing-library hook mounts by their paths.
+bool is_empty_folder(std::string_view guest);
 
 /// A fresh descriptor (a dup, taken under the mount lock) of some directory mount strictly below `guest`, for a statfs
 /// of such a parent directory (its file system is the one the storage below it lives on); nullopt when none below it
@@ -75,7 +84,8 @@ struct Location {
     bool below_a_file = false;
 };
 
-/// The Location of a guest path in normal form; nullopt when no mount covers it or its host folder is not there.
+/// The Location of a guest path in normal form; nullopt when no mount covers it or its host folder is not there, or
+/// when it lies at or below one of Android's empty folders (is_empty_folder) that its mount's host folder lacks.
 std::optional<Location> locate(std::string_view guest);
 
 /// The guest path of a host path below a mount, the reverse of host_path, or nullopt.

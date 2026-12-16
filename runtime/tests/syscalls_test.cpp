@@ -1885,6 +1885,45 @@ TEST(directories_list_their_entries) {
     call(nr_close, {unsigned_of(fd)});
 }
 
+// java.library.path's folders on Android 15 (vfs.h is_empty_folder), which DexPathList keeps only when stat finds
+// folders: /system's host folder has no lib64, as the guest system in the app's bundle has none, and nothing mounts
+// /system_ext. Each is root's with fs_config's 0755 on a read-only partition and lists only "." and "..".
+TEST(androids_empty_library_folders_are_folders_that_list_nothing) {
+    constexpr std::int64_t erofs = 30;
+    constexpr std::uint64_t r_ok_x_ok = 5, w_ok = 2;
+    const System system;
+    for (const char *folder : {"/system/lib64", "/system_ext/lib64"}) {
+        LinuxStat status{};
+        CHECK(call(nr_newfstatat, {at_fdcwd, address(folder), address(&status), 0}) == 0);
+        CHECK(status.mode == 040755 && status.uid == 0 && status.gid == 0);
+        CHECK(call(nr_faccessat, {at_fdcwd, address(folder), r_ok_x_ok}) == 0);
+        CHECK(call(nr_faccessat, {at_fdcwd, address(folder), w_ok}) == -erofs);
+        const auto fd = open_guest(at_fdcwd, folder, o_rdonly | o_directory | o_cloexec);
+        CHECK(fd >= 0);
+        alignas(8) char buffer[4096];
+        const auto size = call(nr_getdents64, {unsigned_of(fd), address(buffer), sizeof buffer});
+        std::set<std::string> names;
+        for (const auto &entry : entries_of(buffer, size)) names.insert(entry.name);
+        CHECK((names == std::set<std::string>{".", ".."}));
+        CHECK(call(nr_getdents64, {unsigned_of(fd), address(buffer), sizeof buffer}) == 0);  // the end
+        LinuxStat opened{};
+        CHECK(call(nr_fstat, {unsigned_of(fd), address(&opened)}) == 0 && opened.mode == 040755);
+        call(nr_close, {unsigned_of(fd)});
+        CHECK(open_guest(at_fdcwd, folder, o_wronly) == -eisdir);
+        CHECK(open_guest(at_fdcwd, folder, o_rdonly | o_creat, 0644) == -eisdir);
+        CHECK(open_guest(at_fdcwd, folder, o_rdonly | o_creat | o_excl, 0644) == -eexist);
+        CHECK(open_guest(at_fdcwd, (std::string(folder) + "/libnone.so").c_str(), o_rdonly) == -enoent);
+    }
+    LinuxStat parent{};
+    CHECK(call(nr_newfstatat, {at_fdcwd, address("/system_ext"), address(&parent), 0}) == 0);
+    CHECK(parent.mode == 040755);
+    // A host folder at the path wins: the mount's own files there, as before.
+    CHECK(::mkdir((system.host + "/system/lib64").c_str(), 0700) == 0);
+    LinuxStat host{};
+    CHECK(call(nr_newfstatat, {at_fdcwd, address("/system/lib64"), address(&host), 0}) == 0);
+    CHECK((host.mode & 07777) == 0700);
+}
+
 TEST(unlink_rmdir_and_rename_answer_like_linux) {
     Scratch scratch;
     call(nr_close, {unsigned_of(open_guest(at_fdcwd, "one", o_creat | o_wronly, 0600))});

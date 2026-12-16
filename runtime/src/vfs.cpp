@@ -121,6 +121,25 @@ const Mount *deepest(std::string_view guest) {
     return best;
 }
 
+/// Android 15's folders that the guest sees as empty folders where no host folder lies (is_empty_folder), absolute and
+/// normal: the default namespace's library folders of app_process64, dl.cpp's system_default_library_paths.
+constexpr std::string_view empty_folders[] = {"/system/lib64", "/system_ext/lib64"};
+
+/// Whether `guest` lies at or below one of the empty folders that lies below the mount `best` and that `best`'s open
+/// host folder has no entry for: nothing is there then but deeper mounts, as below a mount whose host path is not
+/// there. With mutex held.
+bool in_absent_empty_folder(const Mount &best, std::string_view guest) {
+    for (const std::string_view folder : empty_folders) {
+        if (folder.size() <= best.guest.size() || !covers(folder, guest)) continue;
+        std::string_view rest = best.guest == "/" ? folder : folder.substr(best.guest.size());
+        while (rest.starts_with('/')) rest.remove_prefix(1);
+        struct stat status;
+        const std::string path(rest);
+        if (::fstatat(best.folder, path.c_str(), &status, AT_SYMLINK_NOFOLLOW | AT_RESOLVE_BENEATH) != 0) return true;
+    }
+    return false;
+}
+
 /// Gives the missing-library hook its turn at `guest`, a path in normal form, before a lookup: a ".so" path with no
 /// mount at it and no host file where a mount covers it (set_missing_library_hook). Called without the lock.
 void offer_missing_library(std::string_view guest) {
@@ -323,7 +342,7 @@ std::optional<Location> locate(std::string_view guest) {
         if (!rest.empty()) return Location{.below_a_file = true};
         return Location{AT_FDCWD, best->host};
     }
-    if (best->folder < 0) return std::nullopt;
+    if (best->folder < 0 || in_absent_empty_folder(*best, guest)) return std::nullopt;
     return Location{best->folder, rest.empty() ? std::string(".") : std::string(rest)};
 }
 
@@ -336,6 +355,17 @@ bool is_implied_directory(std::string_view guest) {
     // /storage/self/primary, which leads to /storage/emulated/0).
     for (const auto &link : links()) {
         if (link.guest.size() > guest.size() && covers(guest, link.guest)) return true;
+    }
+    // Android's empty folders themselves, and their parents (/system_ext, which no mount covers).
+    for (const std::string_view folder : empty_folders) {
+        if (covers(guest, folder)) return true;
+    }
+    return false;
+}
+
+bool is_empty_folder(std::string_view guest) {
+    for (const std::string_view folder : empty_folders) {
+        if (folder == guest) return true;
     }
     return false;
 }
