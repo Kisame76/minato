@@ -1,6 +1,7 @@
 // Thread syscalls of the Linux syscall layer (M2 step 5c, ARCHITECTURE.md 4.5): clone for new
 // threads, as bionic's pthread_create uses it, and the thread IDs. Processes cannot be cloned: iOS
 // has no fork (F11).
+#include "crash_report.h"
 #include "guest_context.h"
 #include "signals.h"
 #include "syscalls.h"
@@ -10,6 +11,8 @@
 
 #include <pthread.h>
 #include <unistd.h>
+
+#include <string_view>
 
 namespace apkrt::sys {
 namespace {
@@ -32,17 +35,55 @@ void *start_child(void *argument) {
     return nullptr;
 }
 
+void put(char *out, std::size_t cap, std::size_t &at, std::string_view text) {
+    for (const char c : text)
+        if (at < cap) out[at++] = c;
+}
+
+void put_hex(char *out, std::size_t cap, std::size_t &at, std::uint64_t value) {
+    char digits[16];
+    int count = 0;
+    do {
+        digits[count++] = "0123456789abcdef"[value & 0xf];
+        value >>= 4;
+    } while (value != 0);
+    while (count > 0) put(out, cap, at, std::string_view(&digits[--count], 1));
+}
+
+/// A refused clone as an own line the device readers keep (the "W/apkrt:" tag form): which case, the flags, and
+/// where the guest asked (the instruction after its svc and its lr, each "app library N+0x..", never an app
+/// library's name: crash::format_frame), so that one start tells a process from a call outside our veneers.
+void report_refused(std::string_view why, std::uint64_t flags, std::uint64_t pc, std::uint64_t lr) {
+    char line[256];
+    constexpr std::size_t cap = sizeof line - 1;  // room for the newline
+    std::size_t at = 0;
+    put(line, cap, at, "W/apkrt: clone refused (");
+    put(line, cap, at, why);
+    put(line, cap, at, ") flags 0x");
+    put_hex(line, cap, at, flags);
+    put(line, cap, at, " at ");
+    crash::format_frame(line, cap, at, pc, crash::resolve_registered(pc, nullptr));
+    put(line, cap, at, " lr ");
+    crash::format_frame(line, cap, at, lr, crash::resolve_registered(lr, nullptr));
+    line[at++] = '\n';
+    static_cast<void>(::write(STDERR_FILENO, line, at));
+}
+
 }  // namespace
 
 long sys_clone(const apkrt_syscall_frame &frame, std::uint64_t flags, std::uint64_t stack, std::uint64_t parent_tid,
                std::uint64_t tls, std::uint64_t child_tid) {
+    auto start = context_at_syscall(frame);
     if ((flags & thread_flags) != thread_flags || (flags & clone_vfork) != 0) {
-        report("apkrt: clone for a new process (fork, vfork) is not possible on iOS\n");
+        // iOS has no fork (F11).
+        const std::string_view why = (flags & clone_vfork) != 0 ? "vfork"
+                                     : (flags & clone_vm) != 0  ? "process with CLONE_VM"
+                                                                : "fork";
+        report_refused(why, flags, start ? start->pc : 0, start ? start->x[30] : frame.x[30]);
         return -linux_errno::enosys;
     }
-    auto start = context_at_syscall(frame);
     if (!start) {
-        report("apkrt: clone from outside a syscall veneer\n");
+        report_refused("outside a syscall veneer", flags, 0, frame.x[30]);
         return -linux_errno::enosys;
     }
     start->x[0] = 0;  // the child's result

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <set>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -234,12 +235,30 @@ TEST(a_threads_exit_unmaps_its_stack_only_after_an_mremap_that_has_looked) {
 }
 
 TEST(fork_and_vfork_are_refused) {
-    // iOS has no fork (F11); Linux never answers ENOSYS for clone, so programs see a clear failure.
+    // iOS has no fork (F11); Linux never answers ENOSYS for clone, so programs see a clear failure. Each refusal
+    // names its case and flags in an own line ("W/apkrt:"), which the device readers keep.
+    int ends[2];
+    CHECK(::pipe(ends) == 0);
+    const int saved = ::dup(STDERR_FILENO);
+    ::dup2(ends[1], STDERR_FILENO);
     void *stack = map_stack();  // the probe pushes onto it before the syscall
     CHECK(probe_clone(linux_sigchld, top_of(stack), nullptr, nullptr, nullptr, nullptr, nullptr) == -enosys);
     CHECK(probe_clone(clone_vm | clone_vfork | linux_sigchld, top_of(stack), nullptr, nullptr, nullptr, nullptr,
                       nullptr) == -enosys);
+    CHECK(probe_clone(clone_vm | linux_sigchld, top_of(stack), nullptr, nullptr, nullptr, nullptr, nullptr) ==
+          -enosys);
     ::munmap(stack, stack_size);
+    ::dup2(saved, STDERR_FILENO);
+    ::close(saved);
+    ::close(ends[1]);
+    std::string seen;
+    char chunk[512];
+    for (ssize_t got; (got = ::read(ends[0], chunk, sizeof chunk)) > 0;)
+        seen.append(chunk, static_cast<std::size_t>(got));
+    ::close(ends[0]);
+    CHECK(seen.find("W/apkrt: clone refused (fork) flags 0x11 at ") != std::string::npos);
+    CHECK(seen.find("W/apkrt: clone refused (vfork) flags 0x4111 at ") != std::string::npos);
+    CHECK(seen.find("W/apkrt: clone refused (process with CLONE_VM) flags 0x111 at ") != std::string::npos);
 }
 
 TEST(futex_wake_reports_how_many_waited) {
