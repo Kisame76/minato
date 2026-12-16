@@ -27,11 +27,13 @@ libfault-site-x18.S), so the process ends with SIGSEGV at 0x1087b in libfault-si
     lib-file open <n> read <calls>/<bytes> map <n> apk open <n> read <calls>/<bytes> map <n> recent <shown>/<upto>[
     after <n>][ handler <n>]: <events>", phdr-walk from ld-android.so's dl_iterate_phdr. libfault-site.so's two words on
     x18 are islands, so x18 is at least 1 and branch-words at least 2. recent shows the thread's last syscalls before
-    the fault, at most 32, each "<number>[@<class>]=<result>"; " handler <n>" only where the app's own handler had the
-    fault ("chained", "abort", "twice", "crash"): its calls, at least 1 (its line), which the history leaves out, so no
-    mode has " after <n>". "history" first opens /proc/self/maps, a /dev file that is not there, the library's own file
-    (a copy at /data/local/tmp/lib-copy) and an APK it makes: its last 17 events are those calls with their classes,
-    lib-file "open 1 read 1/64 map 1" and apk "open 1 read 1/16 map 1"; the other modes open neither.
+    the fault, one slot for a run of the same call, each "<number>[@<class>]=<result>[*<calls>]"; <shown> counts the
+    calls of the slots shown, all <upto> of them unless the line holds 255 slots or is full (8 KiB, the newest kept).
+    " handler <n>" only where the app's own handler had the fault ("chained", "abort", "twice", "crash"): its calls,
+    at least 1 (its line), which the history leaves out, so no mode has " after <n>". "history" first opens
+    /proc/self/maps, a /dev file that is not there, the library's own file (a copy at /data/local/tmp/lib-copy) and
+    an APK it makes: its last 17 events are those calls with their classes, lib-file "open 1 read 1/64 map 1" and apk
+    "open 1 read 1/16 map 1"; the other modes open neither.
   - Without it (the fixture harness): no fault-site line and no fault-history line.
   - Both: the exit report records "signal: 11 (Segmentation fault)" and "fault: 0x1087b" (ADR-0032 decision 8).
   - "exception", with the flag: a C++ exception thrown in libfault-site-throw.so and caught in libfault-site.so ends
@@ -85,7 +87,11 @@ HISTORY = re.compile(r"^E/apkrt: fault-history lib (\S+) sites (-|x18 (\d+) tp (
                      r"branch-words (\d+|unknown))( phdr-walk (\d+)(?: (?:in|all|stopped) (\d+)/(\d+)(?: .+?)?)?)? "
                      r"lib-file open (\d+) read (\d+)/(\d+) map (\d+) apk open (\d+) "
                      r"read (\d+)/(\d+) map (\d+) recent (?:-|(\d+)/(\d+)(?: after (\d+))?(?: handler (\d+))?:(.*))$")
-EVENT = re.compile(r"^\d+(?:@[A-Za-z0-9/_.?+-]+)?=(?:e\d+|\d+|0x[0-9a-f]+)$")
+EVENT = re.compile(r"^\d+(?:@[A-Za-z0-9/_.?+-]+)?=(?:e\d+|\d+|0x[0-9a-f]+)(?:\*([2-9]|[1-9]\d+))?$")
+# The line shows the ring's newest 255 slots at most, and when its 8 KiB buffer has no room for the next slot (the
+# head's 96 bytes and a slot's 160 kept), it stops there: then <shown> may be less than <upto>.
+SLOTS_SHOWN = 255
+LINE_FULL = 8192 - 96 - 160
 # "history"'s calls (libfault-site.c fault_site_touch_files), the last of the thread's before its fault: /proc/self/maps
 # opened, read and closed, a /dev file that is not there, the library's own file opened (through a copy's path: form
 # "other", not the name the guest sees for it), read, mapped, unmapped and closed, the APK opened, written, read at an
@@ -114,17 +120,19 @@ def history_problems(mode, line):
         problems.append(f"phdr-walk {walk!r}")
     if sites == "-" or int(islands) < 1 or words == "unknown" or int(words) < 2:
         problems.append(f"sites {sites}: want the x18 islands and at least their two branch words")
-    # At most 32, and of a held fault only those the handler's later calls left in the ring of 64.
-    if shown is None or int(shown) == 0 or int(shown) != min(int(upto), 32, 64 - int(after or 0)):
+    tokens = (events or "").split()
+    # All the thread's calls before the fault, unless the line holds its 255 slots or is full.
+    if shown is None or int(shown) == 0 or int(shown) > int(upto) or (
+            int(shown) < int(upto) and len(tokens) < SLOTS_SHOWN and len(line) < LINE_FULL):
         problems.append(f"recent {shown}/{upto} after {after}")
         return problems
     # The app's own handler's calls are counted, not recorded: the history ends at the fault in every mode.
     if after is not None or (mode in HANDED) != (handler is not None and int(handler) > 0):
         problems.append(f"after {after} handler {handler}: want no call after the fault, and the handler's counted "
                         "only where the app's own handler had it")
-    tokens = events.split()
-    if len(tokens) != int(shown) or not all(EVENT.match(token) for token in tokens):
-        problems.append(f"events {events!r}")
+    shapes = [EVENT.match(token) for token in tokens]
+    if not tokens or not all(shapes) or sum(int(shape.group(1) or 1) for shape in shapes) != int(shown):
+        problems.append(f"events {events!r}: want slots whose calls add up to {shown}")
     # The runtime's own syscalls (4096 and up: dlopen, dlsym, the session's) are never a thread's history.
     own = [token for token in tokens if (number := re.match(r"\d+", token)) and int(number.group()) >= 4096]
     if own:

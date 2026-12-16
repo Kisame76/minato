@@ -786,6 +786,163 @@ bool below(string_view path, string_view folder) {
     return path == folder || (starts_with(path, folder) && path.size() > folder.size() && path[folder.size()] == '/');
 }
 
+// Android's own paths (crash_report.h known_paths). Append only: a history line's "/k<n>" is entry n of this list.
+constexpr KnownPath known_path_list[] = {
+    {"/dev/urandom"},
+    {"/dev/random"},
+    {"/dev/zero"},
+    {"/dev/null"},
+    {"/dev/ashmem"},
+    {"/dev/__properties__/property_info"},
+    {"/dev/__properties__/properties_serial"},
+    {"/dev/__properties__/u:object_r:bootloader_prop:s0"},
+    {"/dev/__properties__/u:object_r:build_prop:s0"},
+    {"/dev/__properties__/u:object_r:dalvik_config_prop:s0"},
+    {"/dev/__properties__/u:object_r:default_prop:s0"},
+    {"/dev/__properties__/u:object_r:exported_default_prop:s0"},
+    {"/dev/__properties__/u:object_r:fingerprint_prop:s0"},
+    {"/dev/__properties__/u:object_r:graphics_config_prop:s0"},
+    {"/dev/__properties__/u:object_r:soc_prop:s0"},
+    {"/dev/__properties__/u:object_r:surfaceflinger_prop:s0"},
+    {"/dev/__properties__/u:object_r:system_prop:s0"},
+    {"/dev/__properties__/u:object_r:timezone_prop:s0"},
+    {"/dev/__properties__/u:object_r:use_memfd_prop:s0"},
+    {"/dev/__properties__/u:object_r:userdebug_or_eng_prop:s0"},
+    {"/dev/__properties__/u:object_r:vendor_default_prop:s0"},
+    {"/dev/__properties__", true},
+    {"/dev/binder"},
+    {"/dev/hwbinder"},
+    {"/dev/vndbinder"},
+    {"/dev/kgsl-3d0"},
+    {"/dev/mali0"},
+    {"/dev/dri", true},
+    {"/dev/ion"},
+    {"/dev/dma_heap", true},
+    {"/dev/input", true},
+    {"/dev/cpuctl", true},
+    {"/dev/cpuset", true},
+    {"/dev/socket", true},
+    {"/sys/devices/system/cpu/possible"},
+    {"/sys/devices/system/cpu/present"},
+    {"/sys/devices/system/cpu/online"},
+    {"/sys/devices/system/cpu/kernel_max"},
+    {"/sys/devices/system/cpu/*/cpufreq", true},
+    {"/sys/devices/system/cpu/*/topology", true},
+    {"/sys/devices/system/cpu/*/regs", true},
+    {"/sys/devices/system/cpu/cpufreq", true},
+    {"/sys/devices/system/cpu", true},
+    {"/sys/devices/soc0", true},
+    {"/sys/class/kgsl", true},
+    {"/sys/class/thermal", true},
+    {"/sys/class/power_supply", true},
+    {"/sys/fs/cgroup", true},
+    {"/sys/kernel", true},
+    {"/system/build.prop"},
+    {"/vendor/build.prop"},
+    {"/system/lib64", true},
+    {"/system/fonts", true},
+    {"/system/etc", true},
+    {"/system/usr/share/zoneinfo", true},
+    {"/system/framework", true},
+    {"/system/bin", true},
+    {"/system", true},
+    {"/system_ext", true},
+    {"/vendor/lib64", true},
+    {"/vendor/etc", true},
+    {"/vendor", true},
+    {"/product", true},
+    {"/odm", true},
+    {"/apex/com.android.tzdata", true},
+    {"/apex/com.android.i18n", true},
+    {"/apex/com.android.runtime", true},
+    {"/apex/com.android.art", true},
+    {"/apex", true},
+    {"/data/local/tmp", true},
+    {"/data/user/0/*/files", true},
+    {"/data/user/0/*/cache", true},
+    {"/data/user/0/*/code_cache", true},
+    {"/data/user/0/*/no_backup", true},
+    {"/data/user/0/*/shared_prefs", true},
+    {"/data/user/0/*/databases", true},
+    {"/data/user/0/*/lib", true},
+    {"/data/user/0/*", true},
+    {"/data/data/*/files", true},
+    {"/data/data/*/cache", true},
+    {"/data/data/*/code_cache", true},
+    {"/data/data/*/no_backup", true},
+    {"/data/data/*/shared_prefs", true},
+    {"/data/data/*/databases", true},
+    {"/data/data/*/lib", true},
+    {"/data/data/*", true},
+    {"/data/user_de/0/*", true},
+    {"/storage/emulated/0/Android/data/*/files", true},
+    {"/storage/emulated/0/Android/data/*/cache", true},
+    {"/storage/emulated/0/Android/data/*", true},
+    {"/storage/emulated/0/Android/obb/*", true},
+    {"/storage/emulated/0/Android", true},
+    {"/storage/emulated/0", true},
+    {"/storage", true},
+    {"/sdcard/Android/data/*", true},
+    {"/sdcard/Android/obb/*", true},
+    {"/sdcard", true},
+    {"/data/app/*/*/lib/arm64", true},
+    {"/data/app/*/*/oat", true},
+    {"/data/app/*/*", true},
+    {"/data/app", true},
+    {"/data/dalvik-cache", true},
+    {"/data/misc", true},
+    {"/data/system", true},
+    {"/data", true},
+    {"/mnt", true},
+    {"/cache", true},
+    {"/linkerconfig", true},
+};
+static_assert(std::size(known_path_list) <= 255, "a history slot keeps a known path's number in one byte");
+
+/// The next component of `rest` (the text up to the next '/', empty components skipped) in `part`; false at the end.
+bool next_component(string_view &rest, string_view &part) {
+    while (!rest.empty() && rest.front() == '/') rest.remove_prefix(1);
+    if (rest.empty()) return false;
+    const std::size_t end = rest.find('/');
+    part = rest.substr(0, end);
+    rest = end == string_view::npos ? string_view() : rest.substr(end);
+    return true;
+}
+
+/// How many components of `entry` `path` matches ("*" any one): all of them, and for an exact entry nothing more;
+/// -1 for no match.
+int known_match(const KnownPath &entry, string_view path) {
+    string_view pattern = entry.path;
+    string_view want;
+    string_view have;
+    int matched = 0;
+    while (next_component(pattern, want)) {
+        if (!next_component(path, have) || (want != "*" && want != have)) return -1;
+        ++matched;
+    }
+    if (!entry.prefix && next_component(path, have)) return -1;
+    return matched;
+}
+
+/// The number (index + 1) of the known_path_list entry `path` matches with the most components, an exact one before
+/// a prefix one, the first of equals; 0 for none.
+std::uint8_t known_path_number(string_view path) {
+    int best = -1;
+    bool best_exact = false;
+    std::uint8_t number = 0;
+    for (std::size_t index = 0; index < std::size(known_path_list); ++index) {
+        const KnownPath &entry = known_path_list[index];
+        const int matched = known_match(entry, path);
+        if (matched < 0) continue;
+        if (matched > best || (matched == best && !entry.prefix && !best_exact)) {
+            best = matched;
+            best_exact = !entry.prefix;
+            number = static_cast<std::uint8_t>(index + 1);
+        }
+    }
+    return number;
+}
+
 const char *file_class_name(FileClass file) {
     switch (file) {
         case FileClass::proc: return "proc";
@@ -897,8 +1054,10 @@ void append_stderr(char *out, std::size_t cap, std::size_t &at, const StderrWrit
     }
 }
 
-/// " <number>[@<class>]=<result>" for one event; `faulting` is the faulting library's module (index + 1).
-void append_event(char *out, std::size_t cap, std::size_t &at, const SyscallEvent &event, std::uint16_t faulting) {
+/// " <number>[@<class>]=<result>[*<calls>]" for one slot shown with `calls` of its calls; `faulting` is the faulting
+/// library's module (index + 1).
+void append_event(char *out, std::size_t cap, std::size_t &at, const SyscallEvent &event, std::uint64_t calls,
+                  std::uint16_t faulting) {
     append(out, cap, at, " ");
     append_decimal(out, cap, at, event.number);
     if (event.detail.stderr_write.shape != StderrShape::none) {
@@ -923,6 +1082,10 @@ void append_event(char *out, std::size_t cap, std::size_t &at, const SyscallEven
                 append(out, cap, at, "/");
                 append(out, cap, at, string_view(event.entry, ::strnlen(event.entry, sizeof event.entry)));
             }
+            if (event.known != 0) {
+                append(out, cap, at, "/k");
+                append_decimal(out, cap, at, event.known);
+            }
         }
     }
     append(out, cap, at, "=");
@@ -935,6 +1098,29 @@ void append_event(char *out, std::size_t cap, std::size_t &at, const SyscallEven
         append(out, cap, at, "0x");
         append_hex(out, cap, at, static_cast<std::uint64_t>(event.result));
     }
+    if (calls > 1) {
+        append(out, cap, at, "*");
+        append_decimal(out, cap, at, static_cast<unsigned long>(calls));
+    }
+}
+
+/// The calls of `event` up to the thread's call `upto` (none when it began after it).
+std::uint64_t calls_upto(const SyscallEvent &event, std::uint64_t upto) {
+    if (event.first == 0 || event.first > upto) return 0;
+    const std::uint64_t before = upto - event.first + 1;
+    return event.calls < before ? event.calls : before;
+}
+
+/// Whether a call adds to the slot `event` instead of taking its own: the same number, result and class, and no
+/// detail a slot of its own shows (a memory read's target, a write to stderr).
+bool same_call(const SyscallEvent &event, std::uint64_t number, std::int64_t result, const PathClass &file,
+               const CallDetail &detail) {
+    if (number == process_vm_readv_number || detail.stderr_write.shape != StderrShape::none) return false;
+    if (event.number == process_vm_readv_number || event.detail.stderr_write.shape != StderrShape::none) return false;
+    return event.number == number && event.result == result && event.file == file.file &&
+           event.module == file.module && std::memcmp(event.entry, file.entry, sizeof event.entry) == 0 &&
+           event.form == file.form && event.shown_form == file.shown_form && event.shown == file.shown &&
+           event.known == file.known;
 }
 
 }  // namespace
@@ -975,10 +1161,12 @@ PathClass classify_path(string_view path) {
     }
     if (below(path, "/sys")) {
         result.file = FileClass::sys;
+        result.known = known_path_number(path);
         return result;
     }
     if (below(path, "/dev")) {
         result.file = FileClass::dev;
+        result.known = known_path_number(path);
         return result;
     }
     const string_view name = path.substr(path.rfind('/') + 1);  // npos + 1 is 0: the whole path
@@ -1008,8 +1196,11 @@ PathClass classify_path(string_view path) {
     } else {
         result.file = FileClass::other;
     }
+    if (result.file != FileClass::relative) result.known = known_path_number(path);
     return result;
 }
+
+std::span<const KnownPath> known_paths() { return known_path_list; }
 
 void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t result, const PathClass &file,
                     const CallDetail &detail) {
@@ -1019,8 +1210,22 @@ void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t 
         history.handler_calls = history.handler_calls + 1;
         return;
     }
-    SyscallEvent &event = history.events[history.count % history_size];
+    const std::uint64_t call = history.count + 1;
+    if (history.slots != 0) {
+        // The same call as the newest slot's: one more of it. The handler reads the slot's calls up to the count, so
+        // a fault between the two stores shows the slot as it was.
+        SyscallEvent &newest = history.events[(history.slots - 1) % history_size];
+        if (newest.calls < UINT32_MAX && same_call(newest, number, result, file, detail)) {
+            newest.calls = newest.calls + 1;
+            std::atomic_signal_fence(std::memory_order_release);
+            history.count = call;
+            return;
+        }
+    }
+    SyscallEvent &event = history.events[history.slots % history_size];
     event.result = result;
+    event.first = call;
+    event.calls = 1;
     event.number = static_cast<std::uint16_t>(number);  // Linux arm64's numbers are below 2^16
     event.module = file.module;
     event.file = file.file;
@@ -1028,10 +1233,12 @@ void record_syscall(SyscallHistory &history, std::uint64_t number, std::int64_t 
     event.form = file.form;
     event.shown_form = file.shown_form;
     event.shown = file.shown;
+    event.known = file.known;
     event.detail = detail;
-    // The thread's own signal handler reads the ring: the event is complete before the count shows it.
+    // The thread's own signal handler reads the ring: the event is complete before the counts show it.
     std::atomic_signal_fence(std::memory_order_release);
-    history.count = history.count + 1;
+    history.slots = history.slots + 1;
+    history.count = call;
 }
 
 bool history_enabled() { return history_on.load(std::memory_order_relaxed); }
@@ -1138,7 +1345,8 @@ void write_fault_history_line(int fd, const FaultHistory &fault) {
     const std::uint16_t faulting = module_at(fault.pc);
     if (faulting == 0) return;
     const RegisteredModule &module = registered_modules[faulting - 1];
-    char line[3072];  // the longest: 32 events of a 3-digit number, a vm target with a 64-bit offset, a 64-bit result
+    // The recent slots fill what the head leaves, the newest kept (on the thread's 64 KiB host signal stack).
+    char line[8192];
     std::size_t at = 0;
     constexpr std::size_t cap = sizeof line;
     append(line, cap, at, "E/apkrt: fault-history lib ");
@@ -1182,10 +1390,28 @@ void write_fault_history_line(int fd, const FaultHistory &fault) {
         const std::uint64_t count = history.count;
         const std::uint64_t upto = fault.upto < count ? fault.upto : count;
         const std::uint64_t after = count - upto;
-        // The events before `upto` still in the ring: the later ones have overwritten the oldest.
-        const std::uint64_t kept = after < history_size ? history_size - after : 0;
-        std::uint64_t shown = upto < kept ? upto : kept;
-        if (shown > history_shown) shown = history_shown;
+        // The newest history_size - 1 slots (the oldest may be the one the thread is writing anew), without the
+        // ones that began after `upto`.
+        const std::uint64_t slots = history.slots;
+        const std::uint64_t oldest = slots > history_size - 1 ? slots - (history_size - 1) : 0;
+        std::uint64_t end = slots;
+        while (end > oldest && calls_upto(history.events[(end - 1) % history_size], upto) == 0) --end;
+        // From the newest back, as many slots as the line holds; the rest of the head and the newline take at most
+        // 96 bytes.
+        std::size_t room = cap - at > 96 ? cap - at - 96 : 0;
+        std::uint64_t begin = end;
+        std::uint64_t shown = 0;
+        while (begin > oldest) {
+            const SyscallEvent &event = history.events[(begin - 1) % history_size];
+            const std::uint64_t calls = calls_upto(event, upto);
+            char text[160];
+            std::size_t length = 0;
+            append_event(text, sizeof text, length, event, calls, faulting);
+            if (length > room) break;
+            room -= length;
+            shown += calls;
+            --begin;
+        }
         append_decimal(line, cap, at, static_cast<unsigned long>(shown));
         append(line, cap, at, "/");
         append_decimal(line, cap, at, static_cast<unsigned long>(upto));
@@ -1198,8 +1424,9 @@ void write_fault_history_line(int fd, const FaultHistory &fault) {
             append_decimal(line, cap, at, static_cast<unsigned long>(history.handler_calls));
         }
         append(line, cap, at, ":");
-        for (std::uint64_t index = upto - shown; index < upto; ++index) {
-            append_event(line, cap, at, history.events[index % history_size], faulting);
+        for (std::uint64_t slot = begin; slot < end; ++slot) {
+            const SyscallEvent &event = history.events[slot % history_size];
+            append_event(line, cap, at, event, calls_upto(event, upto), faulting);
         }
     }
     append(line, cap, at, "\n");

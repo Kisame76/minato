@@ -116,8 +116,9 @@ public:
     std::uint64_t notify_node_device = 0;
     std::uint64_t notify_node_inode = 0;
     /// What a real session's syscall history shows for the calls on its numbers (syscalls.cpp, crash_report.h): the
-    /// class of the path it was opened by (FileClass) in the low 8 bits and, for a loaded library's file, the module's
-    /// index + 1 above them; 0 for none. Set right after the open, read without a lock.
+    /// class of the path it was opened by (FileClass) in the low 8 bits, the module's index + 1 for a loaded
+    /// library's file in the next 16 and the path's known_paths number in the top 8; 0 for none. Set right after the
+    /// open, read without a lock.
     std::atomic<std::uint32_t> history_file{0};
 
 private:

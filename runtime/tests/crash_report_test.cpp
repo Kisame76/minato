@@ -684,10 +684,22 @@ std::string history_line(const apkrt::crash::FaultHistory &fault) {
     if (::pipe(fds) != 0) return "<pipe failed>";
     apkrt::crash::write_fault_history_line(fds[1], fault);
     ::close(fds[1]);
+    std::string line;
     char buffer[4096];
-    const ssize_t read = ::read(fds[0], buffer, sizeof buffer);
+    for (ssize_t read; (read = ::read(fds[0], buffer, sizeof buffer)) > 0;) {
+        line.append(buffer, static_cast<std::size_t>(read));
+    }
     ::close(fds[0]);
-    return read > 0 ? std::string(buffer, static_cast<std::size_t>(read)) : std::string();
+    return line;
+}
+
+// The number the history shows for known_paths' entry `path` (index + 1), 0 when the list lacks it.
+std::uint8_t known_number(string_view path) {
+    const auto list = apkrt::crash::known_paths();
+    for (std::size_t index = 0; index < list.size(); ++index) {
+        if (list[index].path == path) return static_cast<std::uint8_t>(index + 1);
+    }
+    return 0;
 }
 
 apkrt::crash::PathClass class_of(FileClass file, std::uint16_t module = 0) {
@@ -786,11 +798,13 @@ TEST(the_history_line_lists_the_last_calls_with_their_classes_and_what_the_proce
     apkrt::crash::reset_modules();
 }
 
-TEST(the_history_shows_at_most_32_calls_before_the_fault_and_counts_the_ones_after_it) {
+TEST(the_history_shows_its_newest_255_slots_before_the_fault_and_counts_the_calls_after_it) {
     register_two();
     apkrt::crash::reset_file_use();
     apkrt::crash::SyscallHistory history;
-    for (std::uint64_t number = 0; number < 100; ++number) apkrt::crash::record_syscall(history, number, 0, {});
+    // 300 reads, each with another result: a slot each.
+    for (std::int64_t result = 0; result < 300; ++result) apkrt::crash::record_syscall(history, 63, result, {});
+    CHECK(history.count == 300 && history.slots == 300);
     apkrt::crash::FaultHistory fault;
     fault.pc = 0x100040;
     fault.history = &history;
@@ -800,16 +814,17 @@ TEST(the_history_shows_at_most_32_calls_before_the_fault_and_counts_the_ones_aft
         const auto at = line.find(" recent ");
         return at == std::string::npos ? line : line.substr(at + 1);
     };
-    std::string newest = "recent 32/100:";
-    for (int number = 68; number < 100; ++number) newest += std::format(" {}=0", number);
-    CHECK(recent(100) == newest + "\n");
-    // A held fault: the handler made 10 calls before the death, so the 32 before the fault are still in the ring.
-    std::string held = "recent 32/90 after 10:";
-    for (int number = 58; number < 90; ++number) held += std::format(" {}=0", number);
-    CHECK(recent(90) == held + "\n");
-    // 60 calls after it have overwritten all but the 4 newest before it.
-    CHECK(recent(40) == "recent 4/40 after 60: 36=0 37=0 38=0 39=0\n");
-    CHECK(recent(30) == "recent 0/30 after 70:\n");
+    // The newest 255 slots: the 256th may be the one the thread is writing anew.
+    std::string newest = "recent 255/300:";
+    for (int result = 45; result < 300; ++result) newest += std::format(" 63={}", result);
+    CHECK(recent(300) == newest + "\n");
+    // A held fault: the handler made 10 calls before the death; the ring still holds 245 of the calls before it.
+    std::string held = "recent 245/290 after 10:";
+    for (int result = 45; result < 290; ++result) held += std::format(" 63={}", result);
+    CHECK(recent(290) == held + "\n");
+    // 250 calls after it have overwritten all but the 5 newest before it.
+    CHECK(recent(50) == "recent 5/50 after 250: 63=45 63=46 63=47 63=48 63=49\n");
+    CHECK(recent(40) == "recent 0/40 after 260:\n");
     CHECK(recent(500) == newest + "\n");  // a count past the history's is the history's
     apkrt::crash::SyscallHistory few;
     apkrt::crash::record_syscall(few, 63, -4095, {});
@@ -840,6 +855,123 @@ TEST(the_runtimes_own_syscalls_never_push_the_threads_calls_out_of_its_history) 
     const std::string line = history_line(fault);
     CHECK(line.ends_with(" recent 4/4: 56=3 63=64 4095=0 57=0\n"));
     CHECK(line.find("0x10abb09d8") == std::string::npos);
+    apkrt::crash::reset_modules();
+}
+
+TEST(a_run_of_the_same_call_takes_one_slot_with_its_count) {
+    // An engine's thread spinning on clock_gettime, then reading 256 bytes twice from /dev/urandom: the spin takes one
+    // slot, so the ring's slots reach back past the spin to the calls before it.
+    register_two();
+    apkrt::crash::reset_file_use();
+    using apkrt::crash::classify_path;
+    using apkrt::crash::record_syscall;
+    apkrt::crash::SyscallHistory history;
+    for (int index = 0; index < 20; ++index) record_syscall(history, 113, 0, {});
+    const auto urandom = classify_path("/dev/urandom");
+    record_syscall(history, 56, 19, urandom);
+    record_syscall(history, 63, 256, urandom);
+    record_syscall(history, 63, 256, urandom);
+    record_syscall(history, 63, 255, urandom);  // another result: a slot of its own
+    record_syscall(history, 113, 0, {});
+    record_syscall(history, 113, 0, {});
+    CHECK(history.count == 26 && history.slots == 5);
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x100040;
+    fault.history = &history;
+    fault.upto = history.count;
+    CHECK(history_line(fault).ends_with(
+        " recent 26/26: 113=0*20 56@dev/k1=19 63@dev/k1=256*2 63@dev/k1=255 113=0*2\n"));
+    // A held fault: the calls after it are left out, also those of a slot the fault falls in.
+    fault.upto = 24;
+    CHECK(history_line(fault).ends_with(
+        " recent 24/24 after 2: 113=0*20 56@dev/k1=19 63@dev/k1=256*2 63@dev/k1=255\n"));
+    fault.upto = 10;
+    CHECK(history_line(fault).ends_with(" recent 10/10 after 16: 113=0*10\n"));
+    // A call with a detail of its own (a memory read, a write to stderr) never joins the slot before it.
+    apkrt::crash::SyscallHistory reads;
+    record_syscall(reads, 270, 0, {});
+    record_syscall(reads, 270, 0, {});
+    CHECK(reads.count == 2 && reads.slots == 2);
+    apkrt::crash::reset_modules();
+}
+
+TEST(a_path_of_androids_own_shows_its_known_number_never_its_text) {
+    using apkrt::crash::classify_path;
+    const auto list = apkrt::crash::known_paths();
+    CHECK(!list.empty() && list.size() <= 255);
+    CHECK(list[0].path == "/dev/urandom" && !list[0].prefix);  // the device lines' numbers stay as they were
+    for (std::size_t index = 0; index < list.size(); ++index) {
+        CHECK(list[index].path.starts_with("/") && !list[index].path.ends_with("/"));
+        for (std::size_t other = 0; other < index; ++other) CHECK(list[other].path != list[index].path);
+    }
+    const auto number = [](string_view path) {
+        const std::uint8_t found = known_number(path);
+        CHECK(found != 0);
+        return found;
+    };
+    CHECK(classify_path("/dev/urandom").known == 1);
+    CHECK(classify_path("/dev//urandom").known == 1);
+    CHECK(classify_path("/dev/zero").known == number("/dev/zero"));
+    CHECK(classify_path("/dev/fault-site-none").known == 0);
+    // A property area by its AOSP context; another context by the folder.
+    CHECK(classify_path("/dev/__properties__/u:object_r:build_prop:s0").known ==
+          number("/dev/__properties__/u:object_r:build_prop:s0"));
+    CHECK(classify_path("/dev/__properties__/u:object_r:other_prop:s0").known == number("/dev/__properties__"));
+    // /sys's CPU files: an exact file over the folder, "*" for a CPU's folder.
+    CHECK(classify_path("/sys/devices/system/cpu/possible").known == number("/sys/devices/system/cpu/possible"));
+    CHECK(classify_path("/sys/devices/system/cpu/cpu3/cpufreq/cpuinfo_max_freq").known ==
+          number("/sys/devices/system/cpu/*/cpufreq"));
+    CHECK(classify_path("/sys/devices/system/cpu/cpu3").known == number("/sys/devices/system/cpu"));
+    // An app's folders by their form: the package's folder is "*", never part of the list.
+    CHECK(classify_path("/data/user/0/com.example/files/x.dat").known == number("/data/user/0/*/files"));
+    CHECK(classify_path("/data/data/com.example").known == number("/data/data/*"));
+    CHECK(classify_path("/storage/emulated/0/Android/obb/com.example/main.1.com.example.obb").known ==
+          number("/storage/emulated/0/Android/obb/*"));
+    CHECK(classify_path("/data/app/~~a/com.example-b/oat/arm64/base.odex").known == number("/data/app/*/*/oat"));
+    CHECK(classify_path("/system/fonts/Roboto-Regular.ttf").known == number("/system/fonts"));
+    CHECK(classify_path("/apex/com.android.tzdata/etc/tz/tzdata").known == number("/apex/com.android.tzdata"));
+    CHECK(classify_path("/opt/x").known == 0);
+    for (const auto &entry : list) CHECK(entry.path.find("example") == string_view::npos);
+    // Classes that name the file otherwise carry none: /proc's entry, a library, an APK, a relative path.
+    CHECK(classify_path("/proc/cpuinfo").known == 0);
+    CHECK(classify_path("/data/app/~~a/com.example-b/base.apk").known == 0);
+    CHECK(classify_path("files/x").known == 0);
+    // In the line: the number, never the path's text.
+    register_two();
+    apkrt::crash::reset_file_use();
+    apkrt::crash::SyscallHistory history;
+    apkrt::crash::record_syscall(history, 56, 3, classify_path("/data/user/0/com.example/files/x.dat"));
+    apkrt::crash::record_syscall(history, 56, -2, classify_path("/dev/urandom"));
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x100040;
+    fault.history = &history;
+    fault.upto = history.count;
+    const std::string line = history_line(fault);
+    CHECK(line.ends_with(std::format(" recent 2/2: 56@data/k{}=3 56@dev/k1=e2\n", number("/data/user/0/*/files"))));
+    for (const string_view text : {"example", "urandom", "files", "x.dat"}) CHECK(line.find(text) == std::string::npos);
+    apkrt::crash::reset_modules();
+}
+
+TEST(a_history_too_long_for_the_line_keeps_its_newest_slots_and_ends_the_line) {
+    register_two();
+    apkrt::crash::reset_file_use();
+    const auto library = apkrt::crash::classify_path("/data/app/~~a/com.example-b/lib/arm64/libil2cpp.so");
+    apkrt::crash::SyscallHistory history;
+    for (std::int64_t index = 0; index < 256; ++index) {
+        apkrt::crash::record_syscall(history, 56, 0x70'0000'0000 + index, library);  // ~42 bytes a slot
+    }
+    apkrt::crash::FaultHistory fault;
+    fault.pc = 0x100040;
+    fault.history = &history;
+    fault.upto = history.count;
+    const std::string line = history_line(fault);
+    CHECK(line.size() <= 8192 && line.ends_with("=0x70000000ff\n"));
+    std::size_t shown = 0;
+    for (std::size_t at = line.find(" 56@"); at != std::string::npos; at = line.find(" 56@", at + 1)) ++shown;
+    CHECK(shown > 128 && shown < 256);
+    CHECK(line.find(std::format(" recent {}/256:", shown)) != std::string::npos);
+    CHECK(line.find(std::format("=0x{:x} ", 0x70'0000'0000 + (256 - shown))) != std::string::npos);  // the oldest shown
+    CHECK(line.find(std::format("=0x{:x} ", 0x70'0000'0000 + (255 - shown))) == std::string::npos);  // one older: out
     apkrt::crash::reset_modules();
 }
 

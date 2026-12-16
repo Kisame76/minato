@@ -1337,9 +1337,10 @@ void note_history(const apkrt_syscall_frame &frame, long result) {
         }
         if (number == nr::openat && result >= 0 && file.file != FileClass::none) {
             if (const auto description = apkrt::descriptors::get(static_cast<int>(result))) {
-                description->history_file.store(
-                    static_cast<std::uint32_t>(file.file) | static_cast<std::uint32_t>(file.module) << 8,
-                    std::memory_order_relaxed);
+                description->history_file.store(static_cast<std::uint32_t>(file.file) |
+                                                     static_cast<std::uint32_t>(file.module) << 8 |
+                                                     static_cast<std::uint32_t>(file.known) << 24,
+                                                 std::memory_order_relaxed);
             }
             apkrt::crash::note_file_use(file.file, file.module, FileUse::open);
         }
@@ -1351,6 +1352,7 @@ void note_history(const apkrt_syscall_frame &frame, long result) {
                 const std::uint32_t tag = description->history_file.load(std::memory_order_relaxed);
                 file.file = static_cast<FileClass>(tag & 0xff);
                 file.module = static_cast<std::uint16_t>(tag >> 8);
+                file.known = static_cast<std::uint8_t>(tag >> 24);
             }
         }
         if (file.file == FileClass::lib || file.file == FileClass::apk) {

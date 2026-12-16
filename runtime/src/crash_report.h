@@ -241,10 +241,25 @@ LibraryForm library_form(std::string_view path);
 /// Lock-free; one writer, the loader under its lock.
 void name_module(std::uint64_t bias, std::string_view shown);
 
+/// A path of Android's own that an app's calls may name (known_paths): `path` exactly or, with `prefix`, it and
+/// anything below it. A "*" component stands for any one component (a package's folder), so that no app's name is
+/// part of the list.
+struct KnownPath {
+    std::string_view path;
+    bool prefix = false;
+};
+
+/// The fixed list of Android paths a call's path is matched against: /dev nodes, the property areas by their AOSP
+/// context, /sys's CPU files, system and APEX folders, an app's data and code folders by their form. A history shows
+/// a match as its index + 1, never the text. Append only: a number keeps its path.
+std::span<const KnownPath> known_paths();
+
 /// A path's class, with the registered module's index + 1 for `lib` and, for `proc`, the path below "/proc/" masked:
 /// lowercase letters, '_', '.', '-' and '/' as they are, a run of digits as "N", any other byte as '?', at most 18
 /// bytes ("self/maps", "N/task/N/stat"). For `lib`, the path's form, the form of the name the guest sees for the
-/// module (name_module; none before it is named) and whether the path is that name byte for byte.
+/// module (name_module; none before it is named) and whether the path is that name byte for byte. For `sys`, `dev`,
+/// `code`, `data` and `other`, `known`: the index + 1 of the known_paths entry the path matches (the one with the
+/// most components; of those an exact one; of those the first), 0 for none.
 struct PathClass {
     FileClass file = FileClass::none;
     std::uint16_t module = 0;
@@ -252,6 +267,7 @@ struct PathClass {
     LibraryForm form = LibraryForm::none;
     LibraryForm shown_form = LibraryForm::none;
     bool shown = false;
+    std::uint8_t known = 0;
 };
 
 /// `path`'s class (at most its first 4096 bytes). Reads the module registry without a lock.
@@ -317,10 +333,13 @@ struct CallDetail {
     StderrWrite stderr_write;
 };
 
-/// One syscall of a thread, as the fault-history line shows it: its number, its result, the class of the path or
-/// descriptor it used (FileClass::none for neither) and what CallDetail adds.
+/// One slot of a thread's history, as the fault-history line shows it: a syscall's number, its result, the class of
+/// the path or descriptor it used (FileClass::none for neither, `known` its known_paths number) and what CallDetail
+/// adds; `calls` such calls in a row, the first of them the thread's call number `first` (1 for its first call).
 struct SyscallEvent {
     std::int64_t result = 0;
+    std::uint64_t first = 0;
+    std::uint32_t calls = 0;
     std::uint16_t number = 0;
     std::uint16_t module = 0;
     FileClass file = FileClass::none;
@@ -328,6 +347,7 @@ struct SyscallEvent {
     LibraryForm form = LibraryForm::none;
     LibraryForm shown_form = LibraryForm::none;
     bool shown = false;
+    std::uint8_t known = 0;
     CallDetail detail;
 };
 
@@ -368,15 +388,16 @@ struct HandOver {
 HandOver hand_over_state(std::uint64_t pc, std::uint64_t upto);
 
 /// A thread's last syscalls, a ring the thread writes at each syscall's end in a real session (record_syscall) and its
-/// own signal handler reads (write_fault_history_line). `count` counts every syscall recorded; the newest is
-/// events[(count - 1) % history_size]. While a fault is with the thread's own handler (`in_handler`, signals.cpp: from
-/// the hand-over until the handler returns, leaves or ends), record_syscall counts the calls in `handler_calls` and
-/// leaves the ring as it was, so the ring keeps the calls that led up to the fault however many the handler makes;
-/// `hand_over` holds what the process had done then.
-inline constexpr std::size_t history_size = 64;
-inline constexpr std::size_t history_shown = 32;
+/// own signal handler reads (write_fault_history_line). `count` counts every syscall recorded, `slots` the slots used:
+/// a call the same as the newest slot's (number, result, class; no CallDetail) adds to that slot's `calls`, so a spin
+/// of one call (a clock_gettime loop) takes one slot; the newest slot is events[(slots - 1) % history_size]. While a
+/// fault is with the thread's own handler (`in_handler`, signals.cpp: from the hand-over until the handler returns,
+/// leaves or ends), record_syscall counts the calls in `handler_calls` and leaves the ring as it was, so the ring keeps
+/// the calls that led up to the fault however many the handler makes; `hand_over` holds what the process had done then.
+inline constexpr std::size_t history_size = 256;
 struct SyscallHistory {
     std::uint64_t count = 0;
+    std::uint64_t slots = 0;
     bool in_handler = false;
     std::uint64_t handler_calls = 0;  // since the latest fault went to the handler
     HandOver hand_over;
@@ -414,8 +435,8 @@ struct FaultHistory {
 
 /// The fault-history line, ONE write() to `fd`, right after the fault-site line:
 ///   "E/apkrt: fault-history lib other sites x18 2 tp 0/0 svc 0 hooks 0 branch-words 3 phdr-walk 2 in 5/40 app
-///    library 3 fault lib-file open 1 read 1/64 map 1 apk open 1 read 1/16 map 1 recent 32/57: 56@proc/self/maps=3
-///    63@proc=64 56@dev=e2 ... 172=4242\n"
+///    library 3 fault lib-file open 1 read 1/64 map 1 apk open 1 read 1/16 map 1 recent 57/57: 56@proc/self/maps=3
+///    63@proc=64 56@dev/k1=19 63@dev/k1=256*2 113=0*20 ... 172=4242\n"
 /// "lib" is the library's role (library_role), never its name. "sites": what the converter rewrote in the whole
 /// library (x18 islands, thread pointer reads/writes, svc sites, entry hooks) and "branch-words" the words of its r-x
 /// runs that branch into its stub area ("-" without them, "unknown" for a container without runs); "sites -" when its
@@ -425,10 +446,12 @@ struct FaultHistory {
 /// soname or "app library <n>"), " fault" when it is the faulting library. "lib-file": what the process did with the
 /// library's own file through its syscalls (opened, read calls/bytes, mapped), "apk" the same for every APK (file_use).
 /// "recent <shown>/<upto>": the faulting thread's
-/// last syscalls before the fault, oldest first, at most history_shown, each "<number>[@<class>]=<result>": the class
+/// last syscalls before the fault, oldest first, the slots of its history still in the ring (as many as the line's
+/// 8 KiB hold, the newest kept), <shown> the calls they hold; each slot "<number>[@<class>]=<result>[*<n>]": the class
 /// of its path or descriptor ("proc/<entry>" for a path under /proc, "proc" for a descriptor of one, "sys", "dev",
 /// "lib-fault" for the faulting library's file, "lib-<role>" for another library's, "apk", "code", "data", "other",
-/// "rel"), the result "e<errno>" for an error, decimal up to 65535, else "0x<hex>". A library's path adds its form and
+/// "rel", then "/k<n>" for a path or descriptor of known_paths' entry n), the result "e<errno>" for an error, decimal
+/// up to 65535, else "0x<hex>", then "*<n>" for n such calls in a row. A library's path adds its form and
 /// whether it is the name the guest sees for it: "lib-other/bare/shown-app" (the bare name, where Minato shows an
 /// /data/app path), "lib-other/app/shown" (that very name); forms "bare", "system", "apex", "app", "apk", "other",
 /// "shown-none" before the module is named. process_vm_readv: "vm-self/<target>" or "vm-other" (another pid), the
