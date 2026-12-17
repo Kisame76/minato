@@ -351,25 +351,18 @@ extension Library {
     }
 
     /// Marks the entry as incompatible because the converter refuses one of its libraries, as the import
-    /// does: its version keeps neither its APKs nor the code (ADR-0032).
+    /// does: its version drops the code and keeps its APKs, so that a later Minato checks it again (ADR-0032, addendum
+    /// of 2026-12-17).
     func refuse(id: String, _ refusal: RefusedLibrary) throws {
         guard let entry = entries.first(where: { $0.id == id }) else { return }
-        let splits = entry.splits // their files go below, once the record no longer names them
         try record(id: id) { entry in
             entry.state = .incompatible
             entry.report?.compatibility.status = .incompatible
             entry.report?.compatibility.issues += refusal.issues
-            entry.base = nil
-            entry.splits = []
             entry.signedWith = nil
             entry.containerVersion = nil
             entry.convertedBy = nil
         }
-        let version = paths.versionDirectory(for: entry)
-        try? FileManager.default.removeItem(at: version.appendingPathComponent("lib"))
-        try? FileManager.default.removeItem(at: version.appendingPathComponent("base.apk"))
-        for split in splits {
-            try? FileManager.default.removeItem(at: version.appendingPathComponent(split.fileName))
-        }
+        try? FileManager.default.removeItem(at: paths.versionDirectory(for: entry).appendingPathComponent("lib"))
     }
 }

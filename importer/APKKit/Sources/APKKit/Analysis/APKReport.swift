@@ -142,6 +142,10 @@ public struct Compatibility: Sendable, Equatable, Codable {
         /// The set's splits offer nothing that fits this iPhone where it needs one, with the choice's reason (ADR-0048,
         /// decision 4).
         case splitChoice(String)
+        /// An earlier Minato's converter refused a library of an app that it kept no APKs of (ADR-0032 before its
+        /// addendum of 2026-12-17), so this Minato cannot check it again: it is to be imported again. Put first, before
+        /// that refusal, which may no longer hold.
+        case refusedByEarlierMinato
         // Degrading (ADR-0055 a2): the app runs, a part may fail when it is used.
         /// A library outside the start path that the converter's check refuses, with all its reasons one to a line: it
         /// is left out of lib/, so that System.loadLibrary throws UnsatisfiedLinkError as for a missing file.

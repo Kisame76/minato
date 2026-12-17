@@ -284,8 +284,9 @@ struct SetNativeCodeTests {
         }
     }
 
-    @Test func aSetWhoseLibraryIsRefusedOnTheFirstTapKeepsNoAPK() async throws {
-        // As at import (ADR-0032): the version keeps neither its APKs nor the code.
+    @Test func aSetWhoseLibraryIsRefusedOnTheFirstTapKeepsItsAPKs() async throws {
+        // As at import (ADR-0032, addendum of 2026-12-17): the version keeps its APKs, so that a later Minato checks
+        // it again, and no code.
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
         let library = try Library(paths: sandbox.paths)
@@ -298,8 +299,9 @@ struct SetNativeCodeTests {
 
         let refused = try #require(await library.entries.first)
         #expect(refused.state == .incompatible)
-        #expect(refused.base == nil && refused.splits.isEmpty)
+        #expect(refused.base == entry.base && refused.splits == entry.splits && !entry.splits.isEmpty)
         let stored = try Sets.versionFiles(entry, sandbox.paths)
-        #expect(!stored.contains { $0.hasSuffix(".apk") || $0 == "lib" })
+        #expect(stored.filter { $0.hasSuffix(".apk") }.count == 1 + entry.splits.count)
+        #expect(!stored.contains("lib"))
     }
 }

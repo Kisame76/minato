@@ -497,6 +497,9 @@ public actor Library {
         var signedWith: String?
         var containerVersion: UInt32?
         var convertedBy: String?
+        // Only the converter refused it: the version is kept whole but for its code, as a re-check keeps it, so that a
+        // later Minato checks it again (ADR-0032, addendum of 2026-12-17).
+        var refusedByConverter = false
         if state == .ready {
             do {
                 let installed = try installNativeCode(of: report, from: new.archives, into: versionDirectory,
@@ -510,6 +513,7 @@ public actor Library {
                 // This version cannot run, so it keeps no code and counts as incompatible: a ready
                 // installed version then stays (ADR-0034, decision 1).
                 state = .incompatible
+                refusedByConverter = true
                 report.compatibility.status = .incompatible
                 report.compatibility.issues += refusal.issues
                 try? fileManager.removeItem(at: versionDirectory.appendingPathComponent("lib"))
@@ -524,10 +528,12 @@ public actor Library {
         var splits: [PackageFile] = []
         var packs: [PackageFile]?
         // A container's OBBs are staged with the version and move in after the switch (ADR-0049 c2), and its later
-        // packs stay in the version's packs/ (decision 2); an incompatible version installs neither.
-        if state == .incompatible { plan = OBBPlan(leftOut: new.extras.leftOut, obbs: installed?.obbs ?? []) }
+        // packs stay in the version's packs/ (decision 2); an incompatible version installs neither, unless only the
+        // converter refused it.
+        let keepsFiles = state != .incompatible || refusedByConverter
+        if !keepsFiles { plan = OBBPlan(leftOut: new.extras.leftOut, obbs: installed?.obbs ?? []) }
         var staging: URL?
-        if state != .incompatible {
+        if keepsFiles {
             staging = try stageOBBs(plan, from: new.extras, in: versionDirectory)
             for (url, file) in new.files {
                 // On APFS the copy is a clone and takes no extra space. Read-only, so that the guest cannot write it

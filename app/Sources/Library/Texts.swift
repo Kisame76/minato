@@ -358,7 +358,7 @@ enum Texts {
     static func isBlocking(_ issue: Compatibility.Issue) -> Bool {
         switch issue {
         case .isSplitAPK, .only32Bit, .noARM64, .wrongArchitecture, .conversionFailed, .signatureInvalid, .olderSDK,
-             .sdkReference, .splitChoice: true
+             .sdkReference, .splitChoice, .refusedByEarlierMinato: true
         default: false
         }
     }
@@ -383,6 +383,9 @@ enum Texts {
             "Its \(attribute) is a resource reference, which Minato does not resolve"
         case .splitChoice(let reason):
             "Its split APKs do not fit this iPhone: \(reason)"
+        case .refusedByEarlierMinato:
+            "An earlier version of Minato could not convert its code. Import the app again to check it with this "
+                + "version"
         case .libraryDegraded(let library, let reason):
             "\(library) will not load, so the app runs without it:\n\(reason)"
         case .libraryCallsStubs(let library, let reason):

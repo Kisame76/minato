@@ -122,15 +122,23 @@ extension Library {
     /// every library there is the same as before, its containers and the record of who signed them stay, so the next
     /// tap starts at once; otherwise the next tap signs them, as after a certificate change. The new report, with this
     /// Minato's stamp, replaces the old one, and the state follows it: Ready, Ready with degraded libraries, or
-    /// Incompatible, which drops lib/ but keeps the APKs, unlike an incompatible import: a Minato that refuses wrongly
-    /// must not cost the app, the next one checks it again. An entry without APKs (an incompatible import) only takes
-    /// the stamp. Returns whether it was checked; throws when its APKs cannot be read, and then nothing changes.
+    /// Incompatible, which drops lib/ but keeps the APKs, as an import the converter refuses does: a Minato that
+    /// refuses wrongly must not cost the app, the next one checks it again. An entry without APKs (an incompatible
+    /// import) only takes the stamp; one an earlier Minato's converter refused also asks to be imported again, as this
+    /// one cannot check it. Returns whether it was checked; throws when its APKs cannot be read, and then nothing
+    /// changes.
     @discardableResult
     public func recheck(id: String) throws -> Bool {
         guard let stamp = recheckStamp, let entry = entries.first(where: { $0.id == id }),
               let old = entry.report, old.checkedBy != stamp else { return false }
         guard entry.base != nil else {
-            try record(id: id) { $0.report?.checkedBy = stamp }
+            // Refused by the converter before its version kept its APKs (ADR-0032, addendum of 2026-12-17).
+            let refused = entry.state == .incompatible && !old.compatibility.issues.contains(.refusedByEarlierMinato)
+                && old.compatibility.issues.contains { if case .conversionFailed = $0 { true } else { false } }
+            try record(id: id) { entry in
+                entry.report?.checkedBy = stamp
+                if refused { entry.report?.compatibility.issues.insert(.refusedByEarlierMinato, at: 0) }
+            }
             return false
         }
         let apks = installedAPKs(of: entry)

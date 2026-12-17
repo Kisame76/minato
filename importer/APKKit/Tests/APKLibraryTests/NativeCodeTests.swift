@@ -366,10 +366,11 @@ struct NativeCodeTests {
         #expect(result.entry.report?.compatibility.status == .incompatible)
         #expect(result.entry.report?.compatibility.issues.contains(
             .conversionFailed(library: "libhelper.so", reason: "the file has text relocations")) == true)
-        // An incompatible version keeps neither its APK nor its code.
-        #expect(result.entry.base == nil)
+        // A refused version keeps its APK, so that a later Minato checks it again (RecheckTests), and no code.
+        #expect(result.entry.base?.fileName == "base.apk")
         #expect(result.entry.signedWith == nil)
-        #expect(Self.names(in: sandbox.paths.versionDirectory(for: result.entry)).allSatisfy { !$0.hasPrefix("base.apk") && $0 != "lib" })
+        let names = Self.names(in: sandbox.paths.versionDirectory(for: result.entry))
+        #expect(names.contains("base.apk") && !names.contains("lib"))
     }
 
     @Test func aRefusedUpdateLeavesTheReadyVersion() async throws {
@@ -503,7 +504,7 @@ struct NativeCodeTests {
         #expect(result.entry.state == .incompatible)
         #expect(result.entry.report?.compatibility.issues.filter { if case .conversionFailed = $0 { true } else { false } }
             .count == 1)
-        #expect(result.entry.base == nil)
+        #expect(result.entry.base?.fileName == "base.apk")
     }
 
     @Test func aRefusedUpdateOverABaseThatNeedsSplitsLeavesIt() async throws {
@@ -556,11 +557,12 @@ struct NativeCodeTests {
 
         let refused = try #require(await library.entries.first)
         #expect(refused.state == .incompatible)
-        #expect(refused.base == nil)
+        #expect(refused.base == entry.base)
         #expect(refused.signedWith == nil)
         #expect(refused.report?.compatibility.issues.contains(
             .conversionFailed(library: "libhelper.so", reason: "the file has text relocations")) == true)
-        #expect(Self.names(in: sandbox.paths.versionDirectory(for: refused)).allSatisfy { $0 != "lib" && $0 != "base.apk" })
+        let names = Self.names(in: sandbox.paths.versionDirectory(for: refused))
+        #expect(names.contains("base.apk") && !names.contains("lib"))
         #expect(await library.resignCandidates() == [ResignCandidate(id: entry.id, signedWith: nil, containerCount: 0)])
         #expect(try await Library(paths: sandbox.paths).entries.first?.state == .incompatible)
     }
@@ -627,7 +629,8 @@ struct NativeCodeTests {
         #expect(refused.state == .incompatible)
         #expect(refused.report?.compatibility.issues.contains(
             .conversionFailed(library: "libhelper.so", reason: "its data in the APK is damaged")) == true)
-        #expect(!sandbox.exists(base))
+        // The APK stays, as after any refusal of the converter: a later Minato checks it again.
+        #expect(sandbox.exists(base))
         #expect(!sandbox.exists(lib))
     }
 

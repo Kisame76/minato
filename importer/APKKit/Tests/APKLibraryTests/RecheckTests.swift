@@ -115,6 +115,68 @@ struct RecheckTests {
         #expect(Native.names(in: sandbox.paths.libraryDirectory(for: now)).contains("libactivity-test.so"))
     }
 
+    /// A refusal at the import or at the first signing costs the app no more than one at a re-check: the version keeps
+    /// its APKs and drops only its code, so the next Minato converts it from them and it is Ready, without an import.
+    @Test(arguments: [false, true])
+    func anAppRefusedBeforeIsReadyAfterTheNextMinatoChecksIt(atSigning: Bool) async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let library = try Library(paths: sandbox.paths)
+        await library.use(checkStamp: "refusing")
+        let apk = try sandbox.file(Native.madeAPK(extractNativeLibs: false), named: "activity-test.apk")
+        let converter = Native.Converter(refuses: "libhelper.so")
+        var entry = try await library.importFile(apk, signing: atSigning ? nil : Native.signing(converter)).entry
+        if atSigning {
+            await #expect(throws: ConversionRefused.self) {
+                try await library.resign(id: entry.id, fingerprint: "aa", with: converter)
+            }
+            entry = try await Self.current(library, entry.id)
+        }
+        #expect(entry.state == .incompatible)
+        #expect(entry.base?.fileName == "base.apk")
+        #expect(Native.names(in: sandbox.paths.versionDirectory(for: entry)).contains("base.apk"))
+        #expect(Native.names(in: sandbox.paths.libraryDirectory(for: entry)).isEmpty)
+
+        await library.use(checker: Checker())
+        await library.use(checkStamp: "accepting")
+        let summary = await library.recheckAll()
+
+        let now = try await Self.current(library, entry.id)
+        #expect(summary.checked == [entry.id])
+        #expect(now.state == .ready)
+        #expect(Native.names(in: sandbox.paths.libraryDirectory(for: now)).contains("libhelper.so"))
+    }
+
+    /// An app an earlier Minato refused and kept no APKs of cannot be checked again: the re-check says to import it
+    /// again, instead of showing a refusal this Minato may not make. An app incompatible for a reason of its own, such
+    /// as 32-bit code only, only takes the stamp.
+    @Test func anEarlierRefusalWithoutAPKsAsksForAnImport() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let library = try Library(paths: sandbox.paths)
+        await library.use(checkStamp: "refusing")
+        let refused = try await library.importFile(
+            sandbox.file(Native.madeAPK(extractNativeLibs: false), named: "activity-test.apk"),
+            signing: Native.signing(Native.Converter(refuses: "libhelper.so"))).entry
+        // As such an import was before: the record names no APK.
+        try await library.record(id: refused.id) { $0.base = nil }
+        let old = try await library.importFile(
+            sandbox.file(SampleAPK.make(package: "io.github.kisame76.minato.test.old", abis: ["armeabi-v7a"]),
+                         named: "old.apk")).entry
+        #expect(old.state == .incompatible && old.base == nil)
+
+        await library.use(checkStamp: "accepting")
+        _ = await library.recheckAll()
+
+        let asking = try await Self.current(library, refused.id)
+        #expect(asking.state == .incompatible)
+        #expect(asking.report?.compatibility.issues.first == .refusedByEarlierMinato)
+        #expect(asking.report?.checkedBy == "accepting")
+        var stamped = old
+        stamped.report?.checkedBy = "accepting"
+        #expect(try await Self.current(library, old.id) == stamped)
+    }
+
     /// A new Minato that checks again finds the same libraries: they keep their containers and the record of who signed
     /// them, so the next tap starts the app at once instead of converting and signing all of it again.
     @Test func aRecheckKeepsTheSignedContainersOfUnchangedLibraries() async throws {
