@@ -132,4 +132,48 @@ struct UpdateTraceTests {
         #expect(lines.last?.hasSuffix(" line 12") == true)
         #expect(lines.allSatisfy { $0.split(separator: " ").first.flatMap { Int($0) } != nil })
     }
+
+    /// A tap during the pass: its app is checked at once, ahead of the entries still waiting, the pass stops after that
+    /// instead of checking another entry first, and a tap that starts no app lets it go on.
+    @Test func aTappedAppIsCheckedAheadAndThePassStopsUntilResumed() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let lines = Lines()
+        let library = try await Self.library(sandbox, stamp: "old", lines: lines)
+        var ids: [String] = []
+        for name in ["one", "two", "three"] {
+            let file = try sandbox.file(SampleAPK.make(package: "org.example.\(name)"), named: "\(name).apk")
+            ids.append(try await library.importFile(file).entry.id)
+        }
+        await library.use(checkStamp: "new")
+        let tapped = try #require(await library.entriesToRecheck().last)
+
+        // The pass is held where it announces its first entry, as the app's "Updating" mark does.
+        let (opened, open) = AsyncStream<Void>.makeStream()
+        let (reached, reach) = AsyncStream<Void>.makeStream()
+        let first = Mutex(true)
+        let pass = Task {
+            await library.recheckAll { _ in
+                guard first.withLock({ let was = $0; $0 = false; return was }) else { return }
+                reach.yield()
+                for await _ in opened { break }
+            }
+        }
+        for await _ in reached { break }
+        let checked = try await library.recheckFirst(id: tapped)
+        open.yield()
+        let summary = await pass.value
+
+        #expect(checked)
+        #expect(summary.checked.isEmpty)
+        let waiting = await library.entriesToRecheck()
+        #expect(waiting.count == 2 && !waiting.contains(tapped))
+        #expect(lines.all.filter { $0.hasPrefix("recheck app=") }.count == 1)
+        #expect(lines.first("recheck-all paused remaining=2") != nil)
+
+        await library.resumeRecheck()
+        let rest = await library.recheckAll()
+        #expect(Set(rest.checked) == Set(waiting))
+        #expect(await library.entriesToRecheck().isEmpty)
+    }
 }

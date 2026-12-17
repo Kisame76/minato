@@ -36,9 +36,13 @@ extension Library {
         var summary = RecheckSummary(checked: [], failures: [])
         let all = ContinuousClock.now
         for id in entriesToRecheck() {
-            // A tap may have checked it meanwhile (`recheck` from the app, ahead of the others): nothing to announce.
+            // A tap may have checked it meanwhile (`recheckFirst`, ahead of the others): nothing to announce.
             guard entriesToRecheck().contains(id) else { continue }
+            guard !recheckPaused else { break }
             await starting(id)
+            // `starting` suspends: a tap that came in meanwhile has paused the pass, and the app it starts is not
+            // to compete with this entry's check for the processor.
+            guard !recheckPaused else { break }
             let started = ContinuousClock.now
             let why = stampDifferences(of: id)
             do {
@@ -49,9 +53,35 @@ extension Library {
                 traceRecheck(id, why: why, since: started, failure: error)
             }
         }
+        if recheckPaused { trace("recheck-all paused remaining=\(entriesToRecheck().count)") }
         trace("recheck-all checked=\(summary.checked.count) failed=\(summary.failures.count) "
             + "seconds=\(UpdateTrace.seconds(ContinuousClock.now - all))")
         return summary
+    }
+
+    /// A tap on an app that waits for its recheck: checks it now, ahead of the others, and stops `recheckAll` after the
+    /// entry it is checking, so that the app starts without the rest competing and the rest is checked at the next
+    /// launch or tap. One call to the library, nothing awaited between the pause and the check: a second call
+    /// would let the pass check another entry in between. The tap that does not start the app calls `resumeRecheck`.
+    /// Returns whether the entry was checked; throws as `recheck(id:)` does.
+    @discardableResult
+    public func recheckFirst(id: String) throws -> Bool {
+        recheckPaused = true
+        let started = ContinuousClock.now
+        let why = stampDifferences(of: id)
+        do {
+            let checked = try recheck(id: id)
+            traceRecheck(id, why: why, since: started, failure: nil)
+            return checked
+        } catch {
+            traceRecheck(id, why: why, since: started, failure: error)
+            throw error
+        }
+    }
+
+    /// Lets `recheckAll` check again after a tap that did not start an app (`recheckFirst`).
+    public func resumeRecheck() {
+        recheckPaused = false
     }
 
     /// Which part of the recheck stamp the entry's report differs in (`UpdateTrace.stampDifferences`).

@@ -73,6 +73,8 @@ public actor Library {
     }
     /// Where the library notes why an app is "Updating…" and how long each step takes; nil writes nothing.
     var updateTrace: UpdateTrace?
+    /// A tap is being handled: `recheckAll` checks no further entry until `resumeRecheck` (see `recheckFirst`).
+    var recheckPaused = false
     /// The free space of the volume a container's files are taken out on (iOS's figure for data the user asked for);
     /// a test gives its own.
     private let availableSpace: @Sendable (URL) throws -> UInt64

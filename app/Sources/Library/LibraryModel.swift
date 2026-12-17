@@ -134,6 +134,9 @@ final class LibraryModel {
     private(set) var signingBeforeStart: Set<String> = []
     /// Entries being checked again after a Minato update (ADR-0055 decision 5), shown as "Updating" too.
     private(set) var recheckingIDs: Set<String> = []
+    /// The entries the launch's recheck has not reached yet: a tap on one of them checks it first (`launch`), and a tap
+    /// on any other app asks the library nothing, which may be busy with another app's check.
+    @ObservationIgnored private var pendingRecheck: Set<String> = []
     /// The apps whose compiled code the library takes from compile mode now (ADR-0053, M6 c).
     private(set) var optimizingIDs: Set<String> = []
     /// The app whose restart into game mode did not work: the user opens Minato again, and its launch
@@ -292,12 +295,20 @@ final class LibraryModel {
         guard let library else { return }
         await checks?.value
         await library.traceLaunch(conversion: Self.converterStamp)
-        guard !(await library.entriesToRecheck()).isEmpty else { return }
+        let stale = await library.entriesToRecheck()
+        guard !stale.isEmpty else { return }
+        pendingRecheck = Set(stale)
         let summary = await library.recheckAll { [weak self] id in
-            await MainActor.run { self?.recheckingIDs = [id] }
+            await MainActor.run {
+                // The entry before this one is done.
+                if let done = self?.recheckingIDs.first { self?.pendingRecheck.remove(done) }
+                self?.recheckingIDs = [id]
+            }
         }
         recheckingIDs = []
         entries = await library.entries
+        // A tap stops the pass: what it did not reach stays to be checked first at its tap, or at the next launch.
+        pendingRecheck = Set(await library.entriesToRecheck())
         log.info("Checked again: \(summary.checked.count, privacy: .public) apps")
         for failure in summary.failures {
             log.error("Not checked again: \(failure, privacy: .private(mask: .hash))")
@@ -441,7 +452,8 @@ final class LibraryModel {
     #if DEBUG
     /// A tap's line of the update trace: what the app was doing (busy), what the tap decided and which part of its
     /// record made it sign first (differs). Numbers and words of this file only, never the app's text.
-    private func traceTap(_ entry: LibraryEntry, _ decision: LaunchDecision, signer: CurrentSigner) async {
+    private func traceTap(_ entry: LibraryEntry, _ decision: LaunchDecision, signer: CurrentSigner,
+                          waited: Duration) async {
         let busy = [(resigningIDs, "resigning"), (signingBeforeStart, "signing"), (recheckingIDs, "rechecking"),
                     (optimizingIDs, "optimizing")].filter { $0.0.contains(entry.id) }.map(\.1)
         let differs = LaunchDecision.differences(entry: entry, signer: signer,
@@ -449,9 +461,16 @@ final class LibraryModel {
                                                  converterStamp: Self.converterStamp)
         await library?.trace("tap app=\(UpdateTrace.tag(entry.id)) decision=\(decision.traceName) "
             + "busy=\(busy.isEmpty ? "none" : busy.joined(separator: ",")) "
-            + "differs=\(differs.isEmpty ? "none" : differs.joined(separator: ","))")
+            + "differs=\(differs.isEmpty ? "none" : differs.joined(separator: ",")) "
+            + "waited=\(UpdateTrace.seconds(waited))")
     }
     #endif
+
+    /// A tap that started no app: the launch's recheck goes on with what the tap left.
+    private func resumeRecheck() async {
+        await library?.resumeRecheck()
+        await recheckAll()
+    }
 
     /// One tap on an installed app (decision 3): starts it, after signing its native code when the current
     /// signer did not sign it; nil once it starts or an error message says why not. A tap while another
@@ -476,24 +495,33 @@ final class LibraryModel {
     func launch(_ tapped: LibraryEntry, startIntent: String? = nil) async -> LaunchBlock? {
         guard !isLaunching, !Restart.isUnderway else { return nil }
         isLaunching = true
-        defer { isLaunching = false }
+        #if DEBUG
+        let tapStart = ContinuousClock.now
+        #endif
+        var pausedRecheck = false
+        defer {
+            isLaunching = false
+            // A tap that starts no app lets the launch's recheck go on; one that starts it ends this process.
+            if pausedRecheck && !Restart.isUnderway { Task { await resumeRecheck() } }
+        }
         var entry = entries.first { $0.id == tapped.id } ?? tapped
         // An app another Minato checked and the recheck has not reached, or the one it is checking now, is checked
-        // first: the library does one call at a time, so this call comes next, and the tap goes on with the new
+        // first, in one call to the library that also stops the recheck after the entry it is checking, so that this
+        // app waits for that one entry at most and starts without the rest competing, and the tap goes on with the new
         // report instead of saying "Updating…" and asking for a second tap.
         if let library {
             await checks?.value
-            let waiting = await library.entriesToRecheck().contains(entry.id)
-            if recheckingIDs.contains(entry.id) || waiting {
+            if pendingRecheck.contains(entry.id) || recheckingIDs.contains(entry.id) {
                 signingBeforeStart.insert(entry.id)
-                let wasChecking = recheckingIDs.contains(entry.id)
-                _ = try? await library.recheck(id: entry.id)
+                pausedRecheck = true
+                _ = try? await library.recheckFirst(id: entry.id)
                 signingBeforeStart.remove(entry.id)
                 recheckingIDs.remove(entry.id)
+                pendingRecheck.remove(entry.id)
                 entries = await library.entries
                 entry = entries.first { $0.id == tapped.id } ?? entry
                 #if DEBUG
-                await library.trace("tap-recheck app=\(UpdateTrace.tag(entry.id)) was-checking=\(wasChecking ? 1 : 0)")
+                await library.trace("tap-recheck app=\(UpdateTrace.tag(entry.id))")
                 #endif
             }
         }
@@ -515,7 +543,7 @@ final class LibraryModel {
         }
         #if DEBUG
         SessionCheck.event("decision \(decision) signer \(signer.fingerprint ?? "none")")
-        await traceTap(entry, decision, signer: signer)
+        await traceTap(entry, decision, signer: signer, waited: ContinuousClock.now - tapStart)
         let tapped = ContinuousClock.now
         #endif
         switch decision {
