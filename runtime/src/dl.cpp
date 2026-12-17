@@ -551,7 +551,7 @@ LibraryFiles &library_files() {
 /// library folder holds stays missing.
 void offer_library_file(std::string_view guest) {
     auto &files = library_files();
-    std::string file;
+    std::string file, container_path;
     {
         const std::lock_guard lock(files.mutex);
         const auto found = library_at(files.directories, std::string(guest));
@@ -571,8 +571,16 @@ void offer_library_file(std::string_view guest) {
             }
             files.written.emplace(container, file);
         }
+        container_path = container;
     }
-    if (!file.empty()) vfs::mount(guest, file);
+    if (file.empty()) return;
+    // One file for the guest: the library's lines in /proc/self/maps give its container's device and inode
+    // (proc.cpp), and so does every stat of this file.
+    struct stat written{}, original{};
+    if (::stat(file.c_str(), &written) == 0 && ::stat(container_path.c_str(), &original) == 0) {
+        vfs::show_identity({written.st_dev, written.st_ino}, {original.st_dev, original.st_ino});
+    }
+    vfs::mount(guest, file);
 }
 
 /// Adds a library folder to State's and to offer_library_file's, and hands vfs the hook, once; with dl's lock held.

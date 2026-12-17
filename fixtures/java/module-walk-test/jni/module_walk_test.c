@@ -12,7 +12,8 @@
 //   4. which module gives this library sigaction and signal (libsigchain interposes them in an app with ART);
 //   5. a SIGSEGV it causes itself under a handler of its own: leaving the handler by siglongjmp, and returning from it
 //      with the context changed;
-//   6. the line of /proc/self/maps at linker64's base: the file mapped there, by its name's form.
+//   6. the line of /proc/self/maps at linker64's base: the file mapped there, by its name's form; and whether the
+//      vdso's lines map no file (device, inode and offset 0), as Linux's special mapping has none.
 // Every read of memory the routes find goes through process_vm_readv, so that a wrong pointer fails a call instead of
 // faulting.
 #define _GNU_SOURCE  // process_vm_readv
@@ -458,6 +459,33 @@ static void say_maps(const char *label, size_t module) {
         starts ? "starts at the base" : "starts below the base");
 }
 
+// Whether /proc/self/maps has [vdso] lines and each maps no file: device, inode and offset 0.
+static void say_vdso_maps(void) {
+    FILE *maps = fopen("/proc/self/maps", "re");
+    if (maps == NULL) {
+        say("maps [vdso]: unreadable\n");
+        return;
+    }
+    char line[1024];
+    int lines = 0, of_no_file = 0;
+    while (fgets(line, sizeof line, maps) != NULL) {
+        unsigned long long offset, inode;
+        unsigned device_major, device_minor;
+        int name_at = 0;
+        const int fields = sscanf(line, "%*x-%*x %*s %llx %x:%x %llu %n", &offset, &device_major, &device_minor, &inode,
+                                  &name_at);
+        if (fields != 4 || name_at == 0) {
+            continue;
+        }
+        line[strcspn(line, "\n")] = '\0';
+        if (strcmp(line + name_at, "[vdso]") != 0) continue;
+        ++lines;
+        if (offset == 0 && device_major == 0 && device_minor == 0 && inode == 0) ++of_no_file;
+    }
+    fclose(maps);
+    say("maps [vdso]: %s\n", lines == 0 ? "no line" : of_no_file == lines ? "of no file" : "of a file");
+}
+
 // Which module gives this library `address`, a function it calls through its own GOT.
 static void say_provider(const char *label, void *address) {
     Dl_info info;
@@ -525,6 +553,7 @@ JNIEXPORT jstring JNICALL Java_io_github_kisame76_minato_test_modulewalk_ModuleW
     say_dladdr("own", (void *)module_walk_marker, 9, "module_walk_marker");
     say_dladdr("linker", (void *)entries[1].symbol_address, 1, "__loader_dlopen");
     say_maps("linker", 1);
+    say_vdso_maps();
     say_provider("sigaction", (void *)sigaction);
     say_provider("signal", (void *)signal);
     walk_probe();

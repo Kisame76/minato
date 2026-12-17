@@ -660,6 +660,20 @@ int shown_protection(int host, const Label *label) {
                : host;
 }
 
+/// The device and inode a mapped object's lines show: those the guest's stat gives for the file at its name, so that
+/// a line and its file agree as on Android; the container's, the file the object's pages come from, where the guest
+/// finds no file there yet, which a library file dl.cpp writes there later shows as well (vfs::show_identity).
+vfs::Identity object_identity(const dl::MappedObject &object) {
+    struct stat status{};
+    if (object.path.starts_with('/')) {
+        if (const auto host = vfs::present_host_path(object.path); host && ::stat(host->c_str(), &status) == 0) {
+            return vfs::shown_identity({status.st_dev, status.st_ino});
+        }
+    }
+    if (::stat(object.container.c_str(), &status) != 0) return {};
+    return {status.st_dev, status.st_ino};
+}
+
 std::vector<Label> guest_labels() {
     std::vector<Label> labels;
     {
@@ -675,12 +689,13 @@ std::vector<Label> guest_labels() {
         }
     }
     for (const auto &object : dl::mapped_objects()) {
-        // The device and inode of the container, the file the object's pages come from.
-        struct stat status{};
-        ::stat(object.container.c_str(), &status);
-        const auto device = static_cast<std::uint32_t>(status.st_dev);
-        Label file{.begin = 0, .end = 0, .name = object.path, .file = true, .offset = 0, .major = (device >> 24) & 0xff,
-                   .minor = device & 0xff'ffff, .inode = status.st_ino};
+        // The vDSO ("[vdso]") is a special mapping, of no file: device, inode and offset 0 and no link in map_files,
+        // as Linux's _install_special_mapping leaves its vm_file null.
+        const bool special = object.path.starts_with('[');
+        const auto identity = special ? vfs::Identity{} : object_identity(object);
+        const auto device = static_cast<std::uint32_t>(identity.device);
+        Label file{.begin = 0, .end = 0, .name = object.path, .file = !special, .offset = 0,
+                   .major = (device >> 24) & 0xff, .minor = device & 0xff'ffff, .inode = identity.inode};
         if (object.program_headers == nullptr) {
             file.begin = object.image_begin;
             file.end = object.image_end;
@@ -796,6 +811,36 @@ std::vector<Piece> pieces_of(const std::vector<Label> &labels) {
         }
     }
     return pieces;
+}
+
+/// Whether a session logged its first read of maps (note_maps_read).
+std::atomic<bool> logged_maps_read{false};
+
+/// In a real session (MINATO_LOADER_LOG), one line at the first open of maps, so that a device log shows which
+/// identity its library lines give: how many loaded objects it names by a path, at how many of those the guest finds a
+/// file now (their lines give that file's device and inode; the others give their container's, which dl's library
+/// file shows once it is written), and whether [vdso] is there as a mapping of no file. Counts only, no names:
+/// "I/apkrt   : maps read: 41 libraries by path, 12 with a file at it, [vdso] of no file".
+void note_maps_read() {
+    if (::getenv("MINATO_LOADER_LOG") == nullptr) return;
+    if (logged_maps_read.exchange(true, std::memory_order_relaxed)) return;
+    std::size_t named = 0, present = 0;
+    bool vdso = false;
+    for (const auto &object : dl::mapped_objects()) {
+        if (object.path == "[vdso]") vdso = true;
+        if (!object.path.starts_with('/')) continue;
+        ++named;
+        struct stat status{};
+        const auto host = vfs::present_host_path(object.path);
+        if (host && ::stat(host->c_str(), &status) == 0) ++present;
+    }
+    char line[160];
+    const int length = std::snprintf(line, sizeof line,
+                                     "I/apkrt   : maps read: %zu libraries by path, %zu with a file at it, [vdso] %s\n",
+                                     named, present, vdso ? "of no file" : "absent");
+    if (length > 0) {
+        static_cast<void>(::write(STDERR_FILENO, line, std::min(static_cast<std::size_t>(length), sizeof line - 1)));
+    }
 }
 
 /// /proc/self/maps: a line for each piece.
@@ -1331,17 +1376,24 @@ void map_file(std::uint64_t begin, std::uint64_t end, int fd, std::uint64_t offs
     const auto description = descriptors::get(fd);
     const auto path = descriptor_target(fd);
     if (!description || !path) return;  // a file outside every mount stays anonymous, as the host's own do
-    struct stat status{};
-    ::fstat(description->host(), &status);
-    const auto device = static_cast<std::uint32_t>(status.st_dev);
+    // The device and inode fstat gives the guest for the file, as Linux's line gives its vm_file's: a library file
+    // dl.cpp wrote shows its container's (vfs::show_identity), a file of /dev/__properties__ its own (stat_entry).
+    struct {
+        std::uint64_t dev, ino;
+        std::uint8_t rest[112];
+    } status{};  // Linux's struct stat on arm64, its first two fields
+    static_assert(sizeof status == 128);
+    if (sys::sys_fstat(fd, reinterpret_cast<std::uint64_t>(&status)) != 0) status = {};
+    const auto major = static_cast<std::uint32_t>((status.dev >> 8) & 0xfff);
+    const auto minor = static_cast<std::uint32_t>((status.dev & 0xff) | ((status.dev >> 12) & 0xfff00));
     // The host descriptor has the guest's access mode (sys_openat): opened for writing, its map_files link is 0600.
     const int access = ::fcntl(description->host(), F_GETFL);
     const bool writable = access >= 0 && (access & O_ACCMODE) != O_RDONLY;
     auto &current = state();
     const std::lock_guard lock(current.mutex);
     forget(current, begin, end);
-    insert(current, {.begin = begin, .end = end, .path = *path, .offset = offset, .major = (device >> 24) & 0xff,
-                     .minor = device & 0xff'ffff, .inode = status.st_ino, .shared = shared, .writable = writable});
+    insert(current, {.begin = begin, .end = end, .path = *path, .offset = offset, .major = major, .minor = minor,
+                     .inode = status.ino, .shared = shared, .writable = writable});
 }
 
 void unmap(std::uint64_t begin, std::uint64_t end) {
@@ -1481,7 +1533,10 @@ std::optional<long> open(std::string_view path, int linux_flags) {
             }
         }
         if (*entry == "stat") contents = stat_line();
-        if (*entry == "maps") contents = maps();
+        if (*entry == "maps") {
+            contents = maps();
+            note_maps_read();
+        }
         if (*entry == "smaps") contents = smaps();
         if (*entry == "cmdline") contents = cmdline();
         if (*entry == "status") contents = status();
@@ -1564,15 +1619,22 @@ std::optional<int> descriptor_entry(std::string_view path) {
 std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
     using Type = StatEntry::Type;
     // /dev/__properties__ on its tmpfs (properties.h): the folder 0711, two links (no appcompat_override folder on a
-    // user build), its size tmpfs's 20 bytes per entry and two (BOGO_DIRENT_SIZE); each file 0444 with its size.
+    // user build), its size tmpfs's 20 bytes per entry and two (BOGO_DIRENT_SIZE); each file 0444 with its size. Each
+    // has one device and inode, which its lines in /proc/self/maps give too, as on Android, though every open of a
+    // file writes its contents into a new host file: /dev's tmpfs is an anonymous device, major 0 as every tmpfs's
+    // (get_anon_bdev), whose minor Linux gives in mount order and the runtime fixes; the inode is the one the folder's
+    // listing gives (listed_inode).
+    constexpr std::uint64_t dev_tmpfs = 5;  // 0:5 in Linux's encoding
     if (path == properties::path) {
         const auto files = properties::files().size();
-        return StatEntry{Type::directory, 0711, 2, static_cast<std::int64_t>(20 * (files + 2)), false, 01, false, true};
+        return StatEntry{Type::directory, 0711, 2, static_cast<std::int64_t>(20 * (files + 2)), false, 01, false, true,
+                         0, dev_tmpfs, listed_inode(path)};
     }
     if (const auto file = properties_entry(path)) {
         const auto size = properties::size_of(*file);
         if (!size) return StatEntry{};
-        return StatEntry{Type::regular, 0444, 1, static_cast<std::int64_t>(*size), false, 04, false, true};
+        return StatEntry{Type::regular, 0444, 1, static_cast<std::int64_t>(*size), false, 04, false, true, 0, dev_tmpfs,
+                         listed_inode(path)};
     }
     // tracefs (init.rc mounts it at /sys/kernel/tracing with gid=3012, AID_READTRACEFS, and makes it 0755 at late-fs;
     // atrace.rc makes trace_marker 0222): every domain may search the folder and write the marker (private/domain.te:

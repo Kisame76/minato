@@ -170,6 +170,10 @@ struct StatEntry {
     bool hidden = false;
     bool tmpfs = false;  // on tmpfs: a block size of a page and blocks for its size, not procfs's
     std::uint32_t gid = 0;  // the group of an entry the app does not own: root's, tracefs's readtracefs (3012)
+    // Its device in Linux's encoding and its inode, which stat, fstat and the lines of /proc/self/maps that map it give
+    // alike: those of /dev/__properties__'s files; 0 for the others.
+    std::uint64_t device = 0;
+    std::uint64_t inode = 0;
 };
 std::optional<StatEntry> stat_entry(std::string_view path, bool follow);
 

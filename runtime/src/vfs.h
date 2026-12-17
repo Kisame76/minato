@@ -3,6 +3,8 @@
 // not exist for the guest. The file syscalls (sys_files.cpp) resolve every path through here.
 #pragma once
 
+#include <sys/types.h>
+
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -31,7 +33,7 @@ std::optional<std::string> link_target(std::string_view guest);
 void mount(std::string_view guest, std::string_view host);
 
 /// Back to the start: only the devices every Linux system has (/dev/null, /dev/zero, /dev/random,
-/// /dev/urandom, backed by the host's), and the root as the working directory.
+/// /dev/urandom, backed by the host's), the root as the working directory, and no shown identity.
 void reset();
 
 /// A live mount of the host directory `host` under the guest path `guest` while the guest runs (ADR-0057):
@@ -50,6 +52,26 @@ int unmount(int id);
 
 /// The host path of a guest path in normal form, or nullopt when no mount covers it.
 std::optional<std::string> host_path(std::string_view guest);
+
+/// host_path without the missing-library hook (set_missing_library_hook): what a mount holds at `guest` now, so that
+/// a look at a library's name writes no library file.
+std::optional<std::string> present_host_path(std::string_view guest);
+
+/// A host file's device and inode, as the host's stat gives them.
+struct Identity {
+    dev_t device = 0;
+    ino_t inode = 0;
+    friend bool operator==(const Identity &, const Identity &) = default;
+};
+
+/// Has the guest see the host file `file` as `shown` wherever it sees a device and an inode: stat, fstat, a folder's
+/// listing and /proc/self/maps. dl.cpp's library files, which it writes from a library's container when the guest
+/// first names one, show the container's, which maps gives the library's lines from the start, so that a line and the
+/// file at its name agree as on Android. Kept until reset().
+void show_identity(Identity file, Identity shown);
+
+/// The device and inode the guest sees for the host file `file`: those show_identity gave it, else its own.
+Identity shown_identity(Identity file);
 
 /// Whether some mount or guest link lies strictly below `guest` (in normal form), so the guest sees `guest` as a
 /// directory even though no mount covers it: the parent directories of the app's storage mounts and links, such as

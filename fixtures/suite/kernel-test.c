@@ -17,7 +17,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -113,6 +115,37 @@ static void main_stack(void) {
     printf("/proc/self/maps: libc's code: %s\n", libc);
 }
 
+/// What /proc/self/maps says of the files it names, as a check of the process's own mappings compares them: each
+/// line's device and inode are those stat gives for the file at its name; and an open maps is a read-only file to
+/// fstat as to stat.
+static void maps_files(void) {
+    FILE *maps = fopen("/proc/self/maps", "re");
+    char line[1024];
+    int named = 0, same = 0;
+    while (maps != NULL && fgets(line, sizeof line, maps) != NULL) {
+        unsigned long long begin, end, offset, inode;
+        char permissions[5];
+        unsigned device_major, device_minor;
+        int prefix = 0;
+        if (sscanf(line, "%llx-%llx %4s %llx %x:%x %llu %n", &begin, &end, permissions, &offset, &device_major,
+                   &device_minor, &inode, &prefix) != 7) {
+            continue;
+        }
+        line[strcspn(line, "\n")] = '\0';
+        const char *name = line + prefix;
+        struct stat file;
+        if (name[0] != '/' || stat(name, &file) != 0) continue;  // anonymous, special, or gone
+        ++named;
+        if (major(file.st_dev) == device_major && minor(file.st_dev) == device_minor && file.st_ino == inode) ++same;
+    }
+    struct stat open_maps = {0};
+    const int got = maps != NULL ? fstat(fileno(maps), &open_maps) : -1;
+    if (maps != NULL) fclose(maps);
+    printf("/proc/self/maps: every file line's device and inode are its file's: %s\n", yes(named > 0 && same == named));
+    printf("/proc/self/maps: an open one is a file of mode 0444 and size 0: %s\n",
+           yes(got == 0 && open_maps.st_mode == (S_IFREG | 0444) && open_maps.st_size == 0));
+}
+
 /// bionic's realpath opens the path and reads the link /proc/self/fd/<n>.
 static void links(void) {
     char resolved[PATH_MAX];
@@ -191,6 +224,7 @@ int main(int argc, char **argv) {
     kernel();
     environment();
     main_stack();
+    maps_files();
     links();
     processors();
     requeue();

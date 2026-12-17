@@ -14,6 +14,8 @@ main thread stack: 8388608 bytes, holds the stack pointer: yes
 /proc/self/maps: every line parses: yes, names at column 73: yes
 /proc/self/maps: [stack] holds the stack pointer: yes, the program's code is named: yes
 /proc/self/maps: libc's code: /apex/com.android.runtime/lib64/bionic/libc.so
+/proc/self/maps: every file line's device and inode are its file's: yes
+/proc/self/maps: an open one is a file of mode 0444 and size 0: yes
 realpath: /data/local/tmp/kernel-test-file
 /proc/self/fd: a pipe's link starts with pipe:[ and ends with ]: yes
 processors: configured, online and in the affinity agree: yes, more than one: yes

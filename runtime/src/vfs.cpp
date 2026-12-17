@@ -95,6 +95,10 @@ std::string cwd = "/";                  // guarded by mutex
 int next_live_id = 1;                   // guarded by mutex; the next live mount's id, never reused
 std::vector<int> retired_folders;       // guarded by mutex; unmounted live folders kept open until reset (tests),
                                         // else reclaimed at process exit (no reset caller in production)
+// show_identity's files and what the guest sees for each; guarded by mutex. `any_shown` lets shown_identity, which
+// every stat asks, skip the lock while there is none.
+std::vector<std::pair<Identity, Identity>> shown_identities;
+std::atomic<bool> any_shown{false};
 
 /// Whether `path` is `prefix` or lies below it; both absolute and normal.
 bool covers(std::string_view prefix, std::string_view path) {
@@ -258,6 +262,8 @@ void reset() {
     retired_folders.clear();
     mounts = devices();
     cwd = "/";
+    shown_identities.clear();
+    any_shown.store(false);
 }
 
 int mount_live(std::string_view guest, std::string_view host) {
@@ -307,10 +313,35 @@ int unmount(int id) {
 
 std::optional<std::string> host_path(std::string_view guest) {
     offer_missing_library(guest);
+    return present_host_path(guest);
+}
+
+std::optional<std::string> present_host_path(std::string_view guest) {
     const std::lock_guard lock(mutex);
     const Mount *best = deepest(guest);
     if (best == nullptr) return std::nullopt;
     return rebase(guest, best->guest, best->host);
+}
+
+void show_identity(Identity file, Identity shown) {
+    const std::lock_guard lock(mutex);
+    for (auto &[known, seen] : shown_identities) {
+        if (known == file) {
+            seen = shown;
+            return;
+        }
+    }
+    shown_identities.emplace_back(file, shown);
+    any_shown.store(true);
+}
+
+Identity shown_identity(Identity file) {
+    if (!any_shown.load()) return file;
+    const std::lock_guard lock(mutex);
+    for (const auto &[known, seen] : shown_identities) {
+        if (known == file) return seen;
+    }
+    return file;
 }
 
 std::optional<std::string> guest_path(std::string_view host) {

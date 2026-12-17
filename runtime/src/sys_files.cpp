@@ -427,6 +427,13 @@ Owner android_owner(std::string_view path) {
             entry = path.find('/', entry + 1);
         }
         if (folder_at(entry, "/lib")) return {system_uid, system_uid, 0755};
+        // The APKs PackageInstallerSession writes into the code folder, base.apk and a set's split APKs: system's with
+        // 0644, whatever mode the host's file has [verified: env-probe-test's base.apk line on the emulator,
+        // 2026-12-17].
+        if (entry != std::string_view::npos && path.find('/', entry + 1) == std::string_view::npos &&
+            path.size() > entry + 5 && ::strncasecmp(path.data() + path.size() - 4, ".apk", 4) == 0) {
+            return {system_uid, system_uid, 0644};
+        }
         // ART Service's oat folder and the ISA's folder in it (code_oat_level): system's with 0751; a file there keeps
         // the host's mode, as the compiled code below them does.
         if (code_oat_level(path) != 0) {
@@ -572,8 +579,10 @@ LinuxStat implied_directory_status(const std::string &guest) {
 LinuxStat to_linux_stat(const struct stat &host, Owner owner) {
     owner = by_type(owner, host.st_mode);
     LinuxStat result{};
-    result.dev = to_linux_device(host.st_dev);
-    result.ino = host.st_ino;
+    // A library file dl.cpp wrote shows its container's device and inode, as its lines in /proc/self/maps do.
+    const auto shown = vfs::shown_identity({host.st_dev, host.st_ino});
+    result.dev = to_linux_device(shown.device);
+    result.ino = shown.inode;
     result.mode = mode_of(host.st_mode, owner);
     result.nlink = host.st_nlink;
     result.uid = owner.uid;
@@ -624,6 +633,8 @@ LinuxStat proc_stat(const proc::StatEntry &entry) {
                              : entry.type == Type::symlink   ? S_IFLNK
                                                              : S_IFREG;
     result.mode = type | entry.mode;
+    result.dev = entry.device;
+    result.ino = entry.inode;
     result.nlink = entry.nlink;
     result.size = entry.size;
     result.blksize = procfs_block_size;
@@ -760,6 +771,18 @@ long sys_fstat(int fd, std::uint64_t buffer) {
     if (const KernelFiles files = kernel_files_of(description->written_path); files != KernelFiles::none) {
         set_kernel_sizes(result, files);
         note_kernel_size(description->written_path, result.size, status.st_size);
+        // A file of /proc with the mode and owner stat names, the inode's, which fstat of an open one gives too (maps
+        // is 0444, S_IRUGO in fs/proc/base.c) [verified: env-probe-test's maps line on the emulator, 2026-12-17], not
+        // those of the runtime's file in its place.
+        if (files == KernelFiles::procfs) {
+            if (const auto entry = proc::stat_entry(description->written_path, true);
+                entry && entry->type == proc::StatEntry::Type::regular) {
+                const LinuxStat named = proc_stat(*entry);
+                result.mode = named.mode;
+                result.uid = named.uid;
+                result.gid = named.gid;
+            }
+        }
     }
     *as_pointer<LinuxStat>(buffer) = result;
     return 0;
@@ -1172,7 +1195,7 @@ std::vector<descriptors::Description::MountedEntry> mounted_entries_of(int folde
         descriptors::Description::MountedEntry entry{below.name, dt_dir, 0};
         if (below.mounted && ::stat(below.host.c_str(), &status) == 0) {
             entry.type = directory_entry_type(status.st_mode);
-            entry.inode = status.st_ino;
+            entry.inode = vfs::shown_identity({status.st_dev, status.st_ino}).inode;
         }
         if (entry.inode == 0) entry.inode = folder_inode(guest + "/" + below.name);
         added.push_back(std::move(entry));

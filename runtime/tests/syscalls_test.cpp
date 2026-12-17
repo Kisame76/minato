@@ -1532,6 +1532,30 @@ TEST(an_apps_extracted_libraries_are_systems_with_0755) {
     CHECK(open_guest(at_fdcwd, (code + "/lib/arm64/libfoo.so").c_str(), o_wronly) == -eacces);
 }
 
+// The APKs in an app's code folder, base.apk and a set's split APKs: system's with 0644, as PackageInstallerSession
+// writes them (env-probe-test's base.apk line on the emulator, 2026-12-17), also where each is a mount of its own over
+// a read-only host file, as an app's start mounts the imported APKs; stat and fstat alike.
+TEST(an_apps_apks_are_systems_with_0644) {
+    WholeData whole;
+    const std::string code = whole.code, imported = whole.host + "/imported";
+    CHECK(std::system(("mkdir -p '" + imported + "' && touch '" + imported + "/base.apk' '" + imported +
+                       "/split_config.xxhdpi.apk' && chmod 0444 '" + imported + "/base.apk' && chmod 0400 '" +
+                       imported + "/split_config.xxhdpi.apk'")
+                          .c_str()) == 0);
+    apkrt::vfs::mount(code + "/base.apk", imported + "/base.apk");
+    apkrt::vfs::mount(code + "/split_config.xxhdpi.apk", imported + "/split_config.xxhdpi.apk");
+    for (const std::string &path : {code + "/base.apk", code + "/split_config.xxhdpi.apk"}) {
+        LinuxStat status{};
+        CHECK(call(nr_newfstatat, {at_fdcwd, at(path), address(&status), 0}) == 0);
+        CHECK(status.uid == 1000 && status.gid == 1000 && status.mode == 0100644);
+    }
+    const auto fd = open_guest(at_fdcwd, (code + "/base.apk").c_str(), o_rdonly);
+    CHECK(fd >= 0);
+    LinuxStat status{};
+    CHECK(call(nr_fstat, {unsigned_of(fd), address(&status)}) == 0 && status.mode == 0100644);
+    call(nr_close, {unsigned_of(fd)});
+}
+
 // An app's device protected data, which ContextImpl's createDeviceProtectedStorageContext names: Android 15's zygote
 // mounts a tmpfs on /data/user_de, root's with 0751, and makes /data/user_de/0 the same (app data isolation,
 // com_android_internal_os_Zygote.cpp), so that the app sees its own folder there, a mount of its own as GuestStart
@@ -2407,6 +2431,32 @@ TEST(the_stack_limit_is_androids_and_changes_by_linuxs_rules) {
         CHECK(call(nr_getrlimit, {rlimit_nofile, address(&limits)}) == 0);
         CHECK(limits.soft == 32768 && limits.hard == 32768);
         CHECK(call(nr_getrlimit, {rlimit_as, address(&limits)}) == -enosys);
+    }));
+}
+
+// In a real session (MINATO_LOADER_LOG) the first open of maps says in one line which identity its library lines
+// give, counts only; a second open says nothing. Without loaded libraries the counts are 0 and there is no [vdso].
+TEST(the_first_read_of_maps_is_logged_once_in_a_real_session) {
+    CHECK(in_child([] {
+        int err[2];
+        CHECK(::pipe(err) == 0);
+        const int saved_err = ::dup(STDERR_FILENO);
+        ::dup2(err[1], STDERR_FILENO);
+        ::setenv("MINATO_LOADER_LOG", "1", 1);
+        for (int read = 0; read < 2; ++read) {
+            const auto fd = open_guest(at_fdcwd, "/proc/self/maps", o_rdonly);
+            CHECK(fd >= 0);
+            call(nr_close, {unsigned_of(fd)});
+        }
+        ::unsetenv("MINATO_LOADER_LOG");
+        ::dup2(saved_err, STDERR_FILENO);
+        ::close(err[1]);
+        std::string written;
+        char buffer[256];
+        for (ssize_t count; (count = ::read(err[0], buffer, sizeof buffer)) > 0;) {
+            written.append(buffer, static_cast<std::size_t>(count));
+        }
+        CHECK(written == "I/apkrt   : maps read: 0 libraries by path, 0 with a file at it, [vdso] absent\n");
     }));
 }
 
