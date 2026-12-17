@@ -2060,6 +2060,51 @@ TEST(statfs_describes_the_file_system) {
     CHECK(call(nr_statfs, {address("/nowhere"), address(&linux_statfs)}) == -enoent);
 }
 
+TEST(statfs_names_the_kernel_file_systems_of_proc_and_sys) {
+    // A program may check that /proc is procfs before it trusts what it reads there, and bionic's own tests
+    // (tests/sys_vfs_test.cpp) ask statfs and fstatfs of /proc for the page as the block size, nothing free and
+    // NAME_MAX. The runtime's files there lie in host files, whose file system must not show through. procfs's fsid is
+    // 0 0, sysfs's its own, the same for each of its files (Android 15 on the emulator).
+    constexpr std::uint64_t nr_fstatfs = 44;
+    constexpr std::int64_t proc_super_magic = 0x9fa0, sysfs_magic = 0x62656572;
+    constexpr std::int64_t st_valid = 0x20, st_relatime = 0x1000;
+    struct LinuxStatfs {
+        std::int64_t type, block_size, blocks, free, available, files, free_files;
+        std::int32_t fsid[2];
+        std::int64_t name_length, fragment_size, flags, spare[4];
+    };
+    const auto is_kernels = [](const LinuxStatfs &found, std::int64_t magic) {
+        const bool no_fsid = found.fsid[0] == 0 && found.fsid[1] == 0;
+        return found.type == magic && found.block_size == ::getpagesize() && found.fragment_size == found.block_size &&
+               found.blocks == 0 && found.free == 0 && found.available == 0 && found.files == 0 &&
+               found.free_files == 0 && no_fsid == (magic == proc_super_magic) && found.name_length == 255 &&
+               found.flags == (st_valid | st_relatime);
+    };
+    LinuxStatfs found{};
+    for (const char *path : {"/proc", "/proc/self", "/proc/self/maps"}) {
+        found = {};
+        CHECK(call(nr_statfs, {address(path), address(&found)}) == 0 && is_kernels(found, proc_super_magic));
+    }
+    CHECK(call(nr_statfs, {address("/proc/self/nowhere"), address(&found)}) == -enoent);
+    for (const char *path : {"/proc", "/proc/self/maps", "/proc/self/status"}) {
+        const auto fd = open_guest(at_fdcwd, path, o_rdonly | o_cloexec);
+        CHECK(fd >= 0);
+        found = {};
+        CHECK(call(nr_fstatfs, {unsigned_of(fd), address(&found)}) == 0 && is_kernels(found, proc_super_magic));
+        call(nr_close, {unsigned_of(fd)});
+    }
+    found = {};
+    CHECK(call(nr_statfs, {address("/sys/devices/system/cpu"), address(&found)}) == 0 &&
+          is_kernels(found, sysfs_magic));
+    const std::int32_t sysfs_fsid[2] = {found.fsid[0], found.fsid[1]};
+    const auto cpus = open_guest(at_fdcwd, "/sys/devices/system/cpu/possible", o_rdonly | o_cloexec);
+    CHECK(cpus >= 0);
+    found = {};
+    CHECK(call(nr_fstatfs, {unsigned_of(cpus), address(&found)}) == 0 && is_kernels(found, sysfs_magic));
+    CHECK(found.fsid[0] == sysfs_fsid[0] && found.fsid[1] == sysfs_fsid[1]);
+    call(nr_close, {unsigned_of(cpus)});
+}
+
 TEST(clock_gettime_maps_the_linux_clocks) {
     struct {
         std::int64_t seconds, nanoseconds;

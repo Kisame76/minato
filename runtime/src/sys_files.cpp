@@ -37,6 +37,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -2529,10 +2530,74 @@ LinuxStatfs to_linux_statfs(const struct statfs &host, bool partition_read_only)
     return result;
 }
 
+/// The kernel file system Android 15 has at a guest path whose files the runtime serves or writes in their place:
+/// procfs at /proc, tracefs at /sys/kernel/tracing and sysfs at the rest of /sys; none for every other path.
+enum class KernelTree { none, procfs, sysfs, tracefs };
+
+KernelTree kernel_tree_of(std::string_view guest) {
+    const auto in = [guest](std::string_view folder) {
+        return guest == folder || (guest.starts_with(folder) && guest[folder.size()] == '/');
+    };
+    if (in("/proc")) return KernelTree::procfs;
+    if (in("/sys/kernel/tracing")) return KernelTree::tracefs;
+    if (in("/sys")) return KernelTree::sysfs;
+    return KernelTree::none;
+}
+
+/// sysfs's fsid: Android 15 gives sysfs one of its own, two numbers that look random, the same for every file below
+/// /sys, where procfs's stays 0 0 (kernel-answers-test on the emulator, 2026-12-16; kernfs makes it from its mount's
+/// uuid, not read here). The runtime draws it once per process, never 0 0.
+std::pair<std::int32_t, std::int32_t> sysfs_fsid() {
+    static const auto fsid = [] {
+        std::uint32_t drawn[2] = {0, 0};
+        while (drawn[0] == 0 && drawn[1] == 0) ::arc4random_buf(drawn, sizeof drawn);
+        return std::pair{static_cast<std::int32_t>(drawn[0]), static_cast<std::int32_t>(drawn[1])};
+    }();
+    return fsid;
+}
+
+/// What Linux 6.6's statfs gives for such a file system: simple_statfs (fs/libfs.c), which procfs, kernfs (sysfs) and
+/// tracefs take, fills in the magic number, the page as the block size and NAME_MAX; the counts stay 0, and so does
+/// the fsid before Linux 6.7 (bionic's tests/sys_vfs_test.cpp, Check), but for sysfs's own (sysfs_fsid).
+/// statfs_by_dentry makes the fragment size the block size, and the flags are ST_VALID with the mount's: Android's
+/// init mounts all three without flags, which Linux makes relatime (ST_RELATIME).
+LinuxStatfs kernel_statfs(KernelTree tree) {
+    constexpr std::int64_t proc_super_magic = 0x9fa0, sysfs_magic = 0x62656572, tracefs_magic = 0x74726163;
+    constexpr std::int64_t st_valid = 0x20, st_relatime = 0x1000;
+    LinuxStatfs result{};
+    result.type = tree == KernelTree::procfs ? proc_super_magic
+                : tree == KernelTree::sysfs  ? sysfs_magic
+                                             : tracefs_magic;
+    result.block_size = kernel_page_size();
+    result.fragment_size = result.block_size;
+    result.name_length = 255;
+    result.flags = st_valid | st_relatime;
+    if (tree == KernelTree::sysfs) std::tie(result.fsid[0], result.fsid[1]) = sysfs_fsid();
+    return result;
+}
+
 }  // namespace
 
 long sys_statfs(std::uint64_t path, std::uint64_t buffer) {
+    // A name of /proc (or the tracefs folder) the runtime serves: its kernel file system, ENOENT where the runtime
+    // serves nothing, EPERM for a followed link of map_files, as stat finds them (proc.h stat_entry).
+    if (const auto absolute = guest_absolute(linux_at_fdcwd, path)) {
+        if (const auto tree = kernel_tree_of(*absolute); tree != KernelTree::none) {
+            if (const auto entry = proc::stat_entry(*absolute, true)) {
+                if (entry->type == proc::StatEntry::Type::absent) return -linux_errno::enoent;
+                if (entry->type == proc::StatEntry::Type::refused) return -linux_errno::eperm;
+                *as_pointer<LinuxStatfs>(buffer) = kernel_statfs(tree);
+                return 0;
+            }
+        }
+    }
     const auto host = resolve(linux_at_fdcwd, path);
+    // The files and folders of /sys the VFS mounts (sys_cpu.h) and the folders above them: sysfs.
+    if (const auto tree = kernel_tree_of(host.guest); tree != KernelTree::none &&
+        (host.error == 0 || (host.error == -linux_errno::enoent && vfs::is_implied_directory(host.guest)))) {
+        *as_pointer<LinuxStatfs>(buffer) = kernel_statfs(tree);
+        return 0;
+    }
     if (host.error != 0) {
         // A parent directory of the app's storage mounts (e.g. /storage/emulated/0): answer with the file system the
         // storage below it lives on, so getUsableSpace/StatFs/statvfs there report the volume's space, as on Android.
@@ -2565,6 +2630,14 @@ long sys_statfs(std::uint64_t path, std::uint64_t buffer) {
 
 long sys_fstatfs(int fd, std::uint64_t buffer) {
     const auto description = descriptors::get(fd);
+    // A file or folder of /proc or /sys the runtime wrote or lists in the kernel's place (descriptors.h written_path):
+    // the kernel file system's, not the host file's that carries it.
+    if (description) {
+        if (const auto tree = kernel_tree_of(description->written_path); tree != KernelTree::none) {
+            *as_pointer<LinuxStatfs>(buffer) = kernel_statfs(tree);
+            return 0;
+        }
+    }
     const bool partition_read_only = description && read_only(*description);
     return with_host(fd, [&](int host) {
         struct statfs status;
