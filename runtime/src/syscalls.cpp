@@ -690,14 +690,20 @@ long sys_capset(std::uint64_t header_address, std::uint64_t sets_address) {
 std::mutex stack_limit_mutex;
 apkrt::descriptors::Limits stack_limit = {8 << 20, ~std::uint64_t{0}};  // guarded by stack_limit_mutex
 
+/// The guest's RLIMIT_NPROC, at first Android's: the kernel's max_threads / 2 as soft and hard limit (fork_init),
+/// which nothing between the kernel and an app changes. fork_init gives RLIMIT_SIGPENDING the same, so this is the
+/// emulator's figure that /proc/self/status shows in SigQ (proc.cpp signal_queue_limit). It limits nothing here: a
+/// process clone is EAGAIN whatever it is (sys_threads.cpp), and Linux counts the uid's threads, which differ.
+apkrt::descriptors::Limits task_limit = {9802, 9802};  // guarded by stack_limit_mutex
+
 /// prlimit64, and getrlimit and setrlimit, which are prlimit64 of the calling process. struct rlimit
 /// and struct rlimit64 are two 64-bit words on arm64. RLIMIT_NOFILE is the descriptor table's
-/// (ADR-0027) and RLIMIT_STACK Android's (ADR-0035); the other resources are not supported yet.
+/// (ADR-0027), RLIMIT_STACK (ADR-0035) and RLIMIT_NPROC Android's; the other resources are not supported yet.
 long sys_prlimit64(int pid, int resource, std::uint64_t new_address, std::uint64_t old_address) {
-    constexpr int rlimit_stack = 3, rlimit_nofile = 7;
+    constexpr int rlimit_stack = 3, rlimit_nproc = 6, rlimit_nofile = 7;
     using apkrt::descriptors::Limits;
     if (pid != 0 && pid != ::getpid()) return -linux_errno::esrch;
-    if (resource != rlimit_stack && resource != rlimit_nofile) {
+    if (resource != rlimit_stack && resource != rlimit_nproc && resource != rlimit_nofile) {
         char message[80];
         std::snprintf(message, sizeof message, "apkrt: resource limit %d is not supported yet\n", resource);
         report(message);
@@ -706,14 +712,15 @@ long sys_prlimit64(int pid, int resource, std::uint64_t new_address, std::uint64
     std::optional<Limits> requested;
     if (new_address != 0) requested = *as_pointer<const Limits>(new_address);
     Limits previous{};
-    if (resource == rlimit_stack) {
+    if (resource == rlimit_stack || resource == rlimit_nproc) {
         // setrlimit's rules, as descriptors::set_limits has them for RLIMIT_NOFILE.
         const std::lock_guard lock(stack_limit_mutex);
-        previous = stack_limit;
+        Limits &limit = resource == rlimit_stack ? stack_limit : task_limit;
+        previous = limit;
         if (requested) {
             if (requested->soft > requested->hard) return -linux_errno::einval;
-            if (requested->hard > stack_limit.hard) return -linux_errno::eperm;
-            stack_limit = *requested;
+            if (requested->hard > limit.hard) return -linux_errno::eperm;
+            limit = *requested;
         }
     } else {
         previous = apkrt::descriptors::limits();

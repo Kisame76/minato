@@ -2410,6 +2410,33 @@ TEST(the_stack_limit_is_androids_and_changes_by_linuxs_rules) {
     }));
 }
 
+TEST(the_process_limit_is_androids_and_changes_by_linuxs_rules) {
+    // RLIMIT_NPROC: Android 15's emulator gives an app the kernel's max_threads / 2 as both limits, the figure
+    // /proc/self/status shows in SigQ. A hard limit never rises again, so in a child.
+    CHECK(in_child([] {
+        constexpr std::uint64_t rlimit_nproc = 6, tasks = 9802;
+        struct Limits {
+            std::uint64_t soft, hard;
+        } limits{};
+        CHECK(call(nr_getrlimit, {rlimit_nproc, address(&limits)}) == 0);
+        CHECK(limits.soft == tasks && limits.hard == tasks);
+
+        // A lower soft limit is read back; the soft limit stays at or below the hard one, which can fall but not rise.
+        const Limits one{1, tasks};
+        CHECK(call(nr_setrlimit, {rlimit_nproc, address(&one)}) == 0);
+        limits = {};
+        CHECK(call(nr_prlimit64, {0, rlimit_nproc, 0, address(&limits)}) == 0);
+        CHECK(limits.soft == 1 && limits.hard == tasks);
+        const Limits inverted{tasks, 1};
+        CHECK(call(nr_setrlimit, {rlimit_nproc, address(&inverted)}) == -einval);
+        const Limits higher{1, tasks + 1};
+        CHECK(call(nr_setrlimit, {rlimit_nproc, address(&higher)}) == -eperm);
+        const Limits lower{1, 1};
+        CHECK(call(nr_setrlimit, {rlimit_nproc, address(&lower)}) == 0);
+        CHECK(call(nr_setrlimit, {rlimit_nproc, address(&one)}) == -eperm);
+    }));
+}
+
 // --- Sockets (ADR-0035) -----------------------------------------------------------------------------
 
 constexpr std::uint64_t nr_socket = 198;
