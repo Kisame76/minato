@@ -77,10 +77,10 @@ known_gap=(
   # Runtime gap (c): libbase, which Android 15 loads from /system/lib64 and the runtime from apex/com.android.art.
   "lib libbase.so: loaded yes folder system nolload no path-nolload no open not-found file file"
   "lib libbase.so: loaded yes folder apex-com.android.art nolload no path-nolload no open not-found file file"
-  # Runtime gap (d): libneuralnetworks, which the runtime's process holds (from /system, with its file) and Android 15's
-  # does not (it is not loaded and /system/lib64/libneuralnetworks.so is absent).
+  # Runtime gap (d): /system/lib64/libneuralnetworks.so, a file on the runtime and absent on Android 15, whose library
+  # is its APEX's. Neither process holds it before the app opens it, since both lists mark it nopreload.
   "lib libneuralnetworks.so: loaded no folder - nolload no path-nolload no open ok file absent"
-  "lib libneuralnetworks.so: loaded yes folder system nolload yes path-nolload yes open ok file file"
+  "lib libneuralnetworks.so: loaded no folder - nolload no path-nolload no open ok file file"
 )
 gaps=()
 for line in "${known_gap[@]}"; do gaps+=(--gap "$line"); done

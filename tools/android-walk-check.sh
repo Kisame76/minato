@@ -36,9 +36,8 @@ package=io.github.kisame76.minato.test.androidwalk
 known_gap=(
   # Runtime gap: libraries that Android 15's app process holds and the runtime's does not (the platform's own, as
   # libbinder, libgui and libmedia, which the zygote loads) or holds from another folder (ICU and libbase from ART's
-  # rather than the i18n and system folders), and libneuralnetworks, which the runtime's process holds and Android's
-  # does not.
-  "module libc++.so:" "module libicu.so:" "module libneuralnetworks.so:" "module libandroidfw.so:" "module libbase.so:"
+  # rather than the i18n and system folders).
+  "module libc++.so:" "module libicu.so:" "module libandroidfw.so:" "module libbase.so:"
   "module libutils.so:" "module libbinder.so:" "module libui.so:" "module libgui.so:" "module libgraphicsenv.so:"
   "module libvndksupport.so:" "module libssl.so:" "module libcrypto.so:" "module libicuuc.so:" "module libicui18n.so:"
   "module libmedia.so:" "module libaudioclient.so:" "module libcamera_client.so:" "module libdebuggerd_client.so:"

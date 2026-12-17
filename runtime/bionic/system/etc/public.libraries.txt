@@ -5,6 +5,8 @@
 # links 4 of them anyway (libvulkan opens MoltenVK in about 2 ms on the Mac), and dalvikvm about 6 ms. libjnigraphics
 # came with ADR-0041 a5, marked nopreload, which libnativeloader's format has: a preload would load hwui's set at
 # every VM start, dalvikvm's too, which Android's zygote does once; an app that needs it loads it at its own start.
+# libneuralnetworks is nopreload as on Android 15 (system/core's rootdir/etc/public.libraries.android.txt at
+# android15-release), so that an app's process holds it only once the app loads it.
 libamidi.so
 libandroid.so
 libaaudio.so
@@ -25,7 +27,7 @@ libmediandk.so
 libm.so
 libnativehelper.so
 libnativewindow.so
-libneuralnetworks.so
+libneuralnetworks.so nopreload
 libOpenMAXAL.so
 libOpenSLES.so
 libstdc++.so
