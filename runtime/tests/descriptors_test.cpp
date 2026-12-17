@@ -504,6 +504,97 @@ TEST(a_code_folder_listing_is_logged_once_in_a_real_session) {
     }));
 }
 
+// Android 15's code folder of an app with code holds oat/, which ART Service makes at the install's dexopt with the
+// ISA's folder in it, both system's with 0751: the app sees oat/ in the listing and in stat and walks through it, but
+// lists neither (open EACCES, access R_OK and W_OK EACCES) [verified: code-walk-probe on the emulator, 2026-12-17].
+// Where neither the host nor a mount has one (no compiled code), the runtime shows it all the same, and it opens only
+// as a name (O_PATH); the compiled code's mount there answers the same, and the files below it open.
+TEST(a_code_folders_oat_folder_is_systems_and_lists_nothing) {
+    constexpr std::uint64_t nr_faccessat = 48, nr_newfstatat = 79, o_directory = 040000, o_path = 010000000;
+    constexpr std::uint64_t f_ok = 0, r_ok = 4, w_ok = 2, x_ok = 1;
+    constexpr std::int64_t eacces = 13;
+    Table table;
+    const std::string data = table.host + "/guest-data";
+    const std::string code = "/data/app/~~AAAA/com.example.app-BBBB", oat = code + "/oat";
+    const std::string folders = "mkdir -p '" + data + code.substr(5) + "/lib/arm64' '" + table.host + "/odex/arm64'";
+    CHECK(std::system(folders.c_str()) == 0);
+    for (const char *file : {"/apk", "/odex/arm64/base.odex"}) {
+        const int fd = ::open((table.host + file).c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+        CHECK(fd >= 0 && ::close(fd) == 0);
+    }
+    apkrt::vfs::mount("/data", data);
+    apkrt::vfs::mount(code + "/base.apk", table.host + "/apk");
+
+    // name and DT_* type of each entry of the code folder
+    const auto list = [&] {
+        std::multiset<std::string> names;
+        const auto directory = call(nr_openat, {at_fdcwd, address(code.c_str()), o_rdonly | o_directory, 0});
+        CHECK(directory >= 0);
+        alignas(8) char records[512];
+        for (long used; (used = call(nr_getdents64, {unsigned_of(directory), address(records), sizeof records})) > 0;) {
+            for (long at = 0; at < used;) {
+                names.insert(std::string(records + at + 19) + ":" + std::to_string(int{records[at + 18]}));
+                std::uint16_t length;
+                std::memcpy(&length, records + at + 16, 2);
+                at += length;
+            }
+        }
+        call(nr_close, {unsigned_of(directory)});
+        return names;
+    };
+    // mode (octal), uid and gid of a struct stat as Linux fills it
+    const auto described = [](const unsigned char *status) {
+        std::uint32_t mode, uid, gid;
+        std::memcpy(&mode, status + 16, 4);
+        std::memcpy(&uid, status + 24, 4);
+        std::memcpy(&gid, status + 28, 4);
+        char text[40];
+        std::snprintf(text, sizeof text, "%o %u:%u", mode, uid, gid);
+        return std::string(text);
+    };
+    const auto stat_of = [&](const std::string &path) {
+        alignas(8) unsigned char status[128] = {};
+        const auto answer = call(nr_newfstatat, {at_fdcwd, address(path.c_str()), address(status), 0});
+        return answer == 0 ? described(status) : "error " + std::to_string(answer);
+    };
+    // access's answers to F_OK, R_OK, W_OK and X_OK
+    const auto access_of = [&](const std::string &path) {
+        std::string answers;
+        for (const std::uint64_t mode : {f_ok, r_ok, w_ok, x_ok}) {
+            answers += std::to_string(call(nr_faccessat, {at_fdcwd, address(path.c_str()), mode})) + " ";
+        }
+        return answers;
+    };
+    const auto open_of = [&](const std::string &path, std::uint64_t flags) {
+        return call(nr_openat, {at_fdcwd, address(path.c_str()), flags, 0});
+    };
+    const std::multiset<std::string> android = {".:4", "..:4", "base.apk:8", "lib:4", "oat:4"};
+
+    // no compiled code: the runtime shows the folder
+    CHECK(list() == android);
+    CHECK(stat_of(oat) == "40751 1000:1000");
+    CHECK(access_of(oat) == "0 -13 -13 0 ");
+    CHECK(open_of(oat, o_rdonly | o_directory) == -eacces);
+    CHECK(open_of(oat, o_rdonly) == -eacces);
+    const auto name = open_of(oat, o_path | o_cloexec);
+    CHECK(name >= 0);
+    alignas(8) unsigned char status[128] = {};
+    CHECK(call(nr_fstat, {unsigned_of(name), address(status)}) == 0 && described(status) == "40751 1000:1000");
+    call(nr_close, {unsigned_of(name)});
+
+    // the compiled code's mount (GuestStart's oat folder): the same, for the ISA's folder too; its files open
+    apkrt::vfs::mount(oat, table.host + "/odex");
+    CHECK(list() == android);
+    for (const std::string &folder : {oat, oat + "/arm64"}) {
+        CHECK(stat_of(folder) == "40751 1000:1000");
+        CHECK(access_of(folder) == "0 -13 -13 0 ");
+        CHECK(open_of(folder, o_rdonly | o_directory) == -eacces);
+    }
+    const auto odex = open_of(oat + "/arm64/base.odex", o_rdonly | o_cloexec);
+    CHECK(odex >= 0);
+    call(nr_close, {unsigned_of(odex)});
+}
+
 TEST(directory_calls_go_through_the_table) {
     Table table;
     const std::string directory_path = table.host + "/dir";

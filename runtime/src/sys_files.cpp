@@ -352,6 +352,36 @@ constexpr std::uint32_t system_uid = 1000;       // AID_SYSTEM
 constexpr std::uint32_t shell_gid = 2000;        // AID_SHELL
 constexpr std::uint32_t ext_data_rw_gid = 1078;  // AID_EXT_DATA_RW
 
+/// Which of ART Service's folders in an app's code folder the guest path `path` (in normal form) names: 1 for its oat
+/// folder, /data/app/~~<a>/<package>-<b>/oat, 2 for an ISA's folder in it (oat/arm64), 0 for any other path. ART
+/// Service makes both at the install's dexopt of an app with code, system's with 0751: PrimaryDexopter's
+/// getPermissionSettings gives them SYSTEM_UID, SYSTEM_UID, not readable and executable by others, which artd's
+/// PrepareArtifactsDirs applies to both with DirFsPermissionToMode (artd/file_utils.cc, android15-release). So the app
+/// walks through them to its compiled code but lists neither [verified: code-walk-probe on the emulator, 2026-12-17].
+/// The folders match without regard to ASCII case, as android_owner's do.
+int code_oat_level(std::string_view path) {
+    constexpr std::string_view apps = "/data/app/";
+    if (path.size() <= apps.size() || ::strncasecmp(path.data(), apps.data(), apps.size()) != 0) return 0;
+    std::string_view rest = path.substr(apps.size());
+    std::string_view parts[4];
+    std::size_t count = 0;
+    while (!rest.empty()) {
+        if (count == 4) return 0;
+        const auto slash = rest.find('/');
+        parts[count++] = rest.substr(0, slash);
+        rest = slash == std::string_view::npos ? std::string_view() : rest.substr(slash + 1);
+    }
+    if (count < 3 || parts[2].size() != 3 || ::strncasecmp(parts[2].data(), "oat", 3) != 0) return 0;
+    return static_cast<int>(count) - 2;
+}
+
+/// The inode of a folder no host file stands for, at the guest path `guest`: FNV-1a of the path, never 0.
+std::uint64_t folder_inode(std::string_view guest) {
+    std::uint64_t hash = 14695981039346656037u;
+    for (const char c : guest) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211u;
+    return hash != 0 ? hash : 1;
+}
+
 /// The owner Android 15 gives the file at the guest path `path` (ADR-0039 decision 3) [verified: the emulator,
 /// 2026-10-01]: an app's code folder under /data/app belongs to system, the rest of /data to the app, external
 /// storage to the app with the group ext_data_rw, /proc's files as task_dump_owner gives them (proc::stat_entry's
@@ -397,6 +427,12 @@ Owner android_owner(std::string_view path) {
             entry = path.find('/', entry + 1);
         }
         if (folder_at(entry, "/lib")) return {system_uid, system_uid, 0755};
+        // ART Service's oat folder and the ISA's folder in it (code_oat_level): system's with 0751; a file there keeps
+        // the host's mode, as the compiled code below them does.
+        if (code_oat_level(path) != 0) {
+            return {.uid = system_uid, .gid = system_uid, .typed = true, .folder_uid = system_uid,
+                    .folder_gid = system_uid, .folder_mode = 0751};
+        }
         return {system_uid, system_uid, depth == 1 ? mode_t{0771} : depth == 2 ? mode_t{0775} : mode_t{0}};
     }
     // Where SystemUI and idmap2 leave Monet's overlays (ADR-0043 f): system's, the folder 0771 and its files 0644
@@ -512,7 +548,8 @@ const ImpliedStorage *implied_storage_of(std::string_view guest) {
 /// the guest sees it as a directory, as Android does; one of the storage parents above with its own mode and owner,
 /// else (another synthesised parent) an APEX's folder's owner and mode, or android_owner's owner with 0771, or with
 /// 0755 on a system partition (read_only), such as Android's empty folders /system/lib64 and /system_ext/lib64 (vfs.h),
-/// as fs_config gives a folder it does not list there (root's, 0755: libcutils/fs_config.cpp, android15-release).
+/// as fs_config gives a folder it does not list there (root's, 0755: libcutils/fs_config.cpp, android15-release). An
+/// app's oat folder the runtime shows (synthesized_oat) has the inode its code folder's listing gives it.
 LinuxStat implied_directory_status(const std::string &guest) {
     LinuxStat dir{};
     dir.nlink = 2;
@@ -528,6 +565,7 @@ LinuxStat implied_directory_status(const std::string &guest) {
     dir.mode = S_IFDIR | (found.typed ? owner.mode : read_only(guest) ? mode_t{0755} : mode_t{0771});
     dir.uid = owner.uid;
     dir.gid = owner.gid;
+    if (code_oat_level(guest) == 1) dir.ino = folder_inode(guest);
     return dir;
 }
 
@@ -873,6 +911,20 @@ std::optional<struct stat> entry_at(const HostPath &host, bool follow) {
     return status;
 }
 
+/// Whether `host` names an app's oat folder (code_oat_level 1) that neither the host nor a mount has, in a code folder
+/// that is there: Android 15 has one for every app with code, so the runtime shows it (stat, access, an O_PATH open,
+/// the code folder's listing) with Android's owner and mode, and a read open is EACCES, as the real one's is.
+bool synthesized_oat(const HostPath &host) {
+    if (host.error != 0 || host.link || code_oat_level(host.guest) != 1 || entry_at(host, true) || errno != ENOENT) {
+        return false;
+    }
+    const auto slash = host.path.rfind('/');
+    const std::string code = slash == std::string::npos ? std::string(".") : host.path.substr(0, slash);
+    struct stat status;
+    return ::fstatat(host.directory, code.c_str(), &status, beneath(host, AT_RESOLVE_BENEATH)) == 0 &&
+           S_ISDIR(status.st_mode);
+}
+
 /// The owner and status of a host descriptor's file, by the guest path its host path names back: root's for a file
 /// no guest path names.
 std::pair<Owner, struct stat> owned(int descriptor) {
@@ -1104,29 +1156,31 @@ unsigned char directory_entry_type(mode_t mode) {
 /// What a listing of the open host folder `folder`, the guest's `guest`, adds after the host's entries (descriptors.h
 /// mounted_entries): each name the mounts below it put there (vfs.h names_below) that the host folder lacks, with the
 /// type and inode of what is mounted there, or a folder on the way to a deeper mount. Not the import's signers.json in
-/// the code folder (ADR-0034 decision 2), which only the runtime's package manager reads: Android has none there.
+/// the code folder (ADR-0034 decision 2), which only the runtime's package manager reads: Android has none there. An
+/// app's code folder names oat/ also where neither the host nor a mount has one (synthesized_oat), as Android 15's does
+/// for every app with code.
 std::vector<descriptors::Description::MountedEntry> mounted_entries_of(int folder, const std::string &guest) {
     std::vector<descriptors::Description::MountedEntry> added;
     const auto names = vfs::names_below(guest);  // none below a file: no fstat for an open of one
+    const bool code_folder = code_oat_level(guest + "/oat") == 1;
     struct stat status;
-    if (names.empty() || ::fstat(folder, &status) != 0 || !S_ISDIR(status.st_mode)) return added;
+    if ((names.empty() && !code_folder) || ::fstat(folder, &status) != 0 || !S_ISDIR(status.st_mode)) return added;
+    constexpr unsigned char dt_dir = 4;
     for (const auto &below : names) {
         if (below.name == "signers.json" && guest.starts_with("/data/app/")) continue;
         if (::fstatat(folder, below.name.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0) continue;  // the host lists it
-        constexpr unsigned char dt_dir = 4;
         descriptors::Description::MountedEntry entry{below.name, dt_dir, 0};
         if (below.mounted && ::stat(below.host.c_str(), &status) == 0) {
             entry.type = directory_entry_type(status.st_mode);
             entry.inode = status.st_ino;
         }
-        if (entry.inode == 0) {  // a folder no host file stands for: FNV-1a of its guest path, not 0
-            std::uint64_t hash = 14695981039346656037u;
-            for (const char c : guest + "/" + below.name) {
-                hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211u;
-            }
-            entry.inode = hash != 0 ? hash : 1;
-        }
+        if (entry.inode == 0) entry.inode = folder_inode(guest + "/" + below.name);
         added.push_back(std::move(entry));
+    }
+    const auto named_oat = [](const vfs::NameBelow &below) { return below.name == "oat"; };
+    if (code_folder && std::none_of(names.begin(), names.end(), named_oat) &&
+        ::fstatat(folder, "oat", &status, AT_SYMLINK_NOFOLLOW) != 0) {
+        added.push_back({"oat", dt_dir, folder_inode(guest + "/oat")});
     }
     return added;
 }
@@ -1401,6 +1455,22 @@ long sys_readlinkat(int directory, std::uint64_t path, std::uint64_t buffer, std
 
 namespace {
 
+/// An O_PATH descriptor of a folder the runtime shows where the host has none (an implied directory, an app's oat
+/// folder): a descriptor that names the guest path `guest` (descriptors.h implied_directory), whose fstat answers the
+/// folder.
+long open_name(const std::string &guest, int flags) {
+    const int fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -to_linux_errno(errno);
+    const long number = descriptors::add(fd, (flags & linux_open::cloexec) != 0, false, 0);
+    if (number >= 0) {
+        if (const auto description = descriptors::get(static_cast<int>(number))) {
+            description->written_path = guest;
+            description->implied_directory = true;
+        }
+    }
+    return number;
+}
+
 long openat_unnoted(int directory, std::uint64_t path, int flags, int mode) {
     if (flags & linux_open::tmpfile) return -linux_errno::eopnotsupp;
     if (const auto absolute = guest_absolute(directory, path)) {
@@ -1412,19 +1482,10 @@ long openat_unnoted(int directory, std::uint64_t path, int flags, int mode) {
     }
     const auto host = resolve(directory, path);
     // An O_PATH descriptor of a directory above the app's storage mounts, which realpath (File.getCanonicalPath) opens:
-    // a descriptor that names the guest path after the links (descriptors.h implied_directory).
+    // a descriptor that names the guest path after the links.
     if (host.error == -linux_errno::enoent && (flags & linux_open::path) != 0 &&
         vfs::is_implied_directory(host.guest)) {
-        const int fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
-        if (fd < 0) return -to_linux_errno(errno);
-        const long number = descriptors::add(fd, (flags & linux_open::cloexec) != 0, false, 0);
-        if (number >= 0) {
-            if (const auto description = descriptors::get(static_cast<int>(number))) {
-                description->written_path = host.guest;
-                description->implied_directory = true;
-            }
-        }
-        return number;
+        return open_name(host.guest, flags);
     }
     // One of Android's empty folders (vfs.h is_empty_folder): it opens as a folder that lists only "." and ".."; with
     // O_CREAT it is EEXIST (O_EXCL) or EISDIR, with a write mode EISDIR, as Linux's do_open and may_open answer a
@@ -1436,6 +1497,23 @@ long openat_unnoted(int directory, std::uint64_t path, int flags, int mode) {
         return proc::open_empty_folder(host.guest, flags);
     }
     if (host.error != 0) return host.error;
+    // An app's oat folder and the ISA's folder in it are system's with 0751 (code_oat_level): an open of one for
+    // reading is EACCES, as may_open's read permission answers the app. One the runtime shows where the host has none
+    // (synthesized_oat) opens with O_PATH only, as a name; with O_CREAT it is EEXIST (O_EXCL) or EISDIR, with a write
+    // mode or O_TRUNC EISDIR, as Linux's do_open answers a folder before may_open.
+    if (const int level = code_oat_level(host.guest); level != 0) {
+        const bool shown = level == 1 && synthesized_oat(host);
+        const bool reads = (flags & (linux_open::path | linux_open::create | linux_open::truncate)) == 0 &&
+                           (flags & linux_open::access_mode) == O_RDONLY;
+        if (shown && (flags & linux_open::path) != 0) return open_name(host.guest, flags);
+        if (shown && (flags & linux_open::create) != 0) {
+            return (flags & linux_open::exclusive) != 0 ? -linux_errno::eexist : -linux_errno::eisdir;
+        }
+        if (shown) return reads ? -linux_errno::eacces : -linux_errno::eisdir;
+        if (reads) {
+            if (const auto there = entry_at(host, true); there && S_ISDIR(there->st_mode)) return -linux_errno::eacces;
+        }
+    }
     // A file that is there needs write permission to be written or truncated (O_PATH only names it), and on a read-only
     // partition answers EROFS first, a folder EISDIR first, the host's; one that is not there needs its folder to be
     // created in (may_o_create), EROFS first there too once the folder is there.
@@ -1557,6 +1635,11 @@ long faccessat_unnoted(int directory, std::uint64_t path, int mode, int flags) {
         }
         return host.error;
     }
+    // An app's oat folder the runtime shows (synthesized_oat): there for F_OK, the other modes as Linux grants them on
+    // its owner and mode (0751, system's: X_OK only).
+    if (synthesized_oat(host)) {
+        return (mode & 07 & ~granted(S_IFDIR, owner_at(host))) == 0 ? 0 : -linux_errno::eacces;
+    }
     int host_flags = host_at_flags(flags) | beneath(host, AT_RESOLVE_BENEATH);
     if (flags & linux_at_eaccess) host_flags |= AT_EACCESS;
     if (::faccessat(host.directory, host.path.c_str(), mode & 07, host_flags) != 0) return -to_linux_errno(errno);
@@ -1630,7 +1713,12 @@ long newfstatat_unnoted(int directory, std::uint64_t path, std::uint64_t buffer,
     struct stat status;
     if (::fstatat(host.directory, host.path.c_str(), &status,
                   host_at_flags(flags) | beneath(host, AT_RESOLVE_BENEATH)) != 0) {
-        return -to_linux_errno(errno);
+        const long error = -to_linux_errno(errno);
+        if (error == -linux_errno::enoent && synthesized_oat(host)) {  // an app's oat folder the runtime shows
+            *as_pointer<LinuxStat>(buffer) = implied_directory_status(host.guest);
+            return 0;
+        }
+        return error;
     }
     LinuxStat result = to_linux_stat(status, owner_at(host));
     set_kernel_sizes(result, kernel_files_of(host.guest));  // a /sys file the runtime wrote: the kernel's sizes
