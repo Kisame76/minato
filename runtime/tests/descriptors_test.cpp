@@ -467,6 +467,43 @@ TEST(a_folder_listing_names_the_mounts_below_it) {
     call(nr_close, {unsigned_of(directory)});
 }
 
+// In a real session (MINATO_LOADER_LOG) the first listing that hands out the code folder's base.apk says so in one
+// line: Android's own names it added, the split APKs and other names only counted; a second listing says nothing.
+TEST(a_code_folder_listing_is_logged_once_in_a_real_session) {
+    CHECK(in_child([] {
+        Table table;
+        const std::string data = table.host + "/guest-data";
+        const std::string code = "/data/app/~~AAAA/com.example.app-BBBB";
+        const std::string folders = "mkdir -p '" + data + code.substr(5) + "/lib/arm64' '" + table.host + "/odex'";
+        if (std::system(folders.c_str()) != 0) ::_exit(3);
+        for (const char *file : {"/apk", "/split", "/metadata"}) {
+            const int fd = ::open((table.host + file).c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+            if (fd < 0 || ::close(fd) != 0) ::_exit(3);
+        }
+        apkrt::vfs::mount("/data", data);
+        apkrt::vfs::mount(code + "/base.apk", table.host + "/apk");
+        apkrt::vfs::mount(code + "/split_config.arm64_v8a.apk", table.host + "/split");
+        apkrt::vfs::mount(code + "/base.dm", table.host + "/metadata");
+        apkrt::vfs::mount(code + "/oat/arm64", table.host + "/odex");
+        int err[2];
+        if (::pipe(err) != 0) ::_exit(3);
+        const int saved_err = ::dup(STDERR_FILENO);
+        ::dup2(err[1], STDERR_FILENO);
+        ::setenv("MINATO_LOADER_LOG", "1", 1);
+        alignas(8) char records[512];
+        for (int listing = 0; listing < 2; ++listing) {
+            const auto directory = call(nr_openat, {at_fdcwd, address(code.c_str()), o_rdonly | 040000, 0});
+            while (call(nr_getdents64, {unsigned_of(directory), address(records), sizeof records}) > 0) {
+            }
+            call(nr_close, {unsigned_of(directory)});
+        }
+        ::unsetenv("MINATO_LOADER_LOG");
+        ::dup2(saved_err, STDERR_FILENO);
+        ::close(err[1]);
+        CHECK(read_all(err[0]) == "I/apkrt   : code folder listed with base.apk, oat, 1 split APK, 1 other name\n");
+    }));
+}
+
 TEST(directory_calls_go_through_the_table) {
     Table table;
     const std::string directory_path = table.host + "/dir";

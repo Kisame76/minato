@@ -1131,6 +1131,38 @@ std::vector<descriptors::Description::MountedEntry> mounted_entries_of(int folde
     return added;
 }
 
+/// Whether a session logged its code folder's listing (note_mounted_listing).
+std::atomic<bool> logged_code_folder_listing{false};
+
+/// In a real session (MINATO_LOADER_LOG), one line the first time a listing has handed out all the entries the mounts
+/// add (mounted_entries) and base.apk is among them, the code folder's: Android's own names it added, and how many
+/// split APKs and other names, which the line does not name. A device log then shows the listing as Android 15 has it
+/// also in a start that dumps no ring: "I/apkrt   : code folder listed with base.apk, oat, 1 split APK, 0 other names".
+void note_mounted_listing(const std::vector<descriptors::Description::MountedEntry> &added) {
+    if (::getenv("MINATO_LOADER_LOG") == nullptr) return;
+    const auto is_apk = [](const auto &entry) { return entry.name == "base.apk"; };
+    if (std::none_of(added.begin(), added.end(), is_apk)) return;
+    if (logged_code_folder_listing.exchange(true, std::memory_order_relaxed)) return;
+    std::string own;
+    std::size_t splits = 0, others = 0;
+    for (const auto &entry : added) {
+        if (entry.name == "base.apk" || entry.name == "lib" || entry.name == "oat") {
+            own += own.empty() ? entry.name : ", " + entry.name;
+        } else if (entry.name.starts_with("split_") && entry.name.ends_with(".apk")) {
+            ++splits;
+        } else {
+            ++others;
+        }
+    }
+    char line[200];
+    const int length =
+        std::snprintf(line, sizeof line, "I/apkrt   : code folder listed with %s, %zu split APK%s, %zu other name%s\n",
+                      own.c_str(), splits, splits == 1 ? "" : "s", others, others == 1 ? "" : "s");
+    if (length > 0) {
+        static_cast<void>(::write(STDERR_FILENO, line, std::min(static_cast<std::size_t>(length), sizeof line - 1)));
+    }
+}
+
 // --- Directory streams ---------------------------------------------------------------------------------
 //
 // getdents64 reads a directory through a DIR* of its open file description (descriptors.h), opened
@@ -1221,6 +1253,9 @@ long get_directory_entries(descriptors::Description &description, std::uint64_t 
                 }
                 ++description.mounted_listed;
                 ++description.stream_position;
+                if (description.mounted_listed == description.mounted_entries.size()) {
+                    note_mounted_listing(description.mounted_entries);
+                }
             }
             break;
         }
