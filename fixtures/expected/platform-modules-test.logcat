@@ -1,0 +1,20 @@
+I/platform-modules-test: lib libc++.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libicu.so: loaded yes folder apex-com.android.i18n nolload yes path-nolload no open ok file absent
+I/platform-modules-test: lib libneuralnetworks.so: loaded no folder - nolload no path-nolload no open ok file absent
+I/platform-modules-test: lib libandroidfw.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libbase.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libutils.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libbinder.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libui.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libgui.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libgraphicsenv.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libvndksupport.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libssl.so: loaded yes folder apex-com.android.conscrypt nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libcrypto.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libicuuc.so: loaded yes folder apex-com.android.i18n nolload yes path-nolload no open ok file absent
+I/platform-modules-test: lib libicui18n.so: loaded yes folder apex-com.android.i18n nolload yes path-nolload no open ok file absent
+I/platform-modules-test: lib libmedia.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libaudioclient.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libcamera_client.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: lib libdebuggerd_client.so: loaded yes folder system nolload no path-nolload no open not-found file file
+I/platform-modules-test: done
