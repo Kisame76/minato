@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace apkrt::descriptors {
 
@@ -88,6 +89,18 @@ public:
     /// Whether getdents64 leaves out the entry ".minato", the runtime's own folder (picks, shares, the media library)
     /// in an app's data folder, which Android's listing of it never has. Set by sys_openat, before the number is out.
     bool hides_runtime_folder = false;
+
+    /// An entry that getdents64 lists after the host folder's own (mounted_entries).
+    struct MountedEntry {
+        std::string name;
+        unsigned char type = 0;  // DT_*
+        std::uint64_t inode = 0;
+    };
+    /// What the mounts below a host folder put directly in it and its host folder lacks (vfs.h names_below), which
+    /// getdents64 lists after the host's entries, as Android 15 lists the code folder's base.apk beside lib. Set by
+    /// sys_openat before the number is out; `mounted_listed` counts those out so far (guarded by stream_mutex).
+    std::vector<MountedEntry> mounted_entries;
+    std::size_t mounted_listed = 0;
 
     /// For a file of /proc or /sys that the runtime wrote (proc.h): its guest path, which the links
     /// of /proc/self/fd show. Set before the description goes into the table; empty for all others.

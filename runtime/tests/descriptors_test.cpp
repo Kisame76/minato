@@ -420,6 +420,53 @@ TEST(the_data_folder_listing_hides_the_runtimes_folder) {
     CHECK(call(nr_openat, {at_fdcwd, address("/data/data/com.example.app/.minato"), o_rdonly, 0}) >= 0);
 }
 
+// A Java app's start (GuestStart, LibraryPaths.prepareJavaStart): /data is a host folder in which the code folder holds
+// only lib/arm64, and base.apk, a split APK, the oat folder and the runtime's signers.json are mounts there.
+// Android 15's listing of the code folder names what the package manager installed there (base.apk, the splits, lib,
+// oat), so a listing names each mount directly below a host folder, and the folder that leads to a deeper one, once,
+// after the host's own entries, across calls and again after a seek to the start; never signers.json.
+TEST(a_folder_listing_names_the_mounts_below_it) {
+    Table table;
+    const std::string data = table.host + "/guest-data";
+    const std::string code = "/data/app/~~AAAA/com.example.app-BBBB";
+    CHECK(std::system(("mkdir -p '" + data + code.substr(5) + "/lib/arm64' '" + table.host + "/odex'").c_str()) == 0);
+    for (const char *file : {"/apk", "/split", "/signers"}) {
+        const int fd = ::open((table.host + file).c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+        CHECK(fd >= 0 && ::close(fd) == 0);
+    }
+    apkrt::vfs::mount("/data", data);
+    apkrt::vfs::mount(code + "/base.apk", table.host + "/apk");
+    apkrt::vfs::mount(code + "/split_config.arm64_v8a.apk", table.host + "/split");
+    apkrt::vfs::mount(code + "/signers.json", table.host + "/signers");
+    apkrt::vfs::mount(code + "/oat/arm64", table.host + "/odex");
+    apkrt::vfs::mount(code + "/lib/arm64", data + code.substr(5) + "/lib/arm64");
+
+    const auto directory = call(nr_openat, {at_fdcwd, address(code.c_str()), o_rdonly | 040000, 0});  // O_DIRECTORY
+    CHECK(directory >= 0);
+    // name and DT_* type of each entry, read 48 bytes (one or two records) at a time
+    const auto list = [&] {
+        std::multiset<std::string> names;
+        alignas(8) char records[48];
+        for (long used; (used = call(nr_getdents64, {unsigned_of(directory), address(records), sizeof records})) > 0;) {
+            for (long at = 0; at < used;) {
+                names.insert(std::string(records + at + 19) + ":" + std::to_string(int{records[at + 18]}));
+                std::uint16_t length;
+                std::memcpy(&length, records + at + 16, 2);
+                at += length;
+            }
+        }
+        return names;
+    };
+    const std::multiset<std::string> android = {".:4",   "..:4", "base.apk:8", "lib:4", "oat:4",
+                                                "split_config.arm64_v8a.apk:8"};
+    CHECK(list() == android);
+    CHECK(call(nr_lseek, {unsigned_of(directory), 0, seek_set}) == 0);
+    CHECK(list() == android);
+    CHECK(call(nr_lseek, {unsigned_of(directory), 5, seek_set}) == 5);
+    CHECK(list().size() == 1);
+    call(nr_close, {unsigned_of(directory)});
+}
+
 TEST(directory_calls_go_through_the_table) {
     Table table;
     const std::string directory_path = table.host + "/dir";

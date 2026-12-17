@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <mutex>
@@ -386,6 +387,28 @@ std::optional<int> a_mount_folder_below(std::string_view guest) {
         }
     }
     return std::nullopt;
+}
+
+std::vector<NameBelow> names_below(std::string_view guest) {
+    std::vector<NameBelow> found;
+    const std::lock_guard lock(mutex);
+    for (const auto &mount : mounts) {
+        if (mount.guest.size() <= guest.size() || !covers(guest, mount.guest)) continue;
+        const std::string_view rest = std::string_view(mount.guest).substr(guest == "/" ? 1 : guest.size() + 1);
+        const auto slash = rest.find('/');
+        const bool direct = slash == std::string_view::npos;
+        std::string name(rest.substr(0, slash));
+        const auto same =
+            std::find_if(found.begin(), found.end(), [&](const NameBelow &each) { return each.name == name; });
+        if (same == found.end()) {
+            found.push_back({std::move(name), direct, direct ? mount.host : std::string()});
+        } else if (direct && !same->mounted) {  // the mount at the name itself, rather than a folder on the way
+            same->mounted = true;
+            same->host = mount.host;
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const NameBelow &a, const NameBelow &b) { return a.name < b.name; });
+    return found;
 }
 
 std::optional<std::string> mount_point(std::string_view guest) {

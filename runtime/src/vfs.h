@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace apkrt::vfs {
 
@@ -72,6 +73,19 @@ bool is_empty_folder(std::string_view guest);
 /// or replace closing that fd, and a reuse of its number, cannot make the caller's fstatfs answer for another file
 /// system between this call and the read.
 std::optional<int> a_mount_folder_below(std::string_view guest);
+
+/// A name the mounts below a folder put directly below it (names_below).
+struct NameBelow {
+    std::string name;
+    bool mounted = false;  // a mount's own path, whose host path is `host`; else the first folder on the way to one
+    std::string host;
+};
+
+/// The names directly below `guest` (in normal form) that the mounts strictly below it put there, each once, sorted by
+/// name: a mount directly below it by its name, a deeper one by the first folder of its path. A listing of a host
+/// folder adds those its host folder lacks (sys_files.cpp), as Android 15 lists them: the Java start's code folder
+/// holds only lib/ on the host, while base.apk, the split APKs and oat/ are mounts there (GuestStart).
+std::vector<NameBelow> names_below(std::string_view guest);
 
 /// Where a guest path lies for a host call (ADR-0052): below `folder`, a descriptor of its mounted folder, which the
 /// mount table keeps open; `path` is relative to it, "." for the folder itself. Host calls start at `folder` with

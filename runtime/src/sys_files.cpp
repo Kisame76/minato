@@ -1091,6 +1091,46 @@ bool is_app_data_folder(std::string_view guest) {
     return false;
 }
 
+/// The DT_* type of a host file's mode, as Linux's readdir gives it.
+unsigned char directory_entry_type(mode_t mode) {
+    constexpr unsigned char dt_unknown = 0, dt_chr = 2, dt_dir = 4, dt_reg = 8, dt_lnk = 10;
+    return S_ISDIR(mode)   ? dt_dir
+           : S_ISREG(mode) ? dt_reg
+           : S_ISCHR(mode) ? dt_chr
+           : S_ISLNK(mode) ? dt_lnk
+                           : dt_unknown;
+}
+
+/// What a listing of the open host folder `folder`, the guest's `guest`, adds after the host's entries (descriptors.h
+/// mounted_entries): each name the mounts below it put there (vfs.h names_below) that the host folder lacks, with the
+/// type and inode of what is mounted there, or a folder on the way to a deeper mount. Not the import's signers.json in
+/// the code folder (ADR-0034 decision 2), which only the runtime's package manager reads: Android has none there.
+std::vector<descriptors::Description::MountedEntry> mounted_entries_of(int folder, const std::string &guest) {
+    std::vector<descriptors::Description::MountedEntry> added;
+    const auto names = vfs::names_below(guest);  // none below a file: no fstat for an open of one
+    struct stat status;
+    if (names.empty() || ::fstat(folder, &status) != 0 || !S_ISDIR(status.st_mode)) return added;
+    for (const auto &below : names) {
+        if (below.name == "signers.json" && guest.starts_with("/data/app/")) continue;
+        if (::fstatat(folder, below.name.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0) continue;  // the host lists it
+        constexpr unsigned char dt_dir = 4;
+        descriptors::Description::MountedEntry entry{below.name, dt_dir, 0};
+        if (below.mounted && ::stat(below.host.c_str(), &status) == 0) {
+            entry.type = directory_entry_type(status.st_mode);
+            entry.inode = status.st_ino;
+        }
+        if (entry.inode == 0) {  // a folder no host file stands for: FNV-1a of its guest path, not 0
+            std::uint64_t hash = 14695981039346656037u;
+            for (const char c : guest + "/" + below.name) {
+                hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211u;
+            }
+            entry.inode = hash != 0 ? hash : 1;
+        }
+        added.push_back(std::move(entry));
+    }
+    return added;
+}
+
 // --- Directory streams ---------------------------------------------------------------------------------
 //
 // getdents64 reads a directory through a DIR* of its open file description (descriptors.h), opened
@@ -1159,6 +1199,7 @@ long get_directory_entries(descriptors::Description &description, std::uint64_t 
         ::rewinddir(directory);
         description.stream = directory;
         description.stream_position = 0;
+        description.mounted_listed = 0;
     }
     DIR *const directory = description.stream;
     auto *const output = as_pointer<char>(buffer);
@@ -1169,6 +1210,18 @@ long get_directory_entries(descriptors::Description &description, std::uint64_t 
         const dirent *entry = next_entry(description);
         if (entry == nullptr) {
             if (errno != 0 && used == 0) return -to_linux_errno(errno);
+            if (errno != 0) break;
+            // After the host's own entries, those the mounts below the folder add (descriptors.h mounted_entries).
+            while (description.mounted_listed < description.mounted_entries.size()) {
+                const auto &added = description.mounted_entries[description.mounted_listed];
+                if (!put_entry(output, used, size, added.inode, description.stream_position + 1, added.type,
+                               added.name)) {
+                    if (used == 0) return -linux_errno::einval;
+                    break;
+                }
+                ++description.mounted_listed;
+                ++description.stream_position;
+            }
             break;
         }
         if (!put_entry(output, used, size, entry->d_ino, description.stream_position + 1, entry->d_type,
@@ -1200,7 +1253,13 @@ std::optional<long> seek_stream(descriptors::Description &description, std::int6
     }
     ::rewinddir(description.stream);
     description.stream_position = 0;
+    description.mounted_listed = 0;
     while (description.stream_position < target && next_entry(description) != nullptr) {
+        ++description.stream_position;
+    }
+    // past the host's own entries: into those the mounts below add
+    while (description.stream_position < target && description.mounted_listed < description.mounted_entries.size()) {
+        ++description.mounted_listed;
         ++description.stream_position;
     }
     return description.stream_position;
@@ -1388,10 +1447,14 @@ long openat_unnoted(int directory, std::uint64_t path, int flags, int mode) {
     // give sysfs's sizes; set, like hides_runtime_folder, before the number is out.
     const bool app_data = is_app_data_folder(host.guest);
     const bool sysfs = kernel_files_of(host.guest) == KernelFiles::sysfs;
-    if (number >= 0 && (app_data || sysfs)) {
+    // A folder lists what the mounts below it put there as well (mounted_entries_of), set the same way.
+    auto mounted = number >= 0 && !(flags & linux_open::path) ? mounted_entries_of(fd, host.guest)
+                                                               : std::vector<descriptors::Description::MountedEntry>{};
+    if (number >= 0 && (app_data || sysfs || !mounted.empty())) {
         if (const auto description = descriptors::get(static_cast<int>(number))) {
             description->hides_runtime_folder = app_data;
             if (sysfs) description->written_path = host.guest;
+            description->mounted_entries = std::move(mounted);
         }
     }
     if (number >= 0 && inotify::active()) {
