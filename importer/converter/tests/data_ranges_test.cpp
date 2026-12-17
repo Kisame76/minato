@@ -1118,6 +1118,54 @@ TEST(the_form_test_names_the_simd_access_stepping_sp_by_x18_and_nothing_near_it)
     CHECK(!is_simd_sp_step_by_x18(push_x18) && !is_simd_sp_step_by_x18(pop_x18));
 }
 
+// ADR-0020, amendment of 2026-12-17: two more forms that no compiler for Android writes. A load or store with base SP
+// that reaches below it without writeback (AAPCS64 forbids the stack below SP; Linux has no red zone), and a system
+// instruction with op1 4, 5 or 6, encodings of EL2 and EL3 that are UNDEFINED at EL0. Three such words, as the NDK's
+// llvm-objdump reads them, refused before as x18 uses an island cannot run:
+constexpr std::uint32_t ldnp_below_sp = 0x2864'cbe4;  // ldnp w4, w18, [sp, #-220]
+constexpr std::uint32_t stp_below_sp = 0x2926'4bf6;   // stp w22, w18, [sp, #-208]
+constexpr std::uint32_t sysp_el3 = 0xd54e'6db2;       // sysp #6, c6, c13, #5, x18, x19
+
+// f is sized: mov x8, #172; svc #0 (a barrier, so what follows only reaches); the three words; a branch to its own
+// first word, so option (c) cannot rename it.
+TEST(weakly_reached_words_below_sp_or_undefined_at_el0_are_kept_and_counted_not_refused) {
+    const auto bytes =
+        library({mov_x8_172, svc0, ldnp_below_sp, stp_below_sp, sysp_el3, 0x17ff'fffb}, {{"f", 0x200, 24}});
+    const auto scan = apk::container::scan_code(bytes);
+    CHECK(scan.findings.x18_unsupported.empty());
+    CHECK(scan.findings.x18_kept_weak.size() == 3);
+    for (std::size_t i = 0; i < scan.findings.x18_kept_weak.size(); ++i) {
+        CHECK(scan.findings.x18_kept_weak[i].address == 0x208 + 4 * i);
+    }
+    CHECK(apk::container::counts(bytes).x18_kept_weak == 3);
+}
+
+TEST(the_words_below_sp_or_undefined_at_el0_reached_by_proven_code_are_still_refused) {
+    for (const auto word : {ldnp_below_sp, stp_below_sp, sysp_el3}) {
+        const auto bytes = library({word, ret}, {{"f", 0x200, 8}});
+        const auto scan = apk::container::scan_code(bytes);
+        CHECK(scan.findings.x18_unsupported.size() == 1 && scan.findings.x18_kept_weak.empty());
+    }
+}
+
+TEST(the_form_test_names_accesses_below_sp_and_el2_or_el3_system_instructions_and_nothing_near_them) {
+    using apk::rewrite::is_form_no_compiler_writes;
+    for (const std::uint32_t word : {ldnp_below_sp, stp_below_sp, sysp_el3, st2_sp_x18,
+                                     0xf81f'83f2u /* stur x18, [sp, #-8] */, 0xd53c'1012u /* mrs x18, sctlr_el2 */,
+                                     0xd50e'7512u /* sys #6, c7, c5, #0, x18 */,
+                                     0xd52c'7512u /* sysl x18, #4, c7, c5, #0 */}) {
+        CHECK(is_form_no_compiler_writes(word));
+    }
+    for (const std::uint32_t word : {push_x18, pop_x18, 0x291a'4bf6u /* stp w22, w18, [sp, #208] */,
+                                     0x2864'c8e4u /* ldnp w4, w18, [x7, #-220] */,
+                                     0xd53b'd052u /* mrs x18, tpidr_el0 */, 0xd50b'7432u /* dc zva, x18 */,
+                                     0xd538'0612u /* mrs x18, id_aa64isar0_el1 */,
+                                     0xd548'6db2u /* sysp #0, c6, c13, #5, x18, x19 */,
+                                     0xd54b'6db2u /* sysp #3, c6, c13, #5, x18, x19 */}) {
+        CHECK(!is_form_no_compiler_writes(word));
+    }
+}
+
 TEST(fcmp_ccmp_adcs_and_sbcs_set_the_flags_the_branch_reads) {
     for (const std::uint32_t word : {0x1e21'2000u /* fcmp s0, s1 */, 0x7a41'8000u /* ccmp w0, w1, #0, hi */,
                                      0x3a02'0042u /* adcs w2, w2, w2 */, 0x7a02'0042u /* sbcs w2, w2, w2 */}) {

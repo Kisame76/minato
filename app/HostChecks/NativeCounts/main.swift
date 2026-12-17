@@ -47,7 +47,7 @@ let each = apkconv_counts(svc_rewritten: 1, svc_data: 2, svc_in_data: 3, undefin
 let pair: Set = ["libfirst.so", "libsecond.so"]
 let summed = DebugNativeCounts.line(libraries: folder, count: { pair.contains($0.lastPathComponent) ? each : nil })
 check(summed == "2 libraries: svc 2 rewritten, 4 kept as data, 6 in proven data; FEAT_LSUI kept 8; "
-      + "x18 weak SIMD kept 10; x18 islands 12; whole-function renames 14 by symbol, 16 by unwind entry",
+      + "x18 weak kept 10; x18 islands 12; whole-function renames 14 by symbol, 16 by unwind entry",
       "every count is added and shown, svc_in_data and x18_kept_weak too")
 
 let off = await DebugNativeCounts.lineOffMain(libraries: folder)

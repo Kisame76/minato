@@ -329,8 +329,8 @@ CodeScan scan_sections(const elf::File &file, std::span<const std::byte> elf_byt
                       true);  // ADR-0020
         scan.code_bytes += section.size;
     }
-    // A refused word that no proven code reaches and that has the one form no compiler writes (a SIMD structure
-    // access that steps SP by x18) is data that nothing proves: it stays as it is and is only counted (ADR-0020). Only
+    // A refused word that no proven code reaches and that has a form no compiler for Android writes
+    // (is_form_no_compiler_writes) is data that nothing proves: it stays as it is and is only counted (ADR-0020). Only
     // with the split: without it nothing is known of what is reached. Only a word that would still be refused after
     // the whole-function renames: a function that option (c) renames takes the word too, and a word kept as it is
     // would run with the platform's x18.
@@ -340,7 +340,7 @@ CodeScan scan_sections(const elf::File &file, std::span<const std::byte> elf_byt
         keep_c_functions_clear_of_islands(plan, scan.findings);
         std::erase_if(unsupported, [&](const rewrite::Unsupported &use) {
             const bool strong = data_ranges.reach_of(use.address) == data::Reach::strong;
-            if (strong || !rewrite::is_simd_sp_step_by_x18(use.word)) return false;
+            if (strong || !rewrite::is_form_no_compiler_writes(use.word)) return false;
             if (std::ranges::find(plan.covered_sites, use.address) != plan.covered_sites.end()) return false;
             scan.findings.x18_kept_weak.push_back(use);
             return true;

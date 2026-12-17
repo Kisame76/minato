@@ -1489,6 +1489,15 @@ bool is_simd_sp_step_by_x18(std::uint32_t word) {
     return ((word >> 16) & 0x1f) == 18 && rn_field(word) == sp;
 }
 
+bool is_form_no_compiler_writes(std::uint32_t word) {
+    if (is_simd_sp_step_by_x18(word) || reaches_below_stack_pointer(word)) return true;
+    // 1101 0101 0 C L op0 op1 CRn CRm op2 Rt: C clear for SYS, SYSL, MSR and MRS (register), set for the pair forms.
+    // op0 0 holds the hints, barriers and PSTATE moves: left out.
+    if ((word & 0xff80'0000) != 0xd500'0000 || ((word >> 19) & 3) == 0) return false;
+    const auto op1 = (word >> 16) & 7;
+    return op1 >= 4 && op1 <= 6;
+}
+
 void scan(std::span<const std::byte> code, std::uint64_t address, Findings &findings,
           const ReadOnlyData &read_only_data, bool monitor_inside) {
     if (address % 4 != 0 || code.size() % 4 != 0) {

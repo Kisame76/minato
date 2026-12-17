@@ -61,6 +61,14 @@ struct Site {
 /// reserved there, and its stack writeback has an immediate). ADR-0020, amendment of 2026-11-13.
 bool is_simd_sp_step_by_x18(std::uint32_t word);
 
+/// Whether `word` has a form that no compiler for Android writes, so that a refused word of it that is not strongly
+/// reached is kept as it is (container.cpp's scan_code): the form is_simd_sp_step_by_x18 names; a load or store with
+/// base SP that reaches below it without writeback (AAPCS64 6.4.5.1 forbids the stack below SP, and Linux has no red
+/// zone: a signal on the thread's stack overwrites it); and a system instruction (SYS, SYSL, MSR and MRS, and the pair
+/// forms SYSP, MSRR and MRRS) with op1 4, 5 or 6, the encodings of EL2 and EL3, which are UNDEFINED at EL0.
+/// ADR-0020, amendments of 2026-11-13 and 2026-12-17.
+bool is_form_no_compiler_writes(std::uint32_t word);
+
 /// An instruction that uses x18 in a form no island handles (yet), and why.
 struct Unsupported {
     std::uint64_t address;
@@ -133,7 +141,7 @@ struct Findings {
     /// Uses of x18 that no island handles; the converter refuses a file with any of them.
     std::vector<Unsupported> x18_unsupported;
     /// Words that only look like such a use (container.cpp's scan_code moves them here from x18_unsupported): not
-    /// strongly reached, and of the one form that is_simd_sp_step_by_x18 names. They stay as they are.
+    /// strongly reached, and of a form that is_form_no_compiler_writes names. They stay as they are.
     std::vector<Unsupported> x18_kept_weak;
     /// Register branches that are no recognized jump table, each of which ended the monitor hull of a path an LL/SC window
     /// or an in-sequence x18 use was judged by (ADR-0020): the import report counts them.
