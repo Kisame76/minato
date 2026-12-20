@@ -6,6 +6,37 @@ All notable changes to Minato are documented in this file. The format follows
 
 ## Unreleased
 
+### Added
+
+- Apps that watch their files (android.os.FileObserver) hear of every change they make, and reading and writing stay
+  as fast as before
+- Apps that inspect their own process find what Android 15 shows them: their status, threads, open files, memory
+  maps and file system types under /proc, and the device's system properties, so engines and crash reporters that
+  check themselves keep running
+- Crash reporters and engines that walk an app's loaded libraries find each one at its Android path, the linker as
+  linker64 and the clock through Linux's vDSO, as on Android
+- An app's own log lines go through Android's log socket, as on a phone, instead of its error output
+
+### Changed
+
+- After a Minato update, apps are checked again only when the update changed what decides their state, and the
+  library checks a tapped app first, so one tap starts it while the others are still checked
+- An app that a Minato refused keeps its APKs, so a newer Minato checks it again without an import; an app an older
+  Minato refused without keeping them asks to be imported again
+
+### Fixed
+
+- Games with newer Unity versions whose libraries hold rare instructions no Android compiler writes import instead of
+  being marked incompatible
+- Apps that hide their title bar before they create their screen no longer crash
+- Apps that load classes or resources through their context, read their process name or check the permissions of
+  the files they create start as on Android
+- A library's read-only data is protected after it loads and its pages hold the file's bytes, as Android's linker
+  leaves them
+- An app that tries to start a second process gets Android's answer when no process can be made, instead of an
+  error no Android app expects (iOS allows no second process, see Compatibility)
+- The in-app menu shows as a centred alert again on iOS 26
+
 ## 1.0.0-beta.1 - 2026-11-13
 
 ### Added
