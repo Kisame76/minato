@@ -6,6 +6,8 @@ All notable changes to Minato are documented in this file. The format follows
 
 ## Unreleased
 
+## 1.0.0-beta.2 - 2026-12-20
+
 ### Added
 
 - Apps that watch their files (android.os.FileObserver) hear of every change they make, and reading and writing stay
