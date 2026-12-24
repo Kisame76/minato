@@ -744,9 +744,9 @@ run_app() {
       ;;
     # camera-characteristics-test and its twin camera-characteristics-test-granted (ADR-0073), from the same sources:
     # the twin gets CAMERA before the start and opens each camera; camera-legacy-test and camera-preview-test (step e)
-    # get CAMERA too.
+    # get CAMERA too, and so does camera2-test's twin camera2-test-granted.
     camera-characteristics-test | camera-characteristics-test-granted | camera-legacy-test | camera-preview-test \
-      | camera-picture-test)
+      | camera-picture-test | camera2-test | camera2-test-granted)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       limit=120
       ;;
@@ -1559,7 +1559,7 @@ run_app() {
     done
   fi
   if [[ "$app" == camera-characteristics-test-granted || "$app" == camera-legacy-test ||
-        "$app" == camera-preview-test || "$app" == camera-picture-test ]]; then
+        "$app" == camera-preview-test || "$app" == camera-picture-test || "$app" == camera2-test-granted ]]; then
     run pm grant "$package" android.permission.CAMERA
   fi
   if [[ "$app" == permission-request-test-notifications || "$app" == notify-test-granted ||

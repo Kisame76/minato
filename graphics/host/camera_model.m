@@ -7,12 +7,17 @@
    - frames made when the guest asks for one: a request's capture is due at the request's frame rate (fps_max) after
      the one before, a single capture at once and before the repeating one's; each is NV12 ('420v', IOSurface-backed)
      color bars with a white block that moves 16 pixels a frame, so that a test can check their order and content,
-     and a JPEG of the same picture (ImageIO) for a JPEG stream, at the JPEG quality asked;
+     and a JPEG of the same picture (ImageIO) for a JPEG stream, at the JPEG quality asked, its JPEG_ORIENTATION in
+     its EXIF orientation tag (90 as 6, 180 as 3, 270 as 8), as the emulator's camera marks it;
    - its timestamp is the capture's time on CLOCK_UPTIME_RAW; the exposure 10 ms at ISO 100, the frame duration the
      rate's; after an AF trigger the FOCUSING bit for 3 frames, then FOCUSED; after an AE precapture trigger EXPOSING
      for 3 frames; a fixed-focus camera is always FOCUSED;
-   - at most 4 captured frames wait for peek; an older one goes, its tokens ended. A frame's PRIVATE and YUV tokens
-     wait for render, render_window or discard, which draw through video_frames.h as the decoders do.
+   - one camera runs at a time, as on the iPhone (camera_avf.m): an open takes the camera open before from its holder,
+     whose configure, request and peek answer -ENODEV until its close;
+   - at most 4 captured frames wait for peek; an older one of the repeating request goes, its tokens ended, never a
+     single capture's, whose request waits until there is room. A frame's PRIVATE and YUV tokens wait for render,
+     render_window or discard, which draw through video_frames.h as the decoders do. MINATO_CAMERA_MODEL_DRAW_MS makes
+     each render and render_window take that long, as a busy GPU does, for the tests of what comes during one.
    It runs on the guest's thread inside its syscall, as the decoders do, and never throws. */
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
@@ -20,15 +25,25 @@
 #import <ImageIO/ImageIO.h>
 
 #include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "APKRuntime/apkrt.h"
 #include "APKRuntime/guest_interface.h"
 #include "minato_graphics.h"
 #include "video_frames.h"
 
-enum { linux_eio = 5, linux_eagain = 11, linux_enomem = 12, linux_ebusy = 16, linux_einval = 22 };
+enum {
+    linux_eio = 5,
+    linux_eagain = 11,
+    linux_enomem = 12,
+    linux_ebusy = 16,
+    linux_enodev = 19,
+    linux_einval = 22
+};
 
 static const uint32_t max_captured = 4;
 static const uint32_t settle_frames = 3;
@@ -49,6 +64,7 @@ static const struct model models[2] = {
     struct apkrt_camera_frame frame;
     CVPixelBufferRef images[4];
     NSData *jpeg;
+    BOOL single;  // a single capture's, which the guest waits for
 }
 @end
 
@@ -77,6 +93,7 @@ static const struct model models[2] = {
     uint32_t focusing, exposing;
     VTPixelTransferSessionRef transfer;
     uint64_t cropped_window;
+    _Atomic(bool) lost;  // another open took it
 }
 @end
 
@@ -195,6 +212,7 @@ static int open_camera(void *context, uint32_t index, uint64_t *handle) {
         return -linux_ebusy;
     }
     if (cameras == nil) cameras = [NSMutableDictionary dictionary];
+    for (MinatoModelCamera *older in cameras.allValues) atomic_store(&older->lost, true);
     *handle = ++last_handle;
     cameras[@(*handle)] = camera;
     camera_open[index] = YES;
@@ -213,6 +231,7 @@ static int configure(void *context, uint64_t handle, const struct apkrt_camera_s
     (void)context;
     MinatoModelCamera *camera = find_camera(handle);
     if (camera == nil || count_of > APKRT_CAMERA_MAX_STREAMS) return -linux_einval;
+    if (atomic_load(&camera->lost)) return -linux_enodev;
     memcpy(camera->streams, streams, count_of * sizeof *streams);
     camera->stream_count = count_of;
     camera->repeating = NO;
@@ -226,6 +245,7 @@ static int request(void *context, uint64_t handle, const struct apkrt_camera_con
     (void)context;
     MinatoModelCamera *camera = find_camera(handle);
     if (camera == nil) return -linux_einval;
+    if (atomic_load(&camera->lost)) return -linux_enodev;
     if (controls->af_trigger == 1) camera->focusing = settle_frames;  // CONTROL_AF_TRIGGER_START
     if (controls->ae_precapture == 1) camera->exposing = settle_frames;
     if ((flags & APKRT_CAMERA_REPEATING) != 0) {
@@ -283,8 +303,9 @@ static CVPixelBufferRef pattern(uint32_t width, uint32_t height, uint64_t frame)
     return image;
 }
 
-/* A JPEG of the frame's picture at the stream's size and the quality asked (1 to 100). */
-static NSData *jpeg_of(uint32_t width, uint32_t height, uint64_t frame, uint8_t quality) {
+/* A JPEG of the frame's picture at the stream's size, the quality asked (1 to 100) and camera2's JPEG_ORIENTATION
+   (0, 90, 180 or 270) as its EXIF orientation. */
+static NSData *jpeg_of(uint32_t width, uint32_t height, uint64_t frame, uint8_t quality, int32_t orientation) {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef context =
         CGBitmapContextCreate(NULL, width, height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
@@ -305,7 +326,12 @@ static NSData *jpeg_of(uint32_t width, uint32_t height, uint64_t frame, uint8_t 
     CGImageDestinationRef destination =
             CGImageDestinationCreateWithData((__bridge CFMutableDataRef)bytes, CFSTR("public.jpeg"), 1, NULL);
     if (destination != NULL) {
-        NSDictionary *options = @{(id)kCGImageDestinationLossyCompressionQuality : @(quality / 100.0)};
+        const int32_t turn = ((orientation % 360) + 360) % 360;
+        const int exif = turn == 90 ? 6 : turn == 180 ? 3 : turn == 270 ? 8 : 1;
+        NSDictionary *options = @{
+            (id)kCGImageDestinationLossyCompressionQuality : @(quality / 100.0),
+            (id)kCGImagePropertyOrientation : @(exif),
+        };
         CGImageDestinationAddImage(destination, picture, (__bridge CFDictionaryRef)options);
         if (!CGImageDestinationFinalize(destination)) bytes = nil;
         CFRelease(destination);
@@ -318,11 +344,24 @@ static uint64_t uptime_ns(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
-/* One capture of `targets` with `controls` for request `number`, into the captured frames. */
+/* Room for one more captured frame, past max_captured the oldest repeating one's (its images go with it); NO when only
+   single captures' frames wait. */
+static BOOL make_room(MinatoModelCamera *camera) {
+    if (camera->captured.count < max_captured) return YES;
+    for (NSUInteger n = 0; n < camera->captured.count; n++) {
+        if (camera->captured[n]->single) continue;
+        [camera->captured removeObjectAtIndex:n];
+        return YES;
+    }
+    return NO;
+}
+
+/* One capture of `targets` with `controls` for request `number`, into the captured frames, which have room. */
 static BOOL capture(MinatoModelCamera *camera, const struct apkrt_camera_controls *controls, uint64_t number,
-                    uint32_t targets) {
+                    uint32_t targets, BOOL single) {
     MinatoModelFrame *frame = [MinatoModelFrame new];
     if (frame == nil) return NO;
+    frame->single = single;
     const uint64_t now = uptime_ns();
     const int32_t fps = controls->fps_max > 0 ? controls->fps_max : 30;
     frame->frame.number = number;
@@ -349,7 +388,8 @@ static BOOL capture(MinatoModelCamera *camera, const struct apkrt_camera_control
         if ((targets & (1u << n)) == 0) continue;
         const struct apkrt_camera_stream *stream = &camera->streams[n];
         if (stream->format == APKRT_CAMERA_FORMAT_JPEG) {
-            frame->jpeg = jpeg_of(stream->width, stream->height, camera->frames, controls->jpeg_quality);
+            frame->jpeg = jpeg_of(stream->width, stream->height, camera->frames, controls->jpeg_quality,
+                                  controls->jpeg_orientation);
             if (frame->jpeg == nil) continue;  // the stream's buffer fails
         } else {
             frame->images[n] = pattern(stream->width, stream->height, camera->frames);
@@ -359,7 +399,6 @@ static BOOL capture(MinatoModelCamera *camera, const struct apkrt_camera_control
         frame->frame.streams |= 1u << n;
     }
     camera->frames++;
-    if (camera->captured.count >= max_captured) [camera->captured removeObjectAtIndex:0];  // its images go with it
     [camera->captured addObject:frame];
     return YES;
 }
@@ -367,16 +406,17 @@ static BOOL capture(MinatoModelCamera *camera, const struct apkrt_camera_control
 /* The captures due now: the single ones at once, the repeating one at its rate. */
 static void capture_due(MinatoModelCamera *camera) {
     while (camera->singles.count > 0) {
+        if (!make_room(camera)) return;
         struct single single;
         [camera->singles[0] getValue:&single];
         [camera->singles removeObjectAtIndex:0];
-        capture(camera, &single.controls, single.number, single.targets);
+        capture(camera, &single.controls, single.number, single.targets, YES);
     }
     if (!camera->repeating) return;
     const uint64_t now = uptime_ns();
-    if (now < camera->due_ns) return;
+    if (now < camera->due_ns || !make_room(camera)) return;
     const int32_t fps = camera->repeating_controls.fps_max > 0 ? camera->repeating_controls.fps_max : 30;
-    capture(camera, &camera->repeating_controls, camera->repeating_number, camera->repeating_targets);
+    capture(camera, &camera->repeating_controls, camera->repeating_number, camera->repeating_targets, NO);
     camera->due_ns = now + 1000000000ull / (uint64_t)fps;
 }
 
@@ -385,6 +425,7 @@ static int peek(void *context, uint64_t handle, struct apkrt_camera_capture *out
     @autoreleasepool {
         MinatoModelCamera *camera = find_camera(handle);
         if (camera == nil) return -linux_einval;
+        if (atomic_load(&camera->lost)) return -linux_enodev;
         capture_due(camera);
         if (camera->captured.count == 0) return -linux_eagain;
         MinatoModelFrame *frame = camera->captured[0];
@@ -415,8 +456,16 @@ static CVPixelBufferRef take_waiting(MinatoModelCamera *camera, uint64_t token) 
     return (CVPixelBufferRef)value.pointerValue;
 }
 
+/* The time a drawing takes at least, for a test (MINATO_CAMERA_MODEL_DRAW_MS). */
+static void draw_slowly(void) {
+    const char *asked = getenv("MINATO_CAMERA_MODEL_DRAW_MS");
+    const int milliseconds = asked != NULL ? atoi(asked) : 0;
+    if (milliseconds > 0) usleep((useconds_t)(milliseconds < 1000 ? milliseconds : 1000) * 1000);
+}
+
 static int render(void *context, uint64_t handle, uint64_t token, const struct apkrt_video_target *target) {
     (void)context;
+    draw_slowly();
     @autoreleasepool {
         MinatoModelCamera *camera = find_camera(handle);
         CVPixelBufferRef image = camera != nil ? take_waiting(camera, token) : NULL;
@@ -436,6 +485,7 @@ static void discard(void *context, uint64_t handle, uint64_t token) {
 static int render_window(void *context, uint64_t handle, uint64_t token, uint64_t window, int64_t time_ns,
                          uint32_t flags) {
     (void)context;
+    draw_slowly();
     @autoreleasepool {
         MinatoModelCamera *camera = find_camera(handle);
         CVPixelBufferRef image = camera != nil ? take_waiting(camera, token) : NULL;

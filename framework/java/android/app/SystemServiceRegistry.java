@@ -29,6 +29,7 @@ import android.net.VpnManager;
 import android.content.res.Resources;
 import android.hardware.SystemSensorManager;
 import android.hardware.camera2.CameraManager;
+import android.hardware.devicestate.DeviceStateManager;
 import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
 import android.app.usage.IUsageStatsManager;
@@ -190,8 +191,11 @@ final class SystemServiceRegistry {
                 ctx.mMainThread.getHandler()));
         // A phone without a SIM (ADR-0045 decision 4), as the tag's constructor takes the outer context.
         cached(Context.TELEPHONY_SERVICE, TelephonyManager.class, ctx -> new TelephonyManager(ctx.getOuterContext()));
-        // The gap sort's category 2: as the tag's, on a device without cameras.
+        // ADR-0073: AOSP's, over the local media.camera, with the outer context as the tag's.
         cached(Context.CAMERA_SERVICE, CameraManager.class, ctx -> new CameraManager(ctx.getOuterContext()));
+        // As the tag's: without a "device_state" service its constructor throws IllegalStateException, which
+        // CameraManager's fold listener catches (the iPhone Duo's fold takes a service of ours later).
+        cached(Context.DEVICE_STATE_SERVICE, DeviceStateManager.class, ctx -> new DeviceStateManager());
         // As the tag's, over the local clipboard.
         cached(Context.CLIPBOARD_SERVICE, ClipboardManager.class,
                 ctx -> new ClipboardManager(ctx.getOuterContext(), ctx.mMainThread.getHandler()));

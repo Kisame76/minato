@@ -19,8 +19,6 @@ android.app.LocalActivityManager <- android.widget.TabHost  # gap: not taken: it
 android.app.ProfilerInfo <- android.app.IActivityTaskManager, android.app.LocalActivityTaskManager  # gap: not taken: its proto message ProfilerInfoProto is generated from frameworks/base's .proto files, which no step generates yet
 android.app.UiAutomation <- android.app.Instrumentation  # gap: not taken: it does not compile beside the taken files yet; it names window, transition or system-service internals that no step takes (trial build of 2026-10-12)
 android.content.pm.IPackageManager <- android.app.ActivityThread, android.app.AppGlobals  # gap: not taken: a system AIDL interface whose imports (its parcelables and listeners) no step takes; it matters only for getDeclaredMethods() over the classes that name it, not for lookups by name
-android.hardware.camera2.CameraOfflineSession <- android.hardware.camera2.CameraCaptureSession  # gap: not taken yet
-android.hardware.camera2.CameraOfflineSession$CameraOfflineSessionCallback <- android.hardware.camera2.CameraCaptureSession  # gap: not taken yet
 android.media.projection.IMediaProjection <- android.hardware.display.DisplayService, android.hardware.display.IDisplayManager  # gap: not taken: a system AIDL interface whose imports (its parcelables and listeners) no step takes; it matters only for getDeclaredMethods() over the classes that name it, not for lookups by name
 android.net.wifi.WifiEnterpriseConfig <- android.net.wifi.WifiConfiguration, android.net.wifi.WifiNetworkSpecifier, android.net.wifi.WifiNetworkSuggestion  # gap: Wi-Fi's configuration types, not taken yet; Minato reports no Wi-Fi network
 android.net.wifi.hotspot2.pps.Credential <- android.net.wifi.hotspot2.PasspointConfiguration  # gap: Wi-Fi's configuration types, not taken yet; Minato reports no Wi-Fi network
@@ -56,8 +54,6 @@ com.android.internal.app.IAppOpsService <- android.media.PlayerBase  # stays: as
 android.os.PermissionEnforcer <- android.content.pm.IPackageInstaller, android.content.pm.IPackageInstallerSession  # stays: the Stubs' constructors, which the local installer never runs; no app reflects over a binder interface
 android.content.pm.parsing.PackageLite <- android.content.pm.PackageInstaller  # stays: readInstallInfo and InstallInfo, a system API of installer apps
 android.content.pm.parsing.result.ParseResult <- android.content.pm.PackageInstaller  # stays: readInstallInfo and InstallInfo, a system API of installer apps
-android.hardware.camera2.CameraExtensionCharacteristics <- android.hardware.camera2.CameraManager  # gap: category 3's camera2; without cameras no extension is described
-android.hardware.camera2.params.SessionConfiguration <- android.hardware.camera2.CameraDevice  # gap: category 3's camera2; a CameraDevice comes only from openCamera, and without cameras none opens
 android.media.tv.TvInputInfo <- android.media.tv.TvInputManager  # stays: the TV input manager, which a phone has no service for (getSystemService answers null)
 android.os.PermissionEnforcer <- android.app.IAlarmManager  # gap: not taken yet (IAlarmManager's Stub, which the local alarm service never runs)
 android.view.contentcapture.ContentCaptureContext <- android.view.contentcapture.ContentCaptureSession  # stays: content capture is off, no session is ever made (ContentCaptureSession is the API for View's field)
@@ -120,3 +116,4 @@ com.android.internal.net.VpnProfile <- android.net.IVpnManager  # stays: provisi
 android.service.voice.VoiceInteractionSession$ActivityId <- android.service.voice.VisibleActivityInfo  # stays: getActivityId, which only a voice interaction service reads; no app is one on Minato
 android.telecom.CallControlCallback <- android.telecom.TelecomManager  # gap: a hardware or call side type that no step takes: an app that reflects over the manager's methods fails with a NoClassDefFoundError
 android.view.inputmethod.InlineSuggestionsRequest <- android.service.autofill.FillRequest  # gap: the inline suggestions request is not taken yet (the IME inline family)
+android.os.PermissionEnforcer <- android.hardware.devicestate.IDeviceStateManager  # stays: IDeviceStateManager's Stub, which the local device state service never runs; no app reflects over a binder interface

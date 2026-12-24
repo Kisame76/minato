@@ -45,8 +45,8 @@ close, as compiled code:
   Search);
 - game controllers (Xbox, PlayStation, MFi and Switch Pro) with their buttons, sticks, triggers and d-pad as Android 15
   gives a standard pad, and a mouse or trackpad where iOS gives a pointer, with hover, clicks and scrolling;
-- sensors (CoreMotion), location (CoreLocation), the microphone and the camera (Android's Camera API), each after
-  Minato's own question and iOS's prompt for the app;
+- sensors (CoreMotion), location (CoreLocation), the microphone and the camera (Android's Camera and Camera2
+  APIs), each after Minato's own question and iOS's prompt for the app;
 - notifications in iOS's Notification Center, with banners for important ones while the app is in front and taps that
   open the app's screen;
 - alarms and scheduled jobs while the app's process lives;
@@ -212,7 +212,8 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   them as needing a JIT.
 - Device features and permissions: sensors, location, the microphone and the camera work. For each app Minato
   asks first, then iOS asks once for Minato, and a no stays a no after the second time, as on Android. The camera works
-  through Android's Camera API; Camera2 and CameraX are not in yet.
+  through Android's Camera API and Camera2: previews, analysis frames, photos, autofocus and exposure, each result with
+  its frame's timestamp. The NDK's camera functions are not in yet, and CameraX, which builds on Camera2, is not tried.
 - Framework breadth: some public types of Android 15's API are still missing from `framework.jar`; this release
   added more of them, among them Formatter, SearchView, Proxy, PhoneNumberUtils, VideoView, the local sockets, the
   provider contracts for the calendar, the call log and voicemail, VpnService with Android's own IpPrefix, LinkAddress
@@ -247,8 +248,9 @@ In plain terms, as a user meets it:
 - Bluetooth: the adapter reports itself as off, so an app finds no Bluetooth LE devices either.
 - Unity games built with IL2CPP: a game that imports can still crash right after it starts, for one when its copy
   protection needs a second process.
-- Camera2 and CameraX: the camera works only through Android's older Camera API so far.
-- Recording audio or video to a file with `MediaRecorder`.
+- The NDK's camera functions (`ACameraManager`): an app that uses them sees no camera.
+- Camera2's repeating bursts, deferred and shared surfaces, and the news that a camera came or went.
+- Recording audio or video to a file: `MediaRecorder` takes its settings, and `prepare` fails with an `IOException`.
 - The microphone, the camera and location are new and not yet checked on the iPhone.
 - Jobs, alarms and notifications work only while the app runs: nothing runs while iOS has the app suspended.
 - A notification's tap while Minato is closed opens the app at the notification's screen with its content intent's

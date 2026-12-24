@@ -1,0 +1,6 @@
+I/camera2-test: cameras listed: at least one true
+I/camera2-test: a back camera: true
+I/camera2-test: stream configuration map: true
+I/camera2-test: openCamera without CAMERA: java.lang.SecurityException, the message's end "without camera permission" true
+I/camera2-test: opened without CAMERA: false
+I/camera2-test: done

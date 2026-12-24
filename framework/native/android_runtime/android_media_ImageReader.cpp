@@ -19,14 +19,18 @@
 //   natives for detached images log Unwritten's line and throw UnsupportedOperationException.
 // - The reader's data space is its queue's default (minato_BufferQueue_setDefaultDataSpace), which a producer reads,
 //   as BufferQueue's default buffer data space (JFIF for YUV_420_888); a frame without one gets the reader's.
-// Limits while no producer of ours makes them matter: a BLOB reader takes no RGBA_8888 buffer (the tag's JPEG
-// workaround) and its plane is the buffer's width in bytes, not the JPEG blob's size.
+// - A BLOB image's plane is its JPEG's bytes: the size of the camera's blob trailer at the buffer's end
+//   (CameraBlob {JPEG 0x00FF, size}), else the buffer up to its JPEG end marker, else the whole buffer, as the tag's
+//   Image_getBlobSize finds it.
+// A limit while no producer of ours makes it matter: a BLOB reader takes no RGBA_8888 buffer (the tag's JPEG
+// workaround).
 #define LOG_TAG "ImageReader_JNI"
 
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <string.h>
 #include <jni.h>
 #include <nativehelper/JNIHelp.h>
 #include <ui/PublicFormat.h>
@@ -245,6 +249,26 @@ void ImageReader_close(JNIEnv *env, jobject thiz) {
     queue_functions().release(reader->queue);
     ANativeWindow_release(reader->producer);
     delete reader;
+}
+
+// A BLOB buffer's JPEG size, as the tag's Image_getBlobSize: the CameraBlob trailer's, else up to the first end of
+// image marker (FFD9) after a start marker, else the buffer's width.
+jlong blob_size(const uint8_t *data, uint32_t width) {
+    struct {
+        int32_t id, size;
+    } blob;
+    if (width >= sizeof blob) {
+        memcpy(&blob, data + width - sizeof blob, sizeof blob);
+        if (blob.id == 0x00FF && blob.size > 0 && static_cast<uint32_t>(blob.size) <= width - sizeof blob) {
+            return blob.size;
+        }
+    }
+    if (width >= 2 && data[0] == 0xFF && data[1] == 0xD8) {
+        for (uint32_t at = 2; at + 1 < width; at++) {
+            if (data[at] == 0xFF && data[at + 1] == 0xD9) return at + 2;
+        }
+    }
+    return width;
 }
 
 // The image's frame back to the queue, unlocked; its own reference of the queue ends with it.
@@ -468,7 +492,7 @@ jobjectArray Image_createSurfacePlanes(JNIEnv *env, jobject thiz, jint numPlanes
     }
     const jint rowStride = static_cast<jint>(description.stride) * pixelStride;
     const jlong size = description.format == AHARDWAREBUFFER_FORMAT_BLOB
-                               ? static_cast<jlong>(description.width)
+                               ? blob_size(static_cast<const uint8_t *>(frame->locked), description.width)
                                : static_cast<jlong>(rowStride) * description.height;
     jobject bytes = env->NewDirectByteBuffer(frame->locked, size);
     if (bytes == nullptr) return nullptr;

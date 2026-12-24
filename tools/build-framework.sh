@@ -132,6 +132,10 @@ for path in "${taken[@]}"; do
     # frameworks/av's media AIDL (MediaPlayer's IPlayer, ADR-0060 e2e1) under its own two roots.
     [[ "$path" == frameworks_av_media_aidl/* ]] && roots=(-I"$SOURCES/frameworks_av_media_aidl/aidl"
       -I"$SOURCES/frameworks_av_media_aidl/media/libaudioclient/aidl")
+    # frameworks/av's camera AIDL (camera2's local media.camera, ADR-0073 step a2) under its own root, which camera2's
+    # extension AIDL imports its parcelables from too.
+    [[ "$path" == frameworks_av_camera_aidl/* || "$path" == frameworks_base/core/java/android/hardware/camera2/* ]] &&
+      roots=(-I"$SOURCES/frameworks_av_camera_aidl/camera/aidl")
     "$AIDL" --lang=java -I"$SOURCES/frameworks_base/core/java" -I"$SOURCES/frameworks_base_graphics/graphics/java" \
       -I"$SOURCES/frameworks_base_types/apex/jobscheduler/framework/java" -I"$SOURCES/location_java/location/java" \
       ${roots[@]+"${roots[@]}"} -Iframework/aidl-imports -o "$GEN/aidl" "$source"
@@ -227,6 +231,7 @@ python3 tools/managergen/managergen.py --library-api "$SOURCES/libcore/api/curre
   --class android.media.AudioTrack --class android.media.AudioRecord --class android.media.AudioDeviceInfo \
   --class android.media.MediaDrm --class android.media.MediaCrypto \
   --class android.media.MediaMetadataRetriever \
+  --class android.media.MediaRecorder \
   --class android.media.tv.TvInputManager \
   --class android.media.MediaDescrambler \
   --class android.media.MediaCas \
@@ -312,7 +317,6 @@ python3 tools/managergen/managergen.py --library-api "$SOURCES/libcore/api/curre
   --placeholder android.os.SharedMemory \
   --placeholder android.os.MemoryFile \
   --placeholder android.view.displayhash.DisplayHashResultCallback \
-  --class android.hardware.camera2.CameraManager \
   --class android.media.MediaRouter --class android.telephony.SubscriptionManager \
   --class android.telecom.TelecomManager --class android.telephony.CarrierConfigManager \
   --class android.media.midi.MidiManager --class android.media.projection.MediaProjectionManager \

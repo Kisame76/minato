@@ -172,7 +172,6 @@ com.android.internal.app.IAppOpsService <- android.media.PlayerBase  # stays: ba
 android.os.vibrator.persistence.VibrationXmlParser <- android.app.NotificationChannel  # stays: a channel's XML, which only the system's policy file reads
 android.os.vibrator.persistence.VibrationXmlSerializer <- android.app.NotificationChannel  # stays: a channel's XML, which only the system's policy file writes
 android.service.notification.NotificationListenerService$Ranking <- android.app.NotificationChannel  # stays: a channel's JSON (toJson), the system's dump
-android.media.MediaRecorder <- android.media.AudioAttributes, android.media.AudioRecordingConfiguration  # gap: AudioAttributes.toString of a capture's attributes (a capture preset) and AudioRecordingConfiguration.toLogFriendlyString's source name, as MediaRecorder is compile-only
 
 # The job scheduler over the local scheduler (JobSchedulerImpl, JobInfo and the job service's classes).
 android.os.PermissionEnforcer <- android.app.job.IJobScheduler  # stays: IJobScheduler's Stub and Proxy, which the local job scheduler never runs
@@ -191,10 +190,6 @@ com.android.internal.app.IAppOpsService <- android.hardware.Camera  # stays: the
 # Telephony's SMS and MMS helpers.
 android.telephony.SmsMessage <- android.provider.Telephony  # gap: Sms.Intents.getMessagesFromIntent decodes the PDUs of a received SMS, and Minato has no SMS
 
-# F4e: camera2's session data.
-android.media.CamcorderProfile <- android.hardware.camera2.params.MandatoryStreamCombination  # stays: the recording size of the mandatory stream combinations, which are built from a camera's characteristics, and cameraserver lists no camera
-android.media.MediaRecorder <- android.hardware.camera2.params.MandatoryStreamCombination, android.hardware.camera2.params.OutputConfiguration, android.hardware.camera2.params.StreamConfigurationMap  # gap: a MediaRecorder.class output (OutputConfiguration(Size, Class), StreamConfigurationMap.isOutputSupportedFor) and any class that is neither SurfaceHolder nor SurfaceTexture, as MediaRecorder is compile-only
-
 # android.accounts.
 android.app.admin.DevicePolicyResourcesManager <- android.accounts.CantAddAccountActivity, android.accounts.ChooseTypeAndAccountActivity  # gap: as DevicePolicyManager
 android.os.PermissionEnforcer <- android.accounts.IAccountAuthenticator  # stays: IAccountAuthenticator's Stub, which an app's authenticator service makes, and Minato never binds one
@@ -207,8 +202,6 @@ android.content.pm.parsing.PackageLite <- android.content.pm.PackageInstaller  #
 android.content.pm.parsing.result.ParseResult <- android.content.pm.PackageInstaller  # stays: readInstallInfo and InstallInfo, a system API of installer apps
 android.content.pm.parsing.result.ParseTypeImpl <- android.content.pm.PackageInstaller  # stays: readInstallInfo, a system API of installer apps
 com.android.internal.content.InstallLocationUtils <- android.content.pm.PackageInstaller  # stays: InstallInfo.calculateInstalledSize, a system API of installer apps
-com.android.internal.util.function.pooled.PooledLambda <- android.content.pm.PackageInstaller  # gap: the session callbacks' delegate, which never fires until ADR-0045 step d3 (the local installer accepts callbacks and calls none)
-com.android.internal.util.function.pooled.PooledRunnable <- android.content.pm.PackageInstaller  # gap: the session callbacks' delegate, which never fires until ADR-0045 step d3
 
 # android.media's take-in classes (the Unity test APK gap sort, category 1).
 android.print.PrintJobInfo <- android.print.PrintJob  # stays: a print job's info, and a PrintJob comes only from PrintManager.print, which returns none here (category 1, package 2)
@@ -221,8 +214,6 @@ android.location.GnssMeasurement <- android.location.GnssMeasurementsEvent  # ga
 android.location.GnssMeasurementCorrections <- android.location.ILocationManager  # stays: ILocationManager's Stub, which the local location service never runs
 android.os.PermissionEnforcer <- android.location.ILocationManager  # stays: ILocationManager's Stub and Proxy, which the local location service never runs
 android.os.PermissionEnforcer <- android.app.IUiModeManager  # stays: IUiModeManager's Stub and Proxy, which the local UI mode service never runs
-com.android.internal.util.function.pooled.PooledLambda <- android.app.UiModeManager  # stays: a projection state listener's call, which the local UI mode service never makes (its listeners need READ_PROJECTION_STATE, a system permission)
-com.android.internal.util.function.pooled.PooledRunnable <- android.app.UiModeManager  # stays: as for PooledLambda
 android.content.pm.AppSearchShortcutInfo <- android.content.pm.ShortcutInfo  # gap: ShortcutInfo.createFromGenericDocument (API 31), an AppSearch document's shortcut; Minato has no AppSearch
 android.bluetooth.BluetoothActivityEnergyInfo <- com.android.internal.app.IBatteryStats  # stays: IBatteryStats' Stub and Proxy, which the local battery stats service (an IBatteryStats.Default) never runs
 android.os.BatteryUsageStats <- com.android.internal.app.IBatteryStats  # stays: IBatteryStats' Stub and Proxy, which the local battery stats service (an IBatteryStats.Default) never runs
@@ -244,3 +235,6 @@ android.os.PermissionEnforcer <- android.hardware.biometrics.IAuthService, andro
 com.android.internal.net.VpnProfile <- android.net.IVpnManager  # stays: IVpnManager's Stub reads a VpnProfile in two transactions (provisionVpnProfile, startLegacyVpn), which are no app API: VpnService and VpnManager never call them and no parcel reaches the local vpn service, which is AIDL's Default class
 android.service.voice.VoiceInteractionSession$ActivityId <- android.service.voice.VisibleActivityInfo  # stays: getActivityId, which only a voice interaction service reads; Minato has none and no app is one
 android.view.inputmethod.InlineSuggestionsRequest <- android.service.autofill.FillRequest  # stays: FillRequest's inline suggestions request, a compile-only stub until the input method's inline family is taken; a FillRequest built by an app has none
+
+# ADR-0073 step a2: AOSP's CameraManager over the local media.camera.
+android.os.PermissionEnforcer <- android.hardware.devicestate.IDeviceStateManager  # stays: IDeviceStateManager's Stub and Proxy, which the local device state service never runs

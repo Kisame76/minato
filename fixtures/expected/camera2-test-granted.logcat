@@ -1,0 +1,35 @@
+I/camera2-test-granted: cameras listed: at least one true
+I/camera2-test-granted: a back camera: true
+I/camera2-test-granted: stream configuration map: true
+I/camera2-test-granted: opened: true, error -1
+I/camera2-test-granted: camera's id: the opened one true
+I/camera2-test-granted: session configured: true
+I/camera2-test-granted: session's device: the opened one true
+I/camera2-test-granted: preview template's capture intent 1
+I/camera2-test-granted: repeating request's sequence: at least 0 true
+I/camera2-test-granted: first result within 5 s true
+I/camera2-test-granted: frames into the SurfaceTexture: at least 10 in 2 s true, their timestamps rising true
+I/camera2-test-granted: results: at least 10 in 2 s true, frame numbers rising true, timestamps rising true, each its start's true
+I/camera2-test-granted: 3A states: in each result true, within their values true
+I/camera2-test-granted: YUV images: at least 10 in 2 s true, planes as Android's true
+I/camera2-test-granted: AF trigger: its result's trigger START true, a locked AF state within 3 s true
+I/camera2-test-granted: AE precapture: its result's trigger START true, a settled AE state within 3 s true
+I/camera2-test-granted: JPEG still: within 5 s true, format 256, planes 1, from FFD8 to FFD9 true
+I/camera2-test-granted: JPEG still's orientation 90 applied: true
+I/camera2-test-granted: JPEG still's result: capture intent 2, orientation 90, quality 90
+I/camera2-test-granted: stopRepeating: onReady within 3 s true
+I/camera2-test-granted: frames after the stop: none true
+I/camera2-test-granted: results after the stop's onReady: none true
+I/camera2-test-granted: YUV still: within 5 s true, its timestamp its result's true
+I/camera2-test-granted: every YUV image's timestamp a result's true
+I/camera2-test-granted: idle after the single capture: onReady within 3 s true
+I/camera2-test-granted: a capture submitted from inside a result's callback: submitted true, thrown none, its result within 5 s true
+I/camera2-test-granted: a burst of 12 captures: thrown none, results 12, failures 0, frame numbers rising true, onReady within 5 s true
+I/camera2-test-granted: a new session on the same surfaces: configured true, 3 frames within 5 s true
+I/camera2-test-granted: the session before it: onClosed within 3 s true
+I/camera2-test-granted: session closed: onClosed within 3 s true
+I/camera2-test-granted: a second open of the camera: opened true, the first one's onDisconnected true
+I/camera2-test-granted: its session on the first one's surfaces: configured true, 3 frames within 5 s true
+I/camera2-test-granted: second device closed: onClosed within 3 s true
+I/camera2-test-granted: first device closed: onClosed within 3 s true
+I/camera2-test-granted: done

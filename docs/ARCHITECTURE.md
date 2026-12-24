@@ -428,7 +428,7 @@ Everything adopted is listed with its version and license in [THIRD_PARTY.md](..
 - The start time and memory cost of compiled Java code (ADR-0053).
 - The remaining `x18` forms in old Unity builds (ADR-0020).
 - NativeActivity apps on the Java path, after a parity rerun (ADR-0069).
-- Camera2 and the NDK camera (ADR-0073).
+- The NDK camera (ADR-0073).
 - MetalFX upscaling (the draft ADR-0067).
 - KosmicKrisp in place of MoltenVK once it supports iOS.
 - An optional JIT path through StikDebug for apps that need one (ADR-0002).

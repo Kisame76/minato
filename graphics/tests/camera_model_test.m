@@ -2,7 +2,7 @@
    minato_graphics_set_camera_model gives the runtime, without the runtime: the two cameras' facts, one open each, a
    repeating capture at its rate with the frame numbers, tokens and times it gives, a single JPEG capture before the
    repeating one's next frame whose picture decodes to the bars and the block, the AF trigger's FOCUSING frames, the
-   waiting tokens' discard and flush, and the close.
+   waiting tokens' discard and flush, a burst of as many single captures as wait, none lost, and the close.
    Usage: graphics-camera-model-test. Exits 1 after the cases when one failed. */
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -147,11 +147,38 @@ static void captures_in_order(void) {
     table->close(table->context, other);
 }
 
+/* As many single captures as may wait, beside a repeating one: each has its frame, in their order, however late the
+   guest takes them; one more is refused until the first has its frame. */
+static void burst_whole(void) {
+    uint64_t handle = 0;
+    EXPECT(table->open(table->context, 0, &handle) == 0);
+    const struct apkrt_camera_stream stream = {APKRT_CAMERA_FORMAT_YUV_420_888, 640, 480, 0};
+    EXPECT(table->configure(table->context, handle, &stream, 1) == 0);
+    const struct apkrt_camera_controls c = controls();
+    EXPECT(table->request(table->context, handle, &c, 1, 1, APKRT_CAMERA_REPEATING) == 0);
+    struct apkrt_camera_capture capture;
+    EXPECT(next_frame(handle, &capture) == 0 && capture.frame.number == 1);
+    table->pop(table->context, handle);
+    for (uint64_t n = 0; n < APKRT_CAMERA_MAX_WAITING; n++) {
+        EXPECT(table->request(table->context, handle, &c, 2 + n, 1, 0) == 0);
+    }
+    EXPECT(table->request(table->context, handle, &c, 99, 1, 0) == -linux_eagain);
+    for (uint64_t n = 0; n < APKRT_CAMERA_MAX_WAITING; n++) {
+        usleep(40000);  // a repeating frame is due meanwhile
+        EXPECT(next_frame(handle, &capture) == 0 && capture.frame.number == 2 + n && capture.frame.streams == 1);
+        table->pop(table->context, handle);
+        table->discard(table->context, handle, capture.frame.tokens[0]);
+    }
+    EXPECT(next_frame(handle, &capture) == 0 && capture.frame.number == 1);
+    table->close(table->context, handle);
+}
+
 int main(void) {
     @autoreleasepool {
         table = minato_graphics_camera_model();
         facts_of_both();
         captures_in_order();
+        burst_whole();
         EXPECT(minato_graphics_set_camera_model() == 0);
     }
     if (failures == 0) printf("graphics.camera_model: ok\n");

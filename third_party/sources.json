@@ -753,6 +753,20 @@
       "digest": "bfa32365863ac3ed0f59e918899731d6fe2168f50d58bd9c567eb754e9406283"
     },
     {
+      "name": "frameworks_av_camera_aidl",
+      "comment": "camera2's service interfaces (ADR-0073 decision 5, step a): ICameraService, ICameraDeviceUser, ICameraDeviceCallbacks and their parcelables, for framework.jar's local media.camera",
+      "project": "platform/frameworks/av",
+      "commit": "1863cb0ea5a9e1340f11a435618ff863e017da29",
+      "license": "Apache-2.0",
+      "directories": [
+        "camera/aidl"
+      ],
+      "files": [
+        "NOTICE"
+      ],
+      "digest": "f4c2cdf2ef0878b6d9bae3dc2ba4b671c5cf5475586969b5cd322dac05f16d50"
+    },
+    {
       "name": "system_media_camera",
       "comment": "libcamera_metadata and its tag tables (ADR-0073 decision 4, step a), under CameraMetadataNative's natives",
       "project": "platform/system/media",

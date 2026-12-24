@@ -924,13 +924,14 @@ final class ManifestPackage {
         // Requested only on a device with every required feature and none of the required-not ones, as the
         // parser's callback answers.
         boolean vulkan = vulkan();
+        Set<String> cameras = android.hardware.LocalCameraService.features();
         for (String feature : required) {
-            if (!SystemFeatures.has(feature, 0, vulkan)) {
+            if (!SystemFeatures.has(feature, 0, vulkan, cameras)) {
                 return;
             }
         }
         for (String feature : requiredNot) {
-            if (SystemFeatures.has(feature, 0, vulkan)) {
+            if (SystemFeatures.has(feature, 0, vulkan, cameras)) {
                 return;
             }
         }

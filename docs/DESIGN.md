@@ -456,8 +456,8 @@ comes through `AudioRecord`, AAudio input streams and OpenSL ES recorders over o
 (`audio_open` with direction 1, `audio_read`, a ring the host's capture fills with `apkrt_audio_input_write`), with
 `RECORD_AUDIO` decided by iOS's prompt as for location. An input open without the stored grant answers `-EACCES`
 (`AudioRecord` stays uninitialized, an OpenSL ES recorder is `SL_RESULT_PERMISSION_DENIED`), and a revoked grant ends
-the open streams. `MediaRecorder` is not offered. On the Mac, apk-run's microphone hears the WAV file named by
-`MINATO_AUDIO_INPUT_FILE`.
+the open streams. `MediaRecorder` records nothing yet: `prepare` fails. On the Mac, apk-run's microphone hears the WAV
+file named by `MINATO_AUDIO_INPUT_FILE`.
 
 ### ADR-0065: Device profiles
 
@@ -526,7 +526,7 @@ closures in a process, a libffi built into its caller with link-time optimizatio
 
 ### ADR-0073: Camera on AVFoundation
 
-Accepted; partly implemented. The legacy camera API works; Camera2 and the NDK camera are not in yet. An app sees two
+Accepted; partly implemented. The legacy camera API and Camera2 work; the NDK camera is not in yet. An app sees two
 cameras, "0" back (the wide camera) and "1" front, at hardware level LIMITED with BACKWARD_COMPATIBLE; the ultra wide
 and tele cameras reach an app only as zoom ratios. Streams are PRIVATE (previews), YUV_420_888 (analysis) and JPEG
 (stills); frames stay on the host, and the guest's buffer queue gets a token, so a `SurfaceView` preview costs no

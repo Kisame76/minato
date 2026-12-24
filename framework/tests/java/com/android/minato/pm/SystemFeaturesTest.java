@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -70,15 +71,23 @@ public final class SystemFeaturesTest {
     }
 
     public void testHasAsThePackageManagerServiceAnswers() {
-        check(SystemFeatures.has("android.hardware.touchscreen", 0, false), "the touchscreen");
-        check(!SystemFeatures.has("android.hardware.touchscreen", 1, false), "a version above the feature's");
-        check(!SystemFeatures.has("android.hardware.camera", 0, true), "a camera");
-        check(!SystemFeatures.has("io.github.kisame76.minato.none", 0, true), "a feature nobody declares");
-        check(SystemFeatures.has("android.hardware.vulkan.version", 0x403000, true), "Vulkan 1.3 with a driver");
-        check(!SystemFeatures.has("android.hardware.vulkan.version", 0x403001, true), "not 1.3.1");
-        check(!SystemFeatures.has("android.hardware.vulkan.version", 0, false), "no Vulkan without a driver");
-        check(!SystemFeatures.available(false).containsKey("android.hardware.vulkan.compute"), "available without");
-        check(SystemFeatures.available(true).containsKey("android.hardware.vulkan.compute"), "available with");
+        Set<String> none = Set.of();
+        Set<String> back = Set.of("android.hardware.camera", "android.hardware.camera.any",
+                "android.hardware.camera.autofocus");
+        check(SystemFeatures.has("android.hardware.touchscreen", 0, false, none), "the touchscreen");
+        check(!SystemFeatures.has("android.hardware.touchscreen", 1, false, none), "a version above the feature's");
+        check(!SystemFeatures.has("android.hardware.camera", 0, true, none), "a camera without the host's");
+        check(SystemFeatures.has("android.hardware.camera", 0, false, back), "the host's back camera");
+        check(!SystemFeatures.has("android.hardware.camera.front", 0, false, back), "no front camera of the host's");
+        check(!SystemFeatures.has("android.hardware.camera.level.full", 0, false, SystemFeatures.CAMERA),
+                "no FULL camera");
+        check(!SystemFeatures.has("io.github.kisame76.minato.none", 0, true, none), "a feature nobody declares");
+        check(SystemFeatures.has("android.hardware.vulkan.version", 0x403000, true, none), "Vulkan 1.3 with a driver");
+        check(!SystemFeatures.has("android.hardware.vulkan.version", 0x403001, true, none), "not 1.3.1");
+        check(!SystemFeatures.has("android.hardware.vulkan.version", 0, false, none), "no Vulkan without a driver");
+        check(!SystemFeatures.available(false, none).containsKey("android.hardware.vulkan.compute"),
+                "available without");
+        check(SystemFeatures.available(true, none).containsKey("android.hardware.vulkan.compute"), "available with");
     }
 
     private static void check(boolean condition, String what) {

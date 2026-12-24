@@ -4,6 +4,7 @@
 // (none of them is set by a camera2 device).
 #include "camera_parameters.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -572,6 +573,39 @@ bool accept_parameters(const std::string &initial, const std::string &asked, boo
     return same_or_listed("video-size", "video-size-values");
 }
 
+std::optional<RecordingProfile> recording_profile(const StaticInfo &info, int32_t quality, const VideoBounds &video) {
+    // From the smallest to the largest. The bit rates are those Android's compatibility definition recommends for an
+    // H.264 encoder at the size; 176 x 144's is StagefrightRecorder's default and 352 x 288's lies between its
+    // neighbours'. 480P is 720 x 480 or 640 x 480, as its documentation allows.
+    constexpr int32_t kLow = 0, kHigh = 1, kTimeLapse = 1000, kLast = 13;
+    constexpr struct {
+        int32_t quality, width, height, bit_rate;
+    } levels[] = {
+            {2, 176, 144, 192000},     {7, 320, 240, 384000},   {3, 352, 288, 512000},     {9, 640, 480, 2000000},
+            {4, 640, 480, 2000000},    {4, 720, 480, 2000000},  {5, 1280, 720, 4000000},   {6, 1920, 1080, 10000000},
+    };
+    if (quality >= kTimeLapse && quality <= kTimeLapse + kLast) quality -= kTimeLapse;
+    if (quality < 0 || quality > kLast) return std::nullopt;
+    std::vector<Size> sizes;
+    if (!filtered_sizes(info, {video.min_width, video.min_height}, {video.max_width, video.max_height}, sizes)) {
+        return std::nullopt;
+    }
+    std::optional<RecordingProfile> found;
+    for (const auto &level : levels) {
+        if (quality != kLow && quality != kHigh && quality != level.quality) continue;
+        for (const Size &size : sizes) {
+            if (size.width != level.width || size.height != level.height) continue;
+            const int64_t duration = min_frame_duration(info, size, kPrivate);
+            if (duration <= 0) continue;
+            const auto rate = static_cast<int32_t>(std::lround(1e9 / static_cast<double>(duration)));
+            if (rate < 24) continue;
+            found = {size.width, size.height, std::min(rate, 30), level.bit_rate};
+            if (quality == kLow) return found;
+        }
+    }
+    return found;
+}
+
 // The facts' keys and types (guest_interface.h's apkrt_camera_key, APKRT_CAMERA_TYPE_*), the formats of its streams.
 enum : uint32_t {
     kFacing = 1, kOrientation, kPixelArray, kActiveArray, kPhysicalSize, kFocalLengths, kApertures, kMinFocusDistance,
@@ -638,7 +672,26 @@ bool read_facts(const unsigned char *data, size_t size, Facts *facts) {
                     info.ae_compensation_step = {i32(2), i32(3)};
                 }
                 break;
-            case kZoom: if (f32s && count == 2) info.max_digital_zoom = f32(1); break;
+            case kZoom: if (f32s && count == 2) info.min_zoom = f32(0), info.max_digital_zoom = f32(1); break;
+            case kApertures:
+                if (f32s) {
+                    for (uint32_t n = 0; n < count; n++) info.apertures.push_back(f32(n));
+                }
+                break;
+            case kIso: if (i32s && count == 2) info.sensitivity_range = std::array<int32_t, 2>{i32(0), i32(1)}; break;
+            case kExposureNs:
+                if (i64s && count == 2) info.exposure_range = std::array<int64_t, 2>{i64(0), i64(1)};
+                break;
+            case kStalls:
+                if (i64s && count % 4 == 0) {
+                    for (uint32_t n = 0; n < count; n += 4) {
+                        // The facts' JPEG is camera2's BLOB; a YUV size stalls nothing.
+                        if (i64(n) == kFactJpeg) {
+                            info.stall_durations.push_back({kBlob, i64(n + 1), i64(n + 2), i64(n + 3)});
+                        }
+                    }
+                }
+                break;
             case kFpsRanges:
                 if (i32s) {
                     for (uint32_t n = 0; n + 1 < count; n += 2) {

@@ -11,7 +11,8 @@ import java.util.TreeMap;
  * getSystemAvailableFeatures and a manifest's required features. Android's come from /system/etc/permissions; Minato's
  * are this table, checked against Android 15's reference AVD (apk-runner-35-bare, whose image declares the same
  * features as apk-runner-35: fixtures/expected/system-features.txt) by SystemFeaturesTest, every difference with its
- * reason. Vulkan's features stand only while the session has a Vulkan driver, as Android's stand only with one; the
+ * reason. Vulkan's features stand only while the session has a Vulkan driver, as Android's stand only with one, and
+ * the camera features only as far as the host's cameras give them (ADR-0073); the
  * OpenGL ES version is no feature here: getSystemAvailableFeatures adds it from ro.opengles.version, which follows
  * the session's backend (ADR-0044). Plain Java, so tools/framework-host-check.sh runs it on the host's JVM.
  */
@@ -25,11 +26,22 @@ public final class SystemFeatures {
     /** The features that need the session's Vulkan driver (MoltenVK). */
     public static final Set<String> VULKAN = Set.of("android.hardware.vulkan.compute",
             "android.hardware.vulkan.level", "android.hardware.vulkan.version");
+    /**
+     * The camera features (ADR-0073), each only while the host's cameras give it: a back camera (camera), any camera
+     * (camera.any), a front one (camera.front), the back camera's autofocus and flash, as Android's camera HAL
+     * declares them.
+     */
+    public static final Set<String> CAMERA = Set.of("android.hardware.camera", "android.hardware.camera.any",
+            "android.hardware.camera.autofocus", "android.hardware.camera.flash", "android.hardware.camera.front");
 
     static {
         Map<String, Integer> features = new TreeMap<>();
         // AudioUnit's output (ADR-0036).
         features.put("android.hardware.audio.output", 0);
+        // The iPhone's cameras on AVFoundation (ADR-0073), as far as the host's cameras give each (CAMERA).
+        for (String name : CAMERA) {
+            features.put(name, 0);
+        }
         // The iPhone's microphone (ADR-0064), behind iOS's prompt and RECORD_AUDIO's runtime grant.
         features.put("android.hardware.microphone", 0);
         // Implied by any touchscreen (PackageManager.FEATURE_FAKETOUCH).
@@ -63,12 +75,12 @@ public final class SystemFeatures {
         DEPARTURES = Collections.unmodifiableMap(departures);
 
         Map<String, String> left = new TreeMap<>();
-        String camera = "no camera (ADR-0045 decision 4)";
-        for (String name : new String[] {"camera", "camera.any", "camera.autofocus",
-                "camera.capability.manual_post_processing", "camera.capability.manual_sensor", "camera.capability.raw",
-                "camera.concurrent", "camera.flash", "camera.front", "camera.level.full"}) {
-            left.put("android.hardware." + name, camera);
+        String limited = "the cameras are LIMITED with BACKWARD_COMPATIBLE only (ADR-0073 decision 1)";
+        for (String name : new String[] {"camera.capability.manual_post_processing", "camera.capability.manual_sensor",
+                "camera.capability.raw", "camera.level.full"}) {
+            left.put("android.hardware." + name, limited);
         }
+        left.put("android.hardware.camera.concurrent", "no concurrent cameras (ADR-0073 decision 1)");
         String sensors = "no sensors (ADR-0045 decision 4)";
         for (String name : new String[] {"accelerometer", "ambient_temperature", "barometer", "compass", "gyroscope",
                 "light", "proximity", "relative_humidity"}) {
@@ -141,19 +153,26 @@ public final class SystemFeatures {
     private SystemFeatures() {
     }
 
-    /** The features as PackageManager reports them, Vulkan's only with a Vulkan driver in the session. */
-    public static Map<String, Integer> available(boolean vulkan) {
-        if (vulkan) {
-            return FEATURES;
-        }
+    /**
+     * The features as PackageManager reports them, Vulkan's only with a Vulkan driver in the session and of CAMERA
+     * only those in {@code cameras}, the ones the host's cameras give.
+     */
+    public static Map<String, Integer> available(boolean vulkan, Set<String> cameras) {
         Map<String, Integer> features = new HashMap<>(FEATURES);
-        features.keySet().removeAll(VULKAN);
+        if (!vulkan) {
+            features.keySet().removeAll(VULKAN);
+        }
+        for (String name : CAMERA) {
+            if (!cameras.contains(name)) {
+                features.remove(name);
+            }
+        }
         return Collections.unmodifiableMap(features);
     }
 
     /** PackageManagerService.hasSystemFeature: the feature, at least in this version. */
-    public static boolean has(String name, int version, boolean vulkan) {
-        Integer have = available(vulkan).get(name);
+    public static boolean has(String name, int version, boolean vulkan, Set<String> cameras) {
+        Integer have = available(vulkan, cameras).get(name);
         return have != null && have >= version;
     }
 }

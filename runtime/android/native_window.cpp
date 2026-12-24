@@ -222,7 +222,12 @@ int dequeue(minato_BufferQueue* queue, int32_t width, int32_t height, int32_t fo
         // IMPLEMENTATION_DEFINED, a PRIVATE ImageReader's format, is RGBA_8888 in memory.
         const int32_t memory = format == kImplementationDefined ? AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM : format;
         description.format = static_cast<uint32_t>(memory);
-        description.usage = queue->usage;
+        // A BLOB buffer (a camera's JPEG for an ImageReader) is bytes for the CPU: no GPU image usage, which the
+        // allocator refuses for it, as gralloc does.
+        description.usage = memory == AHARDWAREBUFFER_FORMAT_BLOB
+                                ? queue->usage & ~uint64_t{AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
+                                                           AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE}
+                                : queue->usage;
         AHardwareBuffer* made = nullptr;
         const int result = AHardwareBuffer_allocate(&description, &made);
         pthread_mutex_lock(&queue->lock);

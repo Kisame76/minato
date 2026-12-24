@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
+import android.hardware.LocalCameraService;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ChangedPackages;
 import android.content.pm.FeatureInfo;
@@ -914,14 +915,15 @@ class ApplicationPackageManager {
         }
     }
 
-    // System features (b3.5b1): Minato's table (ADR-0045 decision 4), Vulkan's with the session's driver.
+    // System features (b3.5b1): Minato's table (ADR-0045 decision 4), Vulkan's with the session's driver, the camera
+    // features with the host's cameras (ADR-0073).
 
     public boolean hasSystemFeature(String name) {
         return hasSystemFeature(name, 0);
     }
 
     public boolean hasSystemFeature(String name, int version) {
-        return SystemFeatures.has(name, version, ManifestPackage.vulkan());
+        return SystemFeatures.has(name, version, ManifestPackage.vulkan(), LocalCameraService.features());
     }
 
     /**
@@ -953,7 +955,8 @@ class ApplicationPackageManager {
     /** As the package manager service lists them: the features in an ArrayMap's order, then the OpenGL ES version. */
     public FeatureInfo[] getSystemAvailableFeatures() {
         ArrayMap<String, FeatureInfo> features = new ArrayMap<>();
-        for (Map.Entry<String, Integer> feature : SystemFeatures.available(ManifestPackage.vulkan()).entrySet()) {
+        for (Map.Entry<String, Integer> feature : SystemFeatures.available(ManifestPackage.vulkan(),
+                LocalCameraService.features()).entrySet()) {
             FeatureInfo info = new FeatureInfo();
             info.name = feature.getKey();
             info.version = feature.getValue();

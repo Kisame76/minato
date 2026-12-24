@@ -44,6 +44,12 @@ struct StaticInfo {
     std::optional<bool> ae_lock_available, awb_lock_available;
     float max_digital_zoom = 1;                     // SCALER_AVAILABLE_MAX_DIGITAL_ZOOM
     std::vector<int32_t> thumbnail_sizes;           // JPEG_AVAILABLE_THUMBNAIL_SIZES, pairs
+    // What only camera2's characteristics use (ADR-0073 step c), from the facts where they have it:
+    std::vector<float> apertures;                   // LENS_INFO_AVAILABLE_APERTURES
+    std::vector<Duration> stall_durations;          // SCALER_AVAILABLE_STALL_DURATIONS (JPEG's)
+    std::optional<std::array<int32_t, 2>> sensitivity_range;  // SENSOR_INFO_SENSITIVITY_RANGE
+    std::optional<std::array<int64_t, 2>> exposure_range;     // SENSOR_INFO_EXPOSURE_TIME_RANGE, ns
+    float min_zoom = 1;                             // CONTROL_ZOOM_RATIO_RANGE's least ratio
 };
 
 /// The video sizes' bounds, MediaProfiles' video encoders' least and largest sizes (enc.vid.width/height.min/max).
@@ -54,6 +60,17 @@ struct VideoBounds {
 /// Minato's bounds for the video sizes, in place of the encoders Minato does not have yet (a named limit: Android's
 /// come from MediaProfiles' H.264 encoder): 176 x 144 to 1920 x 1080.
 inline constexpr VideoBounds kVideoBounds = {176, 144, 1920, 1080};
+
+/// What CamcorderProfile names for one of its quality levels: H.264 at this size, frame rate and bit rate.
+struct RecordingProfile {
+    int32_t width, height, frame_rate, bit_rate;
+};
+
+/// The profile of `quality` (CamcorderProfile.QUALITY_*, a time lapse one as its plain one) for the camera: there is
+/// one for each size of the levels that the camera streams within `video` at 24 frames a second or more, at 30 at
+/// most; LOW is the smallest and HIGH the largest of them. None for a size the camera lacks, for the high speed
+/// levels, which no camera of Minato's has, and for an unknown level.
+std::optional<RecordingProfile> recording_profile(const StaticInfo &info, int32_t quality, const VideoBounds &video);
 
 /// A camera of the host's (guest_interface.h's camera facts) in camera2's terms: its facing and orientation, and the
 /// static characteristics of a LIMITED camera with BACKWARD_COMPATIBLE (ADR-0073 decision 1).

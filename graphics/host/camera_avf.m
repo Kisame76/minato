@@ -15,9 +15,11 @@
      the next frame before the repeating one, one with a JPEG a photo (quality, flash, JPEG_ORIENTATION) whose frame
      carries the last video frame for its other streams. Each frame's 3A bits come from camera_rules.c's state
      machine on the device's isAdjusting* answers; its timestamp is the sample's on CLOCK_UPTIME_RAW.
-   - Frames: at most max_captured wait for peek, an older one goes (never the one peek gave); a frame's PRIVATE and
-     YUV tokens hold the sample's CVPixelBuffer until render, render_window or discard, which draw through
-     video_frames.h as the decoders do.
+   - Frames: at most max_captured wait for peek, an older one of the repeating request goes (never the one peek gave);
+     a single capture's never does, as the guest waits for each: its request waits for a later video frame instead, and
+     a photo's frame, which comes when it comes, is kept past the limit. A frame's PRIVATE and YUV tokens hold the
+     sample's CVPixelBuffer until render, render_window or discard, which draw through video_frames.h as the decoders
+     do.
    - Interruptions (ADR-0073 decision 9): once iOS interrupts the session (the background, another app, a runtime
      error), the camera is lost for the guest: peek, configure and request answer -ENODEV until its close, and the
      app opens the camera again, as on Android. The first loss also stops the session and turns the torch off, so
@@ -156,6 +158,7 @@ static void find_cameras(void) {
     struct apkrt_camera_frame frame;
     CVPixelBufferRef images[4];
     NSData *jpeg;
+    BOOL single;  // a single capture's, which the guest waits for
 }
 @end
 
@@ -234,13 +237,16 @@ static void end_frames(MinatoAVFCamera *camera) {
     camera->peeked = NO;
 }
 
-/* A frame into the captured ones, the oldest that peek did not give going past max_captured. Under the lock. */
-static void keep(MinatoAVFCamera *camera, MinatoAVFFrame *frame) {
-    if (camera->captured.count >= max_captured) {
-        const NSUInteger drop = camera->peeked ? 1 : 0;
-        if (drop < camera->captured.count) [camera->captured removeObjectAtIndex:drop];
+/* Room for one more captured frame, past max_captured the oldest repeating one's that peek did not give; NO when only
+   single captures' frames wait. Under the lock. */
+static BOOL make_room(MinatoAVFCamera *camera) {
+    if (camera->captured.count < max_captured) return YES;
+    for (NSUInteger n = camera->peeked ? 1 : 0; n < camera->captured.count; n++) {
+        if (camera->captured[n]->single) continue;
+        [camera->captured removeObjectAtIndex:n];
+        return YES;
     }
-    [camera->captured addObject:frame];
+    return NO;
 }
 
 /* Stream n of `targets` given `image` and a token. */
@@ -298,7 +304,12 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
     if (last_image != NULL) CVPixelBufferRelease(last_image);
     last_image = CVPixelBufferRetain(image);
     struct single request;
-    if (singles.count > 0) {
+    const BOOL single = singles.count > 0;
+    if ((single || repeating) && !make_room(self)) {  // the guest is behind: the request takes a later frame
+        pthread_mutex_unlock(&lock);
+        return;
+    }
+    if (single) {
         [singles[0] getValue:&request];
         [singles removeObjectAtIndex:0];
     } else if (repeating) {
@@ -313,7 +324,8 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
         describe_frame(self, frame, &request, timestamp);
         frame->frame.states = last_states;
         give_image(self, frame, request.targets, image);
-        keep(self, frame);
+        frame->single = single;
+        [captured addObject:frame];
     }
     pthread_mutex_unlock(&lock);
 }
@@ -345,7 +357,9 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
                 frame->jpeg = bytes;
                 frame->frame.streams |= 1u << (uint32_t)jpeg_stream;
             }  // else the JPEG stream's buffer fails
-            keep(self, frame);
+            frame->single = YES;
+            make_room(self);
+            [captured addObject:frame];
         }
     }
     pthread_mutex_unlock(&lock);
