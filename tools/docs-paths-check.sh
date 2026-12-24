@@ -8,6 +8,8 @@
 #   script  a bare script name in code quotes (`name.sh`, `name.py`): some file of the tree has that name, or the page
 #           names it under build/ (generated, not versioned)
 #   ADR     an ADR-NNNN number: docs/DESIGN.md has its heading `### ADR-NNNN` (docs/DESIGN.md itself is not checked)
+# The pages are README.md and docs/*.md as git tracks them when the tree is a git checkout (untracked notes beside them
+# are not the repository's pages), else every such file the folder has.
 # External URLs are only listed (URL), never fetched. Prints WRONG lines (file:line, the kind, the target) and a total;
 # exit 1 when any is WRONG, else 0. No network, read only. Python 3.9 (/usr/bin/python3) is enough.
 # Usage: tools/docs-paths-check.sh [tree]   (the repo root, default: the one this script lives in)
@@ -17,6 +19,7 @@ exec /usr/bin/python3 - "$root" <<'PYTHON'
 import glob
 import os
 import re
+import subprocess
 import sys
 
 ROOT = sys.argv[1]
@@ -85,6 +88,10 @@ listed = None
 if os.path.isfile(design):
     listed = set(re.findall(r"^### ADR-(\d{4})", open(design, encoding="utf-8").read(), re.M))
 docs = sorted(os.path.relpath(f, ROOT) for f in glob.glob(os.path.join(ROOT, "docs", "*.md")))
+if os.path.exists(os.path.join(ROOT, ".git")):
+    listing = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--", "docs"], stdout=subprocess.PIPE, check=True)
+    tracked = set(listing.stdout.decode("utf-8", "replace").split("\0"))
+    docs = [d for d in docs if d in tracked]
 pages = [p for p in ["README.md"] + docs if os.path.isfile(os.path.join(ROOT, p))]
 for page in pages:
     here = os.path.dirname(os.path.join(ROOT, page))
