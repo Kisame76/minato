@@ -2019,6 +2019,7 @@ frameworks_base/core/java/android/app/usage/UsageEvents.java
 frameworks_base/core/java/android/app/usage/UsageEventsQuery.java
 frameworks_base/core/java/android/app/usage/UsageStats.java
 frameworks_base/core/java/android/content/res/ObbInfo.java
+frameworks_base/core/java/android/content/res/ObbScanner.java
 frameworks_base/core/java/android/hardware/DataSpace.java
 frameworks_base/core/java/android/hardware/GeomagneticField.java
 frameworks_base/core/java/android/preference/PreferenceDataStore.java

@@ -321,8 +321,9 @@ final class SystemServiceRegistry {
                 ctx -> new android.app.appsearch.AppSearchManager(ctx.getOuterContext()));
         cached(Context.DEVICE_LOCK_SERVICE, android.devicelock.DeviceLockManager.class,
                 ctx -> new android.devicelock.DeviceLockManager(ctx.getOuterContext()));
-        cached(Context.HEALTHCONNECT_SERVICE, android.health.connect.HealthConnectManager.class,
-                ctx -> new android.health.connect.HealthConnectManager(ctx.getOuterContext()));
+        // Health Connect is reported as absent, as on a phone without the module: androidx's HealthConnectClient then
+        // answers SDK_UNAVAILABLE (getSdkStatus asks for this service), and apps take their path without it.
+        cached(Context.HEALTHCONNECT_SERVICE, android.health.connect.HealthConnectManager.class, ctx -> null);
         cached(Context.MEDIA_COMMUNICATION_SERVICE, android.media.MediaCommunicationManager.class,
                 ctx -> new android.media.MediaCommunicationManager(ctx.getOuterContext()));
         // Services bundle C part 1 (service inventory): the IPsec, VPN management and connectivity diagnostics managers.

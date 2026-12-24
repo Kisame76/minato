@@ -333,6 +333,7 @@ over Chromium's network stack, and their options, callbacks and exceptions), `ca
 `secure-hardware` (trusted UI, the secure element, identity credentials), `tv-platform`, `test-only` (UiAutomation),
 `usb-host` (MTP over USB), `vpn-role` (a VPN app's profile), `window-host` (`SurfaceControlViewHost`, views that
 another process draws), `midi-hardware` (MIDI device ports), `bluetooth-off` (profiles, codecs and advertising sets of
-an adapter that is on), `nfc-hardware` (tags, card emulation) and `apache-http` (the legacy HTTP client). Every other
-missing type is a task, not a limit; the counted APIs include Bluetooth's, NFC's, AppSearch's and Health Connect's
-modules.
+an adapter that is on), `nfc-hardware` (tags, card emulation), `health-connect` (its records and requests: Health
+Connect is reported as absent, as on a phone without the module) and `apache-http` (the legacy HTTP client). Every
+other missing type is a task, not a limit; the counted APIs include Bluetooth's, NFC's, AppSearch's and Health
+Connect's modules.

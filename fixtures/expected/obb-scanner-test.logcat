@@ -1,0 +1,10 @@
+I/obb-scanner-test: well-formed: package io.github.kisame76.minato.test.obbscanner, version 7, flags 1, file main.obb
+I/obb-scanner-test: cut short: throws java.io.IOException
+I/obb-scanner-test: wrong signature: throws java.io.IOException
+I/obb-scanner-test: signature version 2: throws java.io.IOException
+I/obb-scanner-test: name longer than the footer: throws java.io.IOException
+I/obb-scanner-test: footer larger than the file: throws java.io.IOException
+I/obb-scanner-test: shorter than a footer: throws java.io.IOException
+I/obb-scanner-test: missing file: throws java.lang.IllegalArgumentException
+I/obb-scanner-test: no path: throws java.lang.IllegalArgumentException
+I/obb-scanner-test: done
