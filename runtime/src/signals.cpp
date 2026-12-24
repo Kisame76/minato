@@ -175,7 +175,7 @@ void note_death_for_handed(int signal);
 void die_by(int signal) {
     note_death_for_handed(signal);
     const int darwin = to_darwin_signal(signal);
-    if (darwin == 0) process::exit(128 + signal);
+    if (darwin == 0) process::exit_by_signal(signal);
     process::report_death_by(signal);
     struct sigaction default_action {};
     default_action.sa_handler = SIG_DFL;
@@ -579,6 +579,60 @@ bool take_locked(ThreadSignals &state, std::uint64_t allowed, int &signal, Linux
 
 // --- Delivery -----------------------------------------------------------------------------------------
 
+/// The bounds [low, high) of the mapping that holds `address` (the thread's own stack), or 0 and all ones when it
+/// cannot be read. A Mach call and the VM map's lock: for a refused clone (in_handler), never in delivery.
+void mapping_bounds(std::uint64_t address, std::uint64_t &low, std::uint64_t &high) {
+    low = 0;
+    high = std::numeric_limits<std::uint64_t>::max();
+    vm_address_t region = static_cast<vm_address_t>(address);
+    vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info{};
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    // vm_region_64 gives the region at or above the address: it holds the address only when it starts at or below it.
+    if (::vm_region_64(::mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64,
+                       reinterpret_cast<vm_region_info_t>(&info), &count, &object) != KERN_SUCCESS ||
+        region > address || address - region >= size) {
+        return;
+    }
+    low = region;
+    high = region + size;
+}
+
+/// A new handler frame `added` (setup_frame), for in_handler. An older frame on the same stack (the same alternate
+/// stack, or both on the thread's own stack) is gone when the new frame lies at or above it, which overwrites it, or
+/// when the new signal interrupts an sp above it, at `interrupted_sp`: its handler was left by siglongjmp. (A switch to
+/// the alternate stack puts the new frame at its top, so every older frame there goes.) At a handler's entry sp is its
+/// frame, which a second signal delivered in the same round (deliver_pending) interrupts: that frame stays. Frames on
+/// another stack stay (a handler on the thread's stack, one on the alternate stack above it, a third that interrupts
+/// the second). When the record is full, the oldest goes.
+void push_handler_frame(ThreadSignals &state, std::uint64_t interrupted_sp, const ThreadSignals::HandlerFrame &added) {
+    int kept = 0;
+    for (int index = 0; index < state.handler_frame_count; ++index) {
+        const auto &each = state.handler_frames[index];
+        const bool same_stack =
+            each.alternate_low == added.alternate_low && each.alternate_high == added.alternate_high;
+        const bool gone = same_stack && (each.frame <= added.frame || interrupted_sp > each.frame);
+        if (!gone) state.handler_frames[kept++] = each;
+    }
+    if (kept == ThreadSignals::handler_frame_capacity) {
+        for (int index = 1; index < kept; ++index) state.handler_frames[index - 1] = state.handler_frames[index];
+        --kept;
+    }
+    state.handler_frames[kept++] = added;
+    state.handler_frame_count = kept;
+}
+
+/// rt_sigreturn read the handler frame at `frame` back: it and every handler frame set up after it are gone.
+void pop_handler_frame(ThreadSignals &state, std::uint64_t frame) {
+    for (int index = state.handler_frame_count - 1; index >= 0; --index) {
+        if (state.handler_frames[index].frame == frame) {
+            state.handler_frame_count = index;
+            return;
+        }
+    }
+}
+
 /// Builds the Linux signal frame on the guest's stack, or its alternate stack, and turns `context`
 /// into the handler's entry, as the kernel's setup_rt_frame does.
 void setup_frame(ThreadSignals &state, int signal, const LinuxSiginfo &info, const LinuxSigaction &action,
@@ -636,6 +690,13 @@ void setup_frame(ThreadSignals &state, int signal, const LinuxSiginfo &info, con
     }
     context.x[29] = record;
     context.x[30] = (action.flags & sa_restorer) ? action.restorer : default_restorer.load();
+    ThreadSignals::HandlerFrame added{
+        .frame = frame_address, .signal = signal, .blocks = (action.flags & sa_nodefer) == 0};
+    if (switch_stack || on_alternate) {
+        added.alternate_low = alternate.sp;
+        added.alternate_high = alternate.sp + alternate.size;
+    }
+    push_handler_frame(state, uc.sp, added);
     context.sp = frame_address;
     context.pc = action.handler;
 
@@ -945,6 +1006,23 @@ GuestContext after_syscall(const apkrt_syscall_frame &frame, std::uint64_t sp, s
 }
 
 }  // namespace
+
+bool in_handler(const ThreadSignals &state, std::uint64_t sp) {
+    const std::uint64_t mask = state.mask.load();
+    for (int index = 0; index < state.handler_frame_count; ++index) {
+        const auto &each = state.handler_frames[index];
+        if (sp > each.frame) continue;  // at its entry sp is the frame
+        if (each.alternate_high != 0) {
+            if (sp >= each.alternate_low) return true;
+            continue;
+        }
+        if (each.blocks && (mask & bit(each.signal)) == 0) continue;  // left by siglongjmp
+        std::uint64_t low = 0, high = 0;
+        mapping_bounds(each.frame, low, high);
+        if (sp >= low && sp < high) return true;
+    }
+    return false;
+}
 
 ThreadSignals &current() {
     threads::GuestThread *thread = threads::current();
@@ -1269,6 +1347,7 @@ bool read_frame(std::uint64_t address, GuestContext &context) {
     // the process on the way back, as one the handler raised does.
     if (state.held_fault.held && state.held_fault.frame == address) state.held_fault.returned = true;
     if (state.handed.active && state.handed.frame == address) handed_returned(state, uc.pc);
+    pop_handler_frame(state, address);
     // Last, once the whole frame is restored: a handler that returns into a relocated exclusive window
     // body must re-enter the island, not the original body, which iOS runs with x18 cleared to 0 (X4h).
     islands::reenter(context, apkrt_get_guest_x18());

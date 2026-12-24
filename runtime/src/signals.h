@@ -158,6 +158,23 @@ struct ThreadSignals {
         std::uint64_t stack_low = 0;  // the handler runs in [stack_low, frame): its alternate stack's base, or 0
         std::uint64_t returned_at = 0;  // the thread's syscall history count at the latest return
     } handed;
+    // The frames of the guest signal handlers the thread runs, oldest first (setup_frame): a handler runs at or below
+    // its frame, on the alternate stack [alternate_low, alternate_high) the frame lies on, or on the thread's own
+    // stack (both 0). One that returns goes at rt_sigreturn, with every one set up after it. One that a handler left
+    // by siglongjmp goes when a frame set up later on the same stack (the same alternate stack, or the own stack)
+    // lies at or above it, or interrupts an sp above it; frames on another stack stay. Setting a frame up reads no
+    // mapping: delivery stays cheap for runtimes that stop threads by signals. For in_handler. Only the thread itself
+    // reads and writes it.
+    struct HandlerFrame {
+        std::uint64_t frame = 0;
+        std::uint64_t alternate_low = 0;
+        std::uint64_t alternate_high = 0;
+        int signal = 0;
+        bool blocks = false;  // its signal stays blocked while it runs (no SA_NODEFER)
+    };
+    static constexpr int handler_frame_capacity = 8;
+    HandlerFrame handler_frames[handler_frame_capacity];
+    int handler_frame_count = 0;
 
     ThreadSignals() = default;
     ~ThreadSignals();
@@ -195,6 +212,16 @@ void set_default_restorer(std::uint64_t address);
 /// The disposition of a signal, and setting it (sys_signals.cpp checks the arguments).
 LinuxSigaction action(int signal);
 void set_action(int signal, const LinuxSigaction &action);
+
+/// Whether the thread of `state` runs a guest signal handler at the stack pointer `sp`, for a refused clone (it reads
+/// a mapping): for a handler frame it set up and has not left (ThreadSignals::handler_frames), `sp` at or below the
+/// frame on the frame's alternate stack, whatever the mask (a signal chain unblocks the signal and blocks it again
+/// before it calls the app's handler); or on the thread's own stack, in the frame's mapping, with the frame's signal
+/// blocked right now unless the handler runs with SA_NODEFER (a handler left by siglongjmp, which restored the mask,
+/// no longer counts). A handler left by longjmp may still count until the thread's next handler on that stack, and
+/// with more than handler_frame_capacity nested handlers the oldest are forgotten: callers take a yes as "maybe in a
+/// handler".
+bool in_handler(const ThreadSignals &state, std::uint64_t sp);
 
 /// Sends a signal to the guest thread `tid`: -ESRCH when there is none. Signal 0 only checks.
 long send_to_thread(std::int32_t tid, int signal, const LinuxSiginfo &info);

@@ -16,6 +16,8 @@
 # which the program does not wait for (graphics-run's Metal hook, as Metal presents drawables): they
 # race with the program's lines, so the lines that match it and the others are compared apart, each
 # kind in its order.
+# EXPECTED_REASON names a file with the stop reason the runtime's status file must end with (a "reason: <kind>" line,
+# apk-run --report), or "none" for a file without one.
 # SCUDO_REGIONS (27 or 28) forces the guest libc build (ADR-0035 item 3): 27 is libc.so with 128 MiB
 # scudo regions, 28 is libc-bigregions.so with 256 MiB. Without it the loader probes the address space
 # and picks one, which on the Mac is always 28. A fixture sets it to exercise the other build.
@@ -23,7 +25,7 @@
 #         -D EXPECTED_OUTPUT=<file> [-D EXPECTED_ERROR=<file>] [-D EXPECTED_STATUS=<status>]
 #         [-D LIBRARIES=<elf>;<elf>...] [-D SYSTEM_LIBRARIES=<elf>;<elf>...] [-D SYSTEM=<dir>]
 #         [-D NO_LIBRARY_PATH=TRUE] [-D MEASURES=TRUE] [-D TEST=<name>] [-D HOST_LINES=<regex>]
-#         [-D SCUDO_REGIONS=27|28]
+#         [-D SCUDO_REGIONS=27|28] [-D EXPECTED_REASON=<file>]
 #         -P tools/run-fixture.cmake
 foreach(elf IN LISTS FIXTURE LIBRARIES SYSTEM_LIBRARIES)
   if(NOT EXISTS "${elf}")
@@ -87,9 +89,14 @@ endif()
 if(DEFINED SCUDO_REGIONS AND NOT SCUDO_REGIONS STREQUAL "")
   list(APPEND options --scudo-regions ${SCUDO_REGIONS})
 endif()
+if(DEFINED EXPECTED_REASON)
+  list(APPEND options --report "${work}/status")
+endif()
 # apk-run logs the program's end as Android's Zygote does ("I/Zygote  : Process <pid> exited ..."), a line
 # that on Android comes from the zygote process, not the app: leave it out of the stderr we compare, the way
 # the expected output leaves out other processes' lines. The line itself stays; only the comparison drops it.
+# So does the runtime's line for a clone it refuses ("W/apkrt: clone refused (...) ..."), which Android, where the
+# clone makes a child, has no reason to write.
 function(without_zygote text out)
   set(kept "")
   while(NOT text STREQUAL "")
@@ -101,7 +108,7 @@ function(without_zygote text out)
     endif()
     string(SUBSTRING "${text}" 0 ${end} line)
     string(SUBSTRING "${text}" ${end} -1 text)
-    if(NOT line MATCHES "^I/Zygote  : Process ")
+    if(NOT line MATCHES "^I/Zygote  : Process " AND NOT line MATCHES "^W/apkrt: clone refused \\(")
       string(APPEND kept "${line}")
     endif()
   endwhile()
@@ -133,6 +140,35 @@ if(NOT status EQUAL EXPECTED_STATUS)
 endif()
 if(NOT MEASURES AND NOT output STREQUAL expected_output)
   message(FATAL_ERROR "${TEST} printed [${output}], expected [${expected_output}]")
+endif()
+if(DEFINED EXPECTED_REASON)
+  file(READ "${EXPECTED_REASON}" expected_reason)
+  string(STRIP "${expected_reason}" expected_reason)
+  # The status file as apkrt_report_exit_status writes it: the bare status on line 1, the crash record, if any, then
+  # the reason line, if any, once and last.
+  if(NOT EXISTS "${work}/status")
+    message(FATAL_ERROR "${TEST} left no status file")
+  endif()
+  file(READ "${work}/status" status_text)
+  string(REGEX MATCH "^[0-9]+\n" first_line "${status_text}")
+  if(NOT first_line STREQUAL "${EXPECTED_STATUS}\n")
+    message(FATAL_ERROR "${TEST}'s status file does not start with the bare status ${EXPECTED_STATUS}: ${status_text}")
+  endif()
+  string(REGEX MATCHALL "(^|\n)reason: [^\n]*" reason_lines "${status_text}")
+  list(LENGTH reason_lines reason_count)
+  set(reason none)
+  if(reason_count GREATER 1)
+    message(FATAL_ERROR "${TEST}'s status file has ${reason_count} reason lines: ${status_text}")
+  elseif(reason_count EQUAL 1)
+    if(NOT status_text MATCHES "\nreason: ([^\n]+)\n$")
+      message(FATAL_ERROR "${TEST}'s reason line is not the status file's last line: ${status_text}")
+    endif()
+    set(reason "${CMAKE_MATCH_1}")
+  endif()
+  message("stop reason: ${reason}")
+  if(NOT reason STREQUAL expected_reason)
+    message(FATAL_ERROR "${TEST} ended with the stop reason ${reason}, expected ${expected_reason}")
+  endif()
 endif()
 
 # The lines of `text` that match HOST_LINES into `host`, the others into `program`, in their order.

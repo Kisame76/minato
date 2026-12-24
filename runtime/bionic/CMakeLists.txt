@@ -123,6 +123,13 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${APK_ROOT}/tool
   "${APK_ROOT}/tools/blueprint.py")
 include("${CMAKE_BINARY_DIR}/plan.cmake")
 
+# posix_spawn and posix_spawnp keep a frame of their own instead of a tail call into their shared static helper, so
+# that a return address on the stack of the fork they make lies in one of them: the stop reason's walk tells bionic's
+# spawn path from an app's own fork by that name (runtime/src/sys_threads.cpp process_clone_kind), and the helper has
+# no name in the dynamic symbol table. Both libc.so and libc-bigregions.so take this object.
+set_source_files_properties("${APK_SOURCES}/bionic/libc/bionic/spawn.cpp" PROPERTIES
+  COMPILE_OPTIONS -fno-optimize-sibling-calls)
+
 # ld-android.so has no libc, because libc.so needs it. Its lock's atomics stay inline: the
 # compiler's outline atomics set themselves up with getauxval and system properties from libc.so.
 target_compile_options(bionic_ld_android PRIVATE -mno-outline-atomics)

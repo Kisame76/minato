@@ -51,7 +51,8 @@ if(APK_HOST_BUILD)
   # Its own libraries lie next to it, the system's in /system/lib64. It must print exactly
   # fixtures/expected/<name>.out, on stderr exactly <name>.err or nothing, and exit with STATUS (0).
   # PROGRAM runs another fixture than <name>; NO_LIBRARY_PATH leaves LD_LIBRARY_PATH out; MEASURES
-  # marks a benchmark, whose stdout is not compared.
+  # marks a benchmark, whose stdout is not compared. With fixtures/expected/<name>.reason, the stop reason in the
+  # status file the runtime writes at the end (apk-run --report) must be the one it names, or none.
   # tools/android-reference.sh runs the same on Android, tools/device-suite.sh on the iPhone.
   function(apk_fixture_test name)
     cmake_parse_arguments(PARSE_ARGV 1 FIXTURE "NO_LIBRARY_PATH;MEASURES" "PROGRAM;STATUS;SCUDO_REGIONS" "LIBRARIES;SYSTEM_LIBRARIES")
@@ -65,6 +66,10 @@ if(APK_HOST_BUILD)
     set(expected_error "")
     if(EXISTS "${expected}.err")
       set(expected_error "-D EXPECTED_ERROR=${expected}.err")
+    endif()
+    set(expected_reason "")
+    if(EXISTS "${expected}.reason")
+      set(expected_reason "-D EXPECTED_REASON=${expected}.reason")
     endif()
     add_test(NAME fixture.${name}
       COMMAND ${CMAKE_COMMAND}
@@ -80,6 +85,7 @@ if(APK_HOST_BUILD)
         -D WORK=${CMAKE_CURRENT_BINARY_DIR}/fixture_runs
         -D EXPECTED_OUTPUT=${expected}.out
         ${expected_error}
+        ${expected_reason}
         -D EXPECTED_STATUS=${FIXTURE_STATUS}
         -D SYSTEM=${APK_GUEST_SYSTEM_DIR}
         -P ${PROJECT_SOURCE_DIR}/tools/run-fixture.cmake)

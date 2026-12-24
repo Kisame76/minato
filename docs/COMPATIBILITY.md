@@ -301,7 +301,8 @@ signatures. A crash names its cause when the app returns to the library.
   programs cannot start other programs.
 - No second process: iOS lets an app neither start a copy of itself (`fork`) nor attach to another process as a
   debugger does. An app that tries gets Android's answer for a refused fork; an app whose start depends on such a
-  child, as some copy protections do, does not run.
+  child, as some copy protections do, does not run. When such an app quits soon after, Minato says so the next time
+  it opens, and in Get Info until the app's next start.
 - No views drawn by another process: `SurfaceControlViewHost` and its `SurfacePackage` are missing, so an app's code
   that makes one fails with `NoClassDefFoundError`.
 - Nothing runs once iOS suspends the app: services, jobs and alarms run only while iOS keeps the app running.

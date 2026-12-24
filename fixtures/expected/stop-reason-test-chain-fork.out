@@ -1,0 +1,2 @@
+chain-fork: a store through NULL
+chain-fork: the handler forked on its alternate stack

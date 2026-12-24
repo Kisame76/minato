@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <mutex>
@@ -49,9 +50,76 @@ std::atomic<bool> crash_record_present{false};
 // then delivered fatal to note_signal, or a self-kill racing a fault on another thread). The first cause stands.
 std::atomic_flag crash_record_claimed = ATOMIC_FLAG_INIT;
 
+// The refused process clones (note_refused_process_clone), by kind, and when the last counted one was
+// (CLOCK_MONOTONIC, ns); the gate of the decision's log line, read at the first refusal in normal context.
+std::atomic<std::uint32_t> clones_counted{0}, clones_in_handler{0}, clones_exec_path{0}, clones_unsure{0};
+std::atomic<std::uint64_t> last_counted_clone{0};
+std::atomic<bool> stop_reason_logged_session{false};
+std::atomic<bool> stop_reason_line_written{false};
+
+/// The decimal of `value` into buffer[at..capacity): only stores, for a signal handler.
+void put_decimal(char *buffer, std::size_t capacity, std::size_t &at, std::uint64_t value) {
+    char digits[20];
+    int count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+    while (count > 0 && at < capacity) buffer[at++] = digits[--count];
+}
+
+void put_text(char *buffer, std::size_t capacity, std::size_t &at, const char *text) {
+    while (*text != '\0' && at < capacity) buffer[at++] = *text++;
+}
+
+/// Whether the end with `status`, a death by a signal when `signaled`, carries the stop reason second-process
+/// (process_exit.h), and logs the decision once in a real session when any process clone was refused. Only atomics,
+/// the clock and write(): the caller may be a signal handler.
+bool second_process_reason(int status, bool signaled) {
+    // Acquire: a counted refusal's time is stored before its count is released (note_refused_process_clone).
+    const std::uint32_t counted = clones_counted.load(std::memory_order_acquire);
+    const std::uint32_t in_handler = clones_in_handler.load(std::memory_order_relaxed);
+    const std::uint32_t exec_path = clones_exec_path.load(std::memory_order_relaxed);
+    const std::uint32_t unsure = clones_unsure.load(std::memory_order_relaxed);
+    const std::uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    const std::uint64_t last = last_counted_clone.load(std::memory_order_relaxed);
+    const std::uint64_t since = now > last ? now - last : 0;
+    const bool reason = stop_reason_applies(signaled, counted, last, now);
+    if (counted + in_handler + exec_path + unsure != 0 && stop_reason_logged_session.load() &&
+        !stop_reason_line_written.exchange(true)) {
+        char line[320];
+        std::size_t at = 0;
+        constexpr std::size_t capacity = sizeof line - 1;
+        put_text(line, capacity, at, "I/apkrt   : stop reason ");
+        put_text(line, capacity, at, reason ? "second-process" : "none");
+        put_text(line, capacity, at, ": process clones refused ");
+        put_decimal(line, capacity, at, counted);
+        put_text(line, capacity, at, " counted, ");
+        put_decimal(line, capacity, at, in_handler);
+        put_text(line, capacity, at, " in a signal handler, ");
+        put_decimal(line, capacity, at, exec_path);
+        put_text(line, capacity, at, " on an exec path, ");
+        put_decimal(line, capacity, at, unsure);
+        put_text(line, capacity, at, " unsure; ");
+        if (counted == 0) {
+            put_text(line, capacity, at, "none counted");
+        } else {
+            put_text(line, capacity, at, "the last counted ");
+            put_decimal(line, capacity, at, since / 1'000'000);
+            put_text(line, capacity, at, " ms before the end");
+        }
+        put_text(line, capacity, at, "; status ");
+        put_decimal(line, capacity, at, static_cast<std::uint64_t>(status));
+        line[at++] = '\n';
+        static_cast<void>(::write(STDERR_FILENO, line, at));
+    }
+    return reason;
+}
+
 /// Writes `status` and a newline to the report descriptor, once; only with write(), because the
 /// caller may be a signal handler.
-void report_status(int status) {
+void report_status(int status, bool signaled) {
+    const bool reason = second_process_reason(status, signaled);
     const int descriptor = report_descriptor.exchange(-1);
     if (descriptor < 0) return;
     char digits[4];
@@ -70,6 +138,12 @@ void report_status(int status) {
     // shows it. Only write(), so this stays safe on the signal-handler path that reaches report_status.
     if (crash_record_present.load(std::memory_order_acquire)) {
         static_cast<void>(::write(descriptor, crash_record, crash_record_length));
+    }
+    // The stop reason (process_exit.h), the file's last line, so that a reader of the number and the record as before
+    // keeps working.
+    if (reason) {
+        constexpr char line[] = "reason: second-process\n";
+        static_cast<void>(::write(descriptor, line, sizeof line - 1));
     }
 }
 
@@ -236,10 +310,13 @@ void log_end(EndKind kind, int value) {
     static_cast<void>(::write(STDERR_FILENO, line, at));
 }
 
-/// The end's report: the log line, the status, then the measures; then the host's log drain, once.
-void report(EndKind kind, int value) {
+/// The end's report: the log line, the status, then the measures; then the host's log drain, once. `signal_like`: an
+/// exit that is a death by a signal the runtime reports as 128 + the signal (exit_by_signal, killed), which the stop
+/// reason reads as a death by the signal. A parameter, not shared state: a thread that exits while another one is
+/// killed keeps its own kind.
+void report(EndKind kind, int value, bool signal_like = false) {
     log_end(kind, value);
-    report_status(kind == EndKind::signaled ? 128 + value : value);
+    report_status(kind == EndKind::signaled ? 128 + value : value, kind == EndKind::signaled || signal_like);
     report_measures();
     const apkrt_log_drain drain = log_drain.load();
     if (drain != nullptr && !log_drained.exchange(true)) drain();
@@ -254,6 +331,36 @@ crash::Module resolve_in_mapped_objects(std::uint64_t address, void *context) {
 }
 
 }  // namespace
+
+void note_refused_process_clone(ProcessClone kind) {
+    if (!stop_reason_logged_session.load(std::memory_order_relaxed) && ::getenv("MINATO_LOADER_LOG") != nullptr) {
+        stop_reason_logged_session.store(true);
+    }
+    switch (kind) {
+        case ProcessClone::counted:
+            last_counted_clone.store(clock_gettime_nsec_np(CLOCK_MONOTONIC), std::memory_order_relaxed);
+            clones_counted.fetch_add(1, std::memory_order_release);  // the time above is seen with the count
+            break;
+        case ProcessClone::in_handler: clones_in_handler.fetch_add(1, std::memory_order_relaxed); break;
+        case ProcessClone::exec_path: clones_exec_path.fetch_add(1, std::memory_order_relaxed); break;
+        case ProcessClone::unsure: clones_unsure.fetch_add(1, std::memory_order_relaxed); break;
+    }
+}
+
+bool stop_reason_applies(bool signaled, std::uint32_t counted, std::uint64_t last_counted_ns, std::uint64_t now_ns) {
+    const std::uint64_t since = now_ns > last_counted_ns ? now_ns - last_counted_ns : 0;
+    return signaled && counted > 0 && since <= stop_reason_window_ns;
+}
+
+void forget_refused_process_clones() {
+    clones_counted.store(0);
+    clones_in_handler.store(0);
+    clones_exec_path.store(0);
+    clones_unsure.store(0);
+    last_counted_clone.store(0);
+    stop_reason_logged_session.store(false);
+    stop_reason_line_written.store(false);
+}
 
 void report_exit_status_to(int descriptor) {
     report_descriptor.store(descriptor);
@@ -289,18 +396,21 @@ void report_death_by(int signal) {
     report(EndKind::signaled, signal);
 }
 
-void exit(int status) {
-    report(EndKind::exited, status & 0xff);
+namespace {
+
+/// exit() and end() with report's `signal_like`.
+[[noreturn]] void exit_as(int status, bool signal_like) {
+    report(EndKind::exited, status & 0xff, signal_like);
     ::_exit(status & 0xff);
 }
 
-void end(int status) {
+[[noreturn]] void end_as(int status, bool signal_like) {
     const auto handler = session::end_handler();
-    if (handler.function == nullptr) exit(status);
+    if (handler.function == nullptr) exit_as(status, signal_like);
     // Before the other threads hear of it: whichever of them goes back to guest code then stops, and a
     // thread that ends the program as well stops here.
     if (program_ended.exchange(true)) stop();
-    report(EndKind::exited, status & 0xff);
+    report(EndKind::exited, status & 0xff, signal_like);
     signals::stop_other_threads();
     session::end();  // the host's waits for answers end, and its posts fail
     // The handler's host calls must not end with EINTR: a runtime signal to this thread waits.
@@ -312,9 +422,23 @@ void end(int status) {
     stop();
 }
 
+}  // namespace
+
+void exit(int status) {
+    exit_as(status, false);
+}
+
+void exit_by_signal(int signal) {
+    exit_as(128 + signal, true);
+}
+
+void end(int status) {
+    end_as(status, false);
+}
+
 void killed() {
     constexpr int sigkill = 9;
-    if (session::end_handler().function != nullptr) end(128 + sigkill);
+    if (session::end_handler().function != nullptr) end_as(128 + sigkill, true);
     report_death_by(sigkill);
     ::kill(::getpid(), SIGKILL);
     for (;;) ::pause();

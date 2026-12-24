@@ -72,6 +72,38 @@ void note_self_kill(int signal, std::uint64_t caller_fp);
 void note_signal(int signal, int code, std::uint64_t fault_address, std::uint64_t pc, std::uint64_t lr,
                  std::uint64_t frame_pointer);
 
+/// What a refused clone that would have made a new process was (sys_threads.cpp), for the stop reason.
+enum class ProcessClone {
+    counted,     // a copy of the process that would go on running the app's code (a fork), outside a signal handler
+    in_handler,  // asked in a guest signal handler: a crash reporter forks to write its dump
+    exec_path,   // vfork, CLONE_VM, or bionic's posix_spawn or system: the child would only exec another program
+    unsure,      // the caller could not be told: never counted
+};
+
+/// The stop reason (the status file's reason line, version 1): notes a refused process clone of kind `kind`.
+/// When the program then dies by a signal (stop_reason_applies) at most stop_reason_window_ns after the last counted
+/// one, report_status writes "reason: second-process\n" as the status file's last line, after the bare number and the
+/// crash record. An exit never gets it, whatever its status (exit(-1) after a failed fork is 255); a death by a
+/// signal does, also where the runtime reports it as 128 + the signal itself (exit_by_signal, killed with a
+/// session). In a real session (MINATO_LOADER_LOG, read here, in the syscall's normal context), the end also writes
+/// one line naming the decision and the counts:
+/// "I/apkrt   : stop reason <second-process|none>: process clones refused <C> counted, <H> in a signal handler,
+/// <E> on an exec path, <U> unsure; the last counted <T> ms before the end; status <S>" ("none counted" for C = 0).
+/// Safe from any thread.
+void note_refused_process_clone(ProcessClone kind);
+
+/// How long before the end the last counted refusal may be for the reason: code that cannot go on without its child
+/// fails right after the refusal; a crash long after a fork at the start is likely something else.
+constexpr std::uint64_t stop_reason_window_ns = 10'000'000'000;
+
+/// Whether an end carries the stop reason second-process: a death by a signal (`signaled`), with `counted` refusals
+/// counted, the last at `last_counted_ns`, at most stop_reason_window_ns before `now_ns` (CLOCK_MONOTONIC). Only
+/// arithmetic, for a signal handler and for tests.
+bool stop_reason_applies(bool signaled, std::uint32_t counted, std::uint64_t last_counted_ns, std::uint64_t now_ns);
+
+/// Forgets the noted refusals, for tests.
+void forget_refused_process_clones();
+
 /// For an app's log, the guest's callers of exit_group with a `status` other than 0, which no Android log names, so
 /// that an app that ends itself with an error status shows where (a Python SystemExit is Py_Exit's exit): one line,
 /// "W/apkrt   : exit_group(<status>) from <symbol>+<offset> (<image>) <- ...", up to `limit` frames up the guest's
@@ -117,5 +149,10 @@ void note_exit(int status, std::uint64_t frame_pointer);
 /// Reports `status` and the measures and ends the process with the status, keeping the low 8 bits as
 /// Linux does.
 [[noreturn]] void exit(int status);
+
+/// Ends the process as the Linux signal `signal` does where the runtime itself ends it for the signal (a default
+/// action of a signal iOS has none of, rt_sigreturn without a frame): exit() with 128 + `signal`, which the stop
+/// reason reads as a death by the signal, not as an exit with that status.
+[[noreturn]] void exit_by_signal(int signal);
 
 }  // namespace apkrt::process

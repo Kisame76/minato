@@ -183,6 +183,15 @@ foreach(mode null x18 exception chained abort twice recover crash gx18)
   target_compile_definitions(fault-site-test-${mode} PRIVATE FAULT_SITE_MODE="${mode}")
   target_link_libraries(fault-site-test-${mode} PRIVATE fault-site dl)
 endforeach()
+# stop-reason-test: a fork, then the end, once per mode (the stop reason, fixtures/tests.txt).
+add_library(stop-reason-svc SHARED suite/stop-reason-svc.c)
+foreach(mode fork-crash svc-fork-crash handler-fork exec-probe fork-exit two-signals handler-left-fork
+    chain-fork)
+  add_executable(stop-reason-test-${mode} suite/stop-reason-test.c)
+  target_compile_definitions(stop-reason-test-${mode} PRIVATE STOP_REASON_MODE="${mode}")
+endforeach()
+target_compile_definitions(stop-reason-test-svc-fork-crash PRIVATE STOP_REASON_SVC)
+target_link_libraries(stop-reason-test-svc-fork-crash PRIVATE stop-reason-svc)
 # luajit-switch-test and the two libraries that stand in for LuaJIT and for plain Lua by their exported names (the LuaJIT
 # switch, runtime/tests/luajit_switch_run.py): the app imports the names, or looks them up with dlsym.
 add_library(fake-luajit SHARED suite/libfake-luajit.c)

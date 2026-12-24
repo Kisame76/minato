@@ -1062,7 +1062,7 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             apkrt::GuestContext restored{};
             if (!at_syscall || !apkrt::signals::read_frame(at_syscall->sp, restored)) {
                 report("apkrt: rt_sigreturn without a signal frame\n");
-                apkrt::process::exit(128 + 11);  // Linux sends SIGSEGV, which ends the process
+                apkrt::process::exit_by_signal(11);  // Linux sends SIGSEGV, which ends the process
             }
             apkrt::signals::resume(restored);
         }

@@ -658,6 +658,60 @@ TEST(a_drain_lets_a_piped_log_reach_its_end_before_a_crash) {
                            " exited due to signal 11 (Segmentation fault)\n");
 }
 
+TEST(the_stop_reason_needs_a_death_by_a_signal_at_most_10_seconds_after_a_counted_clone) {
+    using apkrt::process::stop_reason_applies;
+    constexpr std::uint64_t window = apkrt::process::stop_reason_window_ns;
+    constexpr std::uint64_t now = 100 * window;
+    CHECK(stop_reason_applies(true, 1, now - window, now));
+    CHECK(!stop_reason_applies(true, 1, now - window - 1, now));
+    CHECK(!stop_reason_applies(false, 1, now, now));    // an exit, whatever its status
+    CHECK(!stop_reason_applies(true, 0, now, now));     // nothing counted
+    CHECK(stop_reason_applies(true, 2, now + 5, now));  // a time past `now` (another core's clock read) is now
+}
+
+TEST(an_exit_with_255_after_a_counted_clone_has_no_reason_line) {
+    const auto ended = in_child([](int report) {
+        apkrt_report_exit_status(report);
+        apkrt::process::note_refused_process_clone(apkrt::process::ProcessClone::counted);
+        apkrt::process::exit(-1);  // a failed fork's usual way out
+    });
+    CHECK(WIFEXITED(ended.status) && WEXITSTATUS(ended.status) == 255);
+    CHECK(ended.report == "255\n");
+}
+
+TEST(a_death_by_a_signal_after_a_counted_clone_ends_the_status_with_the_reason_line) {
+    const auto ended = in_child([](int report) {
+        apkrt_report_exit_status(report);
+        apkrt::process::note_refused_process_clone(apkrt::process::ProcessClone::counted);
+        apkrt::process::report_death_by(11);
+        apkrt::process::exit(0);
+    });
+    CHECK(ended.report == "139\nreason: second-process\n");
+}
+
+TEST(an_end_the_runtime_makes_for_a_signal_itself_counts_as_a_death_by_it) {
+    const auto ended = in_child([](int report) {
+        apkrt_report_exit_status(report);
+        apkrt::process::note_refused_process_clone(apkrt::process::ProcessClone::counted);
+        apkrt::process::exit_by_signal(30);  // SIGPWR, which iOS has none of
+    });
+    CHECK(WIFEXITED(ended.status) && WEXITSTATUS(ended.status) == 158);
+    CHECK(ended.report == "158\nreason: second-process\n");
+}
+
+TEST(clones_in_a_handler_on_the_exec_path_or_unsure_give_no_reason) {
+    const auto ended = in_child([](int report) {
+        apkrt_report_exit_status(report);
+        using apkrt::process::ProcessClone;
+        apkrt::process::note_refused_process_clone(ProcessClone::in_handler);
+        apkrt::process::note_refused_process_clone(ProcessClone::exec_path);
+        apkrt::process::note_refused_process_clone(ProcessClone::unsure);
+        apkrt::process::report_death_by(11);
+        apkrt::process::exit(0);
+    });
+    CHECK(ended.report == "139\n");
+}
+
 }  // namespace
 
 int main() {

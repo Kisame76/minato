@@ -1,0 +1,3 @@
+two-signals: both pending, now unblocked
+two-signals: SIGUSR2's handler ran
+two-signals: SIGUSR1's handler forked, now a store through NULL

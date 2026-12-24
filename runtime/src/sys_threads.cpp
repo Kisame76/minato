@@ -2,17 +2,25 @@
 // threads, as bionic's pthread_create uses it, and the thread IDs. Processes cannot be cloned: iOS
 // has no fork (F11), and a process clone fails with EAGAIN, as on a device that can make no new process.
 #include "crash_report.h"
+#include "dl.h"
 #include "guest_context.h"
+#include "process_exit.h"
 #include "signals.h"
 #include "syscalls.h"
 #include "threads.h"
 
 #include "APKRuntime/apkrt.h"
 
+#include <dlfcn.h>
+#include <mach/mach.h>
 #include <pthread.h>
 #include <unistd.h>
 
+#include <cstring>
+#include <mutex>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace apkrt::sys {
 namespace {
@@ -69,6 +77,90 @@ void report_refused(std::string_view why, std::uint64_t flags, std::uint64_t pc,
     static_cast<void>(::write(STDERR_FILENO, line, at));
 }
 
+/// Where a code address of the guest lies (`address` - 1, so that a return address names its call), among the loaded
+/// `objects`: in none of them, or in linker64 (unknown), in another library or the program (app), in bionic's libc.so
+/// (libc), or in libc's posix_spawn, posix_spawnp or system (spawn), which fork a copy of the process only to exec
+/// another program in it at once (bionic's spawn.cpp, system.cpp; runtime/bionic/CMakeLists.txt keeps posix_spawn's
+/// own frame). Only libc's symbols are read: an app's library may have a symbol table no lookup should walk.
+enum class Code { unknown, app, libc, spawn };
+
+Code code_at(const std::vector<dl::MappedObject> &objects, std::uint64_t address) {
+    const std::uint64_t target = address - 1;
+    for (const auto &object : objects) {
+        if (target < object.image_begin || target >= object.image_end) continue;
+        const auto slash = object.path.rfind('/');
+        const std::string_view file =
+            std::string_view(object.path).substr(slash == std::string::npos ? 0 : slash + 1);
+        if (file == "linker64") return Code::unknown;
+        if (file != "libc.so" && file != "libc-bigregions.so") return Code::app;
+        Dl_info info{};
+        if (dl::name_address(reinterpret_cast<const void *>(target), &info) == 0 || info.dli_sname == nullptr) {
+            return Code::libc;
+        }
+        const std::string_view name = info.dli_sname;
+        return name == "posix_spawn" || name == "posix_spawnp" || name == "system" ? Code::spawn : Code::libc;
+    }
+    return Code::unknown;
+}
+
+/// What a refused clone that would make a new process was, for the stop reason (process_exit.h ProcessClone):
+/// vfork and CLONE_VM are the exec path; a copy of the process asked in a guest signal handler is a crash reporter's.
+/// Otherwise the svc's own place decides. An svc in the app's own code (or any library but libc) cannot be bionic's
+/// posix_spawn or system: counted at once, without a look at its frames, which such code need not keep. An svc in
+/// libc: its callers are followed (lr, then the frame records from x29) only while they stay in libc; posix_spawn,
+/// posix_spawnp or system on the way is the exec path, the first caller outside libc makes it counted. Unsure when an
+/// address on the way is in no library the loader can name (a veneer, junk), when the chain ends inside libc
+/// (unreadable, or longer than 10 addresses), or when the loader's lock is busy.
+process::ProcessClone process_clone_kind(std::uint64_t flags, const GuestContext *start) {
+    using Kind = process::ProcessClone;
+    if ((flags & (clone_vm | clone_vfork)) != 0) return Kind::exec_path;
+    if (start == nullptr) return Kind::unsure;
+    if (signals::in_handler(signals::current(), start->sp)) return Kind::in_handler;
+    const std::unique_lock loader(dl::lock(), std::try_to_lock);
+    if (!loader.owns_lock()) return Kind::unsure;
+    const auto objects = dl::mapped_objects();
+    switch (code_at(objects, start->pc)) {  // pc is the instruction after the svc: pc - 1 lies in the svc
+        case Code::unknown:
+            return Kind::unsure;
+        case Code::app:
+            return Kind::counted;
+        case Code::spawn:
+            return Kind::exec_path;
+        case Code::libc:
+            break;
+    }
+    // The svc's caller (lr; a leaf in assembly, as bionic's syscall() is, keeps no record of its own), then the frame
+    // records up from x29, read without a fault.
+    std::uint64_t callers[10] = {start->x[30]};
+    int count = 1;
+    std::uint64_t frame = start->x[29];
+    while (count < 10 && frame != 0 && frame % 8 == 0) {
+        std::uint64_t record[2] = {0, 0};
+        vm_size_t read = 0;  // vm_read_overwrite: iOS's SDK has no mach_vm.h
+        if (::vm_read_overwrite(::mach_task_self(), static_cast<vm_address_t>(frame), sizeof record,
+                                reinterpret_cast<vm_address_t>(record), &read) != KERN_SUCCESS ||
+            read != sizeof record || record[1] == 0) {
+            break;
+        }
+        callers[count++] = record[1];
+        if (record[0] <= frame || record[0] - frame > (1u << 20)) break;  // a chain goes up the stack, not far
+        frame = record[0];
+    }
+    for (int index = 0; index < count; ++index) {
+        switch (code_at(objects, callers[index])) {
+            case Code::unknown:
+                return Kind::unsure;
+            case Code::app:
+                return Kind::counted;  // the first caller outside libc: no spawn in between
+            case Code::spawn:
+                return Kind::exec_path;
+            case Code::libc:
+                break;
+        }
+    }
+    return Kind::unsure;
+}
+
 }  // namespace
 
 long sys_clone(const apkrt_syscall_frame &frame, std::uint64_t flags, std::uint64_t stack, std::uint64_t parent_tid,
@@ -81,6 +173,10 @@ long sys_clone(const apkrt_syscall_frame &frame, std::uint64_t flags, std::uint6
                                      : (flags & clone_vm) != 0  ? "process with CLONE_VM"
                                                                 : "fork";
         report_refused(why, flags, start ? start->pc : 0, start ? start->x[30] : frame.x[30]);
+        // A clone of a thread with a flag missing is no process: only a new process counts for the stop reason.
+        if ((flags & clone_thread) == 0) {
+            process::note_refused_process_clone(process_clone_kind(flags, start.has_value() ? &*start : nullptr));
+        }
         return -linux_errno::eagain;
     }
     if (!start) {
