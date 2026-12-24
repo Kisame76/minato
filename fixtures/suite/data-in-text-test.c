@@ -28,6 +28,7 @@
 DECLARE(_sym)
 DECLARE(_strip)
 DECLARE(_rela)
+DECLARE(_aps2)
 DECLARE(_relr)
 
 #define RUN(suffix)                                                                                   \
@@ -54,12 +55,14 @@ DECLARE(_relr)
 RUN(_sym)
 RUN(_strip)
 RUN(_rela)
+RUN(_aps2)
 RUN(_relr)
 
 int main(void) {
     run_sym("sym");
     run_strip("strip");
     run_rela("rela");
+    run_aps2("aps2");
     run_relr("relr");
     return 0;
 }

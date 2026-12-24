@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -112,17 +113,16 @@ TEST(the_data_words_of_every_fixture_library_come_through_unchanged) {
     }
 }
 
-// The same library with Android's packed relocations: the converter refuses it before the scan today (loud), but the
-// scan reads the addends of the packed table, so a pointer that only a relocation holds still makes its stub
-// reached: the data ranges and the sites are those of the plain RELA build of the same source.
-TEST(a_library_with_packed_android_relocations_scans_as_the_plain_build_and_is_refused_by_convert) {
+// The same library with Android's packed relocations: the scan reads the addends of the packed table, so a pointer
+// that only a relocation holds still makes its stub reached: the data ranges and the sites are those of the plain RELA
+// build of the same source, and its data words come through the conversion as the others' do.
+TEST(a_library_with_packed_android_relocations_scans_and_converts_as_the_plain_build) {
     const auto plain_path = fixtures / "libdit-rela.so";
     const auto packed_path = fixtures / "libdit-aps2.so";
     if (!fs::exists(plain_path) || !fs::exists(packed_path)) {
         std::printf("missing: libdit-rela.so or libdit-aps2.so\n");
         return;
     }
-    ++libraries_found;
     const auto plain = read_file(plain_path);
     const auto packed = read_file(packed_path);
     const auto plain_scan = apk::container::scan_code(plain);
@@ -132,15 +132,33 @@ TEST(a_library_with_packed_android_relocations_scans_as_the_plain_build_and_is_r
     CHECK(packed_scan.data.literal_words == plain_scan.data.literal_words);
     CHECK(packed_scan.data.table_words == plain_scan.data.table_words);
     CHECK(apk::container::site_addresses(packed_scan).size() == apk::container::site_addresses(plain_scan).size());
+    check_library("libdit-aps2.so");
     apk::container::Options options;
     options.install_name = "@rpath/data-split.dylib";
-    bool refused = false;
-    try {
-        (void)apk::container::convert(packed, options);
-    } catch (const apk::container::Incompatible &refusal) {
-        refused = std::string(refusal.what()).find("packed Android relocations") != std::string::npos;
+    CHECK(apk::container::convert(packed, options).report.relocations ==
+          apk::container::convert(plain, options).report.relocations);
+}
+
+// The fixtures are what they are built to be: each library linked with --pack-dyn-relocs=android has Android's packed
+// table (DT_ANDROID_RELA), its plain build of the same source has none.
+TEST(the_packed_fixture_libraries_hold_android_s_packed_table) {
+    const auto has_android_rela = [](const char *name) {
+        const auto bytes = read_file(fixtures / name);
+        const auto file = apk::elf::read(bytes);
+        for (const auto &entry : apk::elf::read_dynamic(file, bytes)) {
+            if (entry.tag == 0x6000'0011) return true;
+        }
+        return false;
+    };
+    for (const auto &[packed, plain] : {std::pair{"libdit-aps2.so", "libdit-rela.so"},
+                                        std::pair{"libpr-aps2.so", "libpr-rela.so"}}) {
+        if (!fs::exists(fixtures / packed) || !fs::exists(fixtures / plain)) {
+            std::printf("missing: %s or %s\n", packed, plain);
+            continue;
+        }
+        CHECK(has_android_rela(packed));
+        CHECK(!has_android_rela(plain));
     }
-    CHECK(refused);
 }
 
 }  // namespace

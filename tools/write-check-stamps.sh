@@ -14,10 +14,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "${SRCROOT:-.}"
 out="${1:-$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/check-stamps.txt}"
 
-# The converter, the container format it writes and the app's wrapper around it.
+# The converter, the container format it writes, the packed relocations it checks and the app's wrapper around it.
 conversion=(importer/converter/CMakeLists.txt importer/converter/capi importer/converter/include
   importer/converter/src runtime/include/APKRuntime/apkrt.h runtime/include/APKRuntime/container_format.h
-  app/Sources/Signing/CodeSigning.swift)
+  runtime/include/APKRuntime/packed_relocations.h app/Sources/Signing/CodeSigning.swift)
 # The analyzer, the import's checks and the app's setup of them, and the converter's own check: the Swift targets that
 # make a report (APKKit <- APKFormats <- APKLibrary, with APKSigning) and, of the app, the setup and the signing.
 reporting=(APKKit APKFormats APKLibrary APKSigning)

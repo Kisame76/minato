@@ -515,8 +515,21 @@ target_link_options(dit-rela PRIVATE -Wl,--pack-dyn-relocs=none)
 target_link_options(dit-aps2 PRIVATE -Wl,--pack-dyn-relocs=android)
 target_link_options(dit-relr PRIVATE -Wl,--pack-dyn-relocs=relr)
 add_executable(data-in-text-test suite/data-in-text-test.c)
-# libdit-aps2.so is not linked in: the converter refuses packed relocations, so only the scan test reads it.
-target_link_libraries(data-in-text-test PRIVATE dit-sym dit-strip dit-rela dit-relr)
+target_link_libraries(data-in-text-test PRIVATE dit-sym dit-strip dit-rela dit-aps2 dit-relr)
+# packed-relocs-test and one library linked three ways: plain RELA, Android's packed relocations (APS2) and APS2 with
+# RELR; the program links the APS2 build and loads the other two with dlopen. Their symbol relocations name
+# libpr-base.so's variable, function and thread-local variable (libpr-*.so from suite/libpacked-relocs*.c).
+add_library(pr-base SHARED suite/libpacked-relocs-base.c)
+foreach(variant rela aps2 relr)
+  add_library(pr-${variant} SHARED suite/libpacked-relocs.c)
+  target_compile_definitions(pr-${variant} PRIVATE SUFFIX=_${variant})
+  target_link_libraries(pr-${variant} PRIVATE pr-base)
+endforeach()
+target_link_options(pr-rela PRIVATE -Wl,--pack-dyn-relocs=none)
+target_link_options(pr-aps2 PRIVATE -Wl,--pack-dyn-relocs=android)
+target_link_options(pr-relr PRIVATE -Wl,--pack-dyn-relocs=android+relr)
+add_executable(packed-relocs-test suite/packed-relocs-test.c)
+target_link_libraries(packed-relocs-test PRIVATE pr-aps2 dl)
 
 # x18-test: every form of x18 the converter puts into an island, written in assembly, since the
 # NDK's clang reserves x18 (ADR-0020 X5).

@@ -1,0 +1,18 @@
+aps2 relative: 48/48 12
+aps2 absolute: strlen environ addend
+aps2 base: 42 42 42 same
+aps2 weak: null null
+aps2 ifunc: 7 7
+aps2 tls: 6 9
+rela relative: 48/48 12
+rela absolute: strlen environ addend
+rela base: 42 42 42 same
+rela weak: null null
+rela ifunc: 7 7
+rela tls: 6 9
+aps2+relr relative: 48/48 12
+aps2+relr absolute: strlen environ addend
+aps2+relr base: 42 42 42 same
+aps2+relr weak: null null
+aps2+relr ifunc: 7 7
+aps2+relr tls: 6 9

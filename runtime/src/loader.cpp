@@ -1,5 +1,7 @@
 #include "loader.h"
 
+#include "APKRuntime/packed_relocations.h"
+
 #include "crash_report.h"
 #include "hwcap.h"
 #include "identity.h"
@@ -39,6 +41,9 @@ constexpr std::int64_t dt_relasz = 8;
 constexpr std::int64_t dt_jmprel = 23;
 constexpr std::int64_t dt_relrsz = 35;
 constexpr std::int64_t dt_relr = 36;
+constexpr std::int64_t dt_android_rel = 0x6000'000f;
+constexpr std::int64_t dt_android_rela = 0x6000'0011;
+constexpr std::int64_t dt_android_relasz = 0x6000'0012;
 constexpr std::int64_t dt_android_relr = 0x6fff'e000;
 constexpr std::int64_t dt_android_relrsz = 0x6fff'e001;
 constexpr std::uint32_t r_aarch64_none = 0;
@@ -163,35 +168,62 @@ void apply_relr(std::span<const std::uint64_t> table, std::uint64_t bias, const 
     }
 }
 
+namespace {
+
+/// One RELA entry, for apply_rela and apply_packed alike.
+void apply_one(const Rela &entry, std::uint64_t bias, const Writable &writable, const SymbolResolver &resolve,
+               const OtherRelocation &other) {
+    const auto type = static_cast<std::uint32_t>(entry.info);
+    const auto symbol = static_cast<std::uint32_t>(entry.info >> 32);
+    const auto addend = static_cast<std::uint64_t>(entry.addend);
+    if (type == r_aarch64_none) return;
+    auto *const target = relocation_target(entry.offset, bias, writable);
+    switch (type) {
+        case r_aarch64_relative:
+            *target = bias + addend;
+            break;
+        case r_aarch64_abs64:
+        case r_aarch64_glob_dat:
+        case r_aarch64_jump_slot:
+            if (!resolve) {
+                throw LoadError(std::format("relocation type {} at {:#x} names a symbol and needs the linker", type,
+                                            entry.offset));
+            }
+            *target = (symbol == 0 ? 0 : resolve(symbol)) + addend;
+            break;
+        case r_aarch64_copy:
+            throw LoadError(std::format("R_AARCH64_COPY at {:#x}: copy relocations are not supported, as on Android",
+                                        entry.offset));
+        default:
+            if (other && other(entry, target)) break;
+            throw LoadError(std::format("relocation type {} at {:#x} is not supported yet", type, entry.offset));
+    }
+}
+
+}  // namespace
+
 void apply_rela(std::span<const Rela> table, std::uint64_t bias, const Writable &writable,
                 const SymbolResolver &resolve, const OtherRelocation &other) {
-    for (const auto &entry : table) {
-        const auto type = static_cast<std::uint32_t>(entry.info);
-        const auto symbol = static_cast<std::uint32_t>(entry.info >> 32);
-        const auto addend = static_cast<std::uint64_t>(entry.addend);
-        if (type == r_aarch64_none) continue;
-        auto *const target = relocation_target(entry.offset, bias, writable);
-        switch (type) {
-            case r_aarch64_relative:
-                *target = bias + addend;
-                break;
-            case r_aarch64_abs64:
-            case r_aarch64_glob_dat:
-            case r_aarch64_jump_slot:
-                if (!resolve) {
-                    throw LoadError(std::format("relocation type {} at {:#x} names a symbol and needs the linker",
-                                                type, entry.offset));
-                }
-                *target = (symbol == 0 ? 0 : resolve(symbol)) + addend;
-                break;
-            case r_aarch64_copy:
-                throw LoadError(std::format("R_AARCH64_COPY at {:#x}: copy relocations are not supported, as on Android",
-                                            entry.offset));
-            default:
-                if (other && other(entry, target)) break;
-                throw LoadError(std::format("relocation type {} at {:#x} is not supported yet", type, entry.offset));
-        }
+    for (const auto &entry : table) apply_one(entry, bias, writable, resolve, other);
+}
+
+void for_each_packed(std::span<const std::byte> table, const Writable &writable,
+                     const std::function<void(const Rela &)> &each) {
+    if (table.empty()) return;
+    std::uint64_t words = 0;
+    for (const auto &range : writable.ranges) {
+        if (range.end > range.start) words += (range.end - range.start) / 8;
     }
+    const auto *refusal = apk::packed::for_each_run(table, words, [&](const apk::packed::Run &run) {
+        Rela entry{run.offset, run.info, static_cast<std::int64_t>(run.addend)};
+        for (std::uint64_t index = 0; index < run.count; ++index, entry.offset += run.delta) each(entry);
+    });
+    if (refusal != nullptr) throw LoadError(std::format("packed relocations (APS2): {}", refusal));
+}
+
+void apply_packed(std::span<const std::byte> table, std::uint64_t bias, const Writable &writable,
+                  const SymbolResolver &resolve, const OtherRelocation &other) {
+    for_each_packed(table, writable, [&](const Rela &entry) { apply_one(entry, bias, writable, resolve, other); });
 }
 
 std::uint64_t build_start_stack(const StartInfo &start, std::span<std::byte> stack) {
@@ -403,6 +435,7 @@ void relocate(const Image &image) {
     if (dynamic == nullptr) return;
 
     std::uint64_t relr = 0, relr_size = 0, rela = 0, rela_size = 0, jmprel = 0, jmprel_size = 0;
+    std::uint64_t packed = 0, packed_size = 0;
     const auto *entries = reinterpret_cast<const DynamicEntry *>(image.bias + dynamic->vaddr);
     for (std::uint64_t index = 0; index < dynamic->memory_size / sizeof(DynamicEntry); ++index) {
         const auto &entry = entries[index];
@@ -416,11 +449,21 @@ void relocate(const Image &image) {
             case dt_relasz: rela_size = entry.value; break;
             case dt_jmprel: jmprel = entry.value; break;
             case dt_pltrelsz: jmprel_size = entry.value; break;
+            case dt_android_rela: packed = entry.value; break;
+            case dt_android_relasz: packed_size = entry.value; break;
+            case dt_android_rel: throw LoadError("packed REL relocations (DT_ANDROID_REL): AArch64 uses RELA");
             default: break;
         }
     }
 
     const auto writable = writable_part(image);
+    if (packed != 0) {
+        if (packed < info.min_vaddr || packed - info.min_vaddr > info.image_size ||
+            packed_size > info.image_size - (packed - info.min_vaddr)) {
+            throw LoadError(std::format("the packed relocation table at {:#x} lies outside the image", packed));
+        }
+        apply_packed({reinterpret_cast<const std::byte *>(image.bias + packed), packed_size}, image.bias, writable);
+    }
     if (rela != 0) {
         apply_rela({reinterpret_cast<const Rela *>(image.bias + rela), rela_size / sizeof(Rela)}, image.bias, writable);
     }

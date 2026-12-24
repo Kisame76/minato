@@ -242,7 +242,6 @@ In plain terms, as a user meets it:
   Minato cannot rewrite, unless no proven code reaches it and it is a form no compiler writes, and the refusal counts
   what it could not classify. Data the import cannot prove is converted
   as if it were code, as before: a word of it that looks like a system call or a thread-pointer read is rewritten.
-  A library with Android's packed relocations is still refused at import. Large engine libraries can hit this.
 - Voice input: there is no speech recognition; an app that offers it gets the answers of a phone without a recognition
   service.
 - Bluetooth: the adapter reports itself as off, so an app finds no Bluetooth LE devices either.

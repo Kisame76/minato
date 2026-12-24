@@ -70,6 +70,16 @@ using OtherRelocation = std::function<bool(const Rela &entry, std::uint64_t *tar
 void apply_rela(std::span<const Rela> table, std::uint64_t bias, const Writable &writable,
                 const SymbolResolver &resolve = {}, const OtherRelocation &other = {});
 
+/// Hands every relocation of a packed table (APS2, DT_ANDROID_RELA; APKRuntime/packed_relocations.h) to `each` as a
+/// RELA entry, in the table's order. An empty table has none. Throws LoadError for a table that cannot be read to its
+/// count, or that promises more relocations than `writable` has words: each relocation writes a word of its own.
+void for_each_packed(std::span<const std::byte> table, const Writable &writable,
+                     const std::function<void(const Rela &)> &each);
+
+/// Applies a packed table as apply_rela applies its entries: every type apply_rela takes, the same way.
+void apply_packed(std::span<const std::byte> table, std::uint64_t bias, const Writable &writable,
+                  const SymbolResolver &resolve = {}, const OtherRelocation &other = {});
+
 /// What goes onto the start stack.
 struct StartInfo {
     std::vector<std::string> arguments;    // argv; the first is also AT_EXECFN

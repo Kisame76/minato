@@ -38,6 +38,7 @@ struct Dynamic {
     std::span<const loader::Rela> rela;
     std::span<const loader::Rela> plt;
     std::span<const std::uint64_t> relr;
+    std::span<const std::byte> packed;  // DT_ANDROID_RELA: Android's packed relocations (APS2), applied after RELR
     std::span<const std::uint64_t> preinit_array;  // hold ELF addresses until relocated
     std::span<const std::uint64_t> init_array;
     std::uint64_t init = 0;  // DT_INIT, host address; 0 when there is none

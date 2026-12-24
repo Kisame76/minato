@@ -16,6 +16,12 @@ rela switch: 10 20 30 -1
 rela getpid: matches
 rela probes: match match -2 ab match
 rela stubs: match match match match
+aps2 pool: d4024681 4862fe44 4c008240 f9400012
+aps2 literal: d4024681
+aps2 switch: 10 20 30 -1
+aps2 getpid: matches
+aps2 probes: match match -2 ab match
+aps2 stubs: match match match match
 relr pool: d4024681 4862fe44 4c008240 f9400012
 relr literal: d4024681
 relr switch: 10 20 30 -1

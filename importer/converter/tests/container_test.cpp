@@ -1427,6 +1427,114 @@ TEST(keeps_a_feat_lsui_word_that_names_x18_and_counts_it) {
     CHECK(apk::container::refusals(prog.bytes).empty());
 }
 
+/// An APS2 table (Android's packed relocations) from its numbers, each written as a signed LEB128.
+std::vector<unsigned char> aps2(const std::vector<std::int64_t> &numbers) {
+    std::vector<unsigned char> table{'A', 'P', 'S', '2'};
+    for (auto value : numbers) {
+        for (bool more = true; more;) {
+            auto byte = static_cast<unsigned char>(value & 0x7f);
+            value >>= 7;
+            more = !((value == 0 && (byte & 0x40) == 0) || (value == -1 && (byte & 0x40) != 0));
+            table.push_back(more ? byte | 0x80 : byte);
+        }
+    }
+    return table;
+}
+
+/// static_program with its relocations as Android's packed table (DT_ANDROID_RELA) at 0x160, in .rela.dyn
+/// (SHT_ANDROID_RELA), in place of the RELR table.
+ElfBuilder packed_program(const std::vector<unsigned char> &table, std::int64_t tag = 0x6000'0011) {
+    auto builder = static_program();
+    std::memset(builder.bytes.data() + 0x160, 0, 0xa0);
+    std::memcpy(builder.bytes.data() + 0x160, table.data(), std::min<std::size_t>(table.size(), 0xa0));
+    builder.dynamic(0x2c0, {{tag, 0x160}, {0x6000'0012 /* DT_ANDROID_RELASZ */, table.size()}, {0, 0}, {0, 0}});
+    builder.sections({
+        {".rela.dyn", 0x6000'0002 /* SHT_ANDROID_RELA */, shf_alloc, 0x160, 0x160, table.size()},
+        {".text", sht_progbits, shf_alloc | shf_execinstr, 0x200, 0x200, sizeof code},
+        {".dynamic", sht_dynamic, shf_alloc | shf_write, 0x42c0, 0x2c0, 0x40},
+        {".bss", sht_nobits, shf_alloc | shf_write, 0x4300, 0x300, 0xf80},
+    });
+    return builder;
+}
+
+constexpr std::int64_t by_info = 1, by_delta = 2, by_addend = 4, has_addend = 8;
+
+/// packed_program with a second rw- LOAD segment right after the first, so that a run can cross from one into the
+/// other at 0x104000: rw- [0x42c0, 0x104000) and rw- [0x104000, 0x204000), zero filled past the dynamic table.
+ElfBuilder packed_program_across(const std::vector<unsigned char> &table) {
+    auto builder = packed_program(table);
+    builder.segments({
+        {pt_phdr, r, 0x40, 0x40, 5 * 56, 5 * 56, 8},
+        {pt_load, r | x, 0, 0, 0x220, 0x220, 0x4000},
+        {pt_load, r | w, 0x2c0, 0x42c0, 0x40, 0x104000 - 0x42c0, 0x4000},
+        {pt_load, r | w, 0, 0x104000, 0, 0x100000, 0x4000},
+        {pt_dynamic, r | w, 0x2c0, 0x42c0, 0x40, 0x40, 8},
+    });
+    return builder;
+}
+
+TEST(converts_a_program_with_android_s_packed_relocations) {
+    // Two relative relocations that share everything (one run) and one with its own offset delta and addend.
+    const auto container = convert(packed_program(aps2({3, 0x47f8,
+                                                        2, has_addend | by_addend | by_delta | by_info, 8, 1027, 0x200,
+                                                        1, has_addend | by_info, 1027, 0x10, 4})));
+    CHECK(container.report.relocations == 3);
+    // The table stays in the image for the loader, unchanged.
+    const auto image = container.report.image_offset;
+    CHECK(std::memcmp(container.bytes.data() + image + 0x160, "APS2", 4) == 0);
+    std::int64_t tag;
+    std::memcpy(&tag, container.bytes.data() + image + 0x42c0, sizeof tag);
+    CHECK(tag == 0x6000'0011);
+}
+
+TEST(refuses_a_packed_table_it_cannot_apply) {
+    const auto relative_at = [](std::int64_t offset) { return aps2({1, offset - 8, 1, by_delta | by_info, 8, 1027}); };
+    CHECK_THROWS(Incompatible, convert(packed_program(relative_at(0x100))), "text relocation at 0x100");
+    CHECK_THROWS(Incompatible, convert(packed_program(relative_at(0x9000))), "relocation at 0x9000 lies outside");
+    // A run of many: refused as a whole, with its count, and checked without a walk of each.
+    CHECK_THROWS(Incompatible, convert(packed_program(aps2({20, 0xf8, 20, by_delta | by_info, 8, 1027}))),
+                 "text relocation at 0x100: signed code cannot be changed at run time (and 19 more)");
+    CHECK_THROWS(Incompatible, convert(packed_program(aps2({2, 0x47f8, 1}))),
+                 "packed relocations (APS2) at 0x160: the table ends inside a number");
+    CHECK_THROWS(Incompatible,
+                 convert(packed_program(aps2({5'000'000, 0x47f8, 5'000'000, by_delta | by_info, 8, 1027}))),
+                 "more relocations than the image has writable words");
+    CHECK_THROWS(Incompatible, convert(packed_program(aps2({1, 0x47f8, 2, by_delta | by_info, 8, 1027}))),
+                 "a group runs past the count");
+    auto not_aps2 = relative_at(0x4800);
+    not_aps2[3] = '1';
+    CHECK_THROWS(Incompatible, convert(packed_program(not_aps2)), "does not start with APS2");
+    // AArch64 has no REL: Android's packed REL table stays refused.
+    CHECK_THROWS(Incompatible, convert(packed_program(relative_at(0x4800), 0x6000'000f)), "packed Android REL");
+}
+
+// Runs across two segments are checked one relocation at a time: 65,536 such relocations in the whole table, not per
+// run, so that many short crossing runs cannot make the walk take hours. Runs of 30,000 that go up and down across
+// 0x104000, each a few table bytes: two pass, a third goes past the budget and is refused with its count.
+TEST(budgets_the_relocations_of_runs_across_segments_per_table) {
+    const auto crossing_runs = [](int runs) {
+        std::vector<std::int64_t> numbers{std::int64_t{30'000} * runs, 0x104000 - 15'000 * 8 - 8};
+        for (int run = 0; run < runs; ++run) {
+            numbers.insert(numbers.end(), {30'000, by_delta | by_info, run % 2 == 0 ? 8 : -8, 1027});
+        }
+        return aps2(numbers);
+    };
+    CHECK(convert(packed_program_across(crossing_runs(2))).report.relocations == 60'000);
+    CHECK_THROWS(Incompatible, convert(packed_program_across(crossing_runs(3))), "(and 29999 more)");
+}
+
+// R_AARCH64_NONE writes nothing: Android's linker and Minato's loader skip it wherever its offset points, so the
+// import does too, in a RELA table and in a packed one. Beside it, one relative relocation inside the image.
+TEST(skips_r_aarch64_none_wherever_it_points) {
+    auto rela = static_program();
+    rela.put<std::uint64_t>(0x160, 0x9000).put<std::uint64_t>(0x168, 0).put<std::uint64_t>(0x170, 0);
+    rela.put<std::uint64_t>(0x178, 0x4800).put<std::uint64_t>(0x180, 1027).put<std::uint64_t>(0x188, 0x200);
+    rela.dynamic(0x2c0, {{dt_rela, 0x160}, {dt_relasz, 48}, {dt_relaent, 24}, {0, 0}});
+    CHECK(convert(rela).report.relocations == 1);
+    const auto packed = aps2({2, 0x9000 - 8, 1, by_delta | by_info, 8, 0, 1, by_delta | by_info, 0x4800 - 0x9000, 1027});
+    CHECK(convert(packed_program(packed)).report.relocations == 1);
+}
+
 TEST(refuses_what_cannot_run) {
     auto tpidrro_read = static_program();
     tpidrro_read.put<std::uint32_t>(0x218, 0xd53b'd065);  // mrs x5, TPIDRRO_EL0: reads the Darwin TSD base

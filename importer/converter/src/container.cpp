@@ -3,6 +3,7 @@
 #include "apkconv/data_ranges.h"
 
 #include "APKRuntime/container_format.h"
+#include "APKRuntime/packed_relocations.h"
 #include "apkconv/a64.h"
 #include "apkconv/elf.h"
 #include "apkconv/rewrite.h"
@@ -35,11 +36,13 @@ constexpr std::int64_t dt_relrsz = 35;
 constexpr std::int64_t dt_relr = 36;
 constexpr std::int64_t dt_android_rel = 0x6000'000f;
 constexpr std::int64_t dt_android_rela = 0x6000'0011;
+constexpr std::int64_t dt_android_relasz = 0x6000'0012;
 constexpr std::int64_t dt_android_relr = 0x6fff'e000;
 constexpr std::int64_t dt_android_relrsz = 0x6fff'e001;
 constexpr std::uint64_t df_textrel = 0x4;
 
 constexpr std::uint64_t rela_entry_size = 24;
+constexpr std::uint64_t r_aarch64_none = 0;
 constexpr std::uint64_t symbol_table_size = 16;  // the empty string table in __LINKEDIT
 
 std::uint64_t page_down(std::uint64_t value) {
@@ -97,6 +100,35 @@ public:
         ++count;
     }
 
+    /// A run of a packed table (APS2): its relocations lie between its first and its last, so when both are in one
+    /// segment, all are. A run across segments is checked one relocation at a time, each a search of the program
+    /// headers: up to 65,536 such relocations in the whole table, so that many short crossing runs, each a few table
+    /// bytes, cannot make the walk take hours. A run past that budget is refused with its count.
+    void operator()(const apk::packed::Run &run) {
+        if ((run.info & 0xffff'ffff) == r_aarch64_none) return;  // writes nothing: the loader and bionic skip it
+        const auto last = apk::packed::last_offset(run);
+        const auto *first_segment = elf::load_containing(file_, run.offset, 8);
+        const auto *last_segment = elf::load_containing(file_, last, 8);
+        if (first_segment == nullptr || last_segment == nullptr) {
+            refuse(Kind::outside, first_segment == nullptr ? run.offset : last, run.count);
+            return;
+        }
+        if (first_segment == last_segment) {
+            if ((first_segment->flags & elf::segment_writable) == 0) {
+                refuse(Kind::text, run.offset, run.count);
+            } else {
+                count += run.count;
+            }
+            return;
+        }
+        if (run.count > max_crossed_relocations - crossed_) {
+            refuse(Kind::outside, run.offset, run.count);
+            return;
+        }
+        crossed_ += run.count;
+        for (std::uint64_t index = 0; index < run.count; ++index) (*this)(run.offset + index * run.delta);
+    }
+
     /// Throws for the first relocation that cannot be applied, naming how many more there are: the walk went on to
     /// count them, so that one refusal says how much a library still needs.
     void finish() const {
@@ -114,17 +146,22 @@ private:
 
     /// Only the first is worded, at the end: a table of millions of refused relocations costs a count, not a message
     /// each.
-    void refuse(Kind kind, std::uint64_t address) {
-        if (refused_++ == 0) {
+    void refuse(Kind kind, std::uint64_t address, std::uint64_t how_many = 1) {
+        if (refused_ == 0) {
             first_kind_ = kind;
             first_address_ = address;
         }
+        refused_ += how_many;
     }
+
+    static constexpr std::uint64_t max_crossed_relocations = std::uint64_t{1} << 16;
 
     const elf::File &file_;
     Kind first_kind_ = Kind::text;
     std::uint64_t first_address_ = 0;
     std::uint64_t refused_ = 0;
+    /// The relocations of runs across segments checked so far, against max_crossed_relocations.
+    std::uint64_t crossed_ = 0;
 };
 
 /// Walks a RELR table (the compact list of relative relocations): an even entry is an address, an
@@ -149,8 +186,10 @@ void check_relr(std::span<const std::byte> table, RelocationCheck &check) {
 
 void check_rela(std::span<const std::byte> table, RelocationCheck &check) {
     for (std::size_t at = 0; at + rela_entry_size <= table.size(); at += rela_entry_size) {
-        std::uint64_t offset;
+        std::uint64_t offset, info;
         std::memcpy(&offset, table.data() + at, sizeof offset);
+        std::memcpy(&info, table.data() + at + 8, sizeof info);
+        if ((info & 0xffff'ffff) == r_aarch64_none) continue;  // writes nothing: the loader and bionic skip it
         check(offset);
     }
 }
@@ -163,17 +202,32 @@ std::uint64_t check_relocations(const elf::File &file, std::span<const std::byte
             throw Incompatible("the file has text relocations (DT_TEXTREL): signed code cannot be changed at run time");
         }
         if (entry.tag == dt_rel) throw Incompatible("REL relocations: AArch64 files use RELA");
-        if (entry.tag == dt_android_rel || entry.tag == dt_android_rela) {
-            throw Incompatible("packed Android relocations (APS2) are not supported yet");
-        }
+        if (entry.tag == dt_android_rel) throw Incompatible("packed Android REL relocations: AArch64 files use RELA");
     }
 
+    // In the order Android's linker applies them: RELR, the packed table, RELA, then the PLT's.
     RelocationCheck check(file);
     if (const auto relr = dynamic_value(dynamic, dt_relr, dt_android_relr)) {
         const auto size = dynamic_value(dynamic, dt_relrsz, dt_android_relrsz).value_or(0);
         check_relr(file_bytes_at(file, bytes, *relr, size, "RELR table"), check);
     }
     // The first bad relocation is named before a later table is looked at, as when each was thrown at once.
+    check.finish();
+    if (const auto packed = dynamic_value(dynamic, dt_android_rela)) {
+        const auto table = file_bytes_at(file, bytes, *packed, dynamic_value(dynamic, dt_android_relasz).value_or(0),
+                                         "packed relocation table");
+        // Every dynamic relocation writes a word of its own: more relocations than writable words is no real table,
+        // and the bound keeps the walk short.
+        std::uint64_t writable_words = 0;
+        for (const auto &segment : file.segments) {
+            if (segment.type == elf::SegmentType::load && (segment.flags & elf::segment_writable) != 0) {
+                writable_words = std::min(writable_words + segment.memory_size / 8, std::uint64_t{1} << 62);
+            }
+        }
+        if (const auto *refusal = apk::packed::for_each_run(table, writable_words, check)) {
+            throw Incompatible(std::format("packed relocations (APS2) at {:#x}: {}", *packed, refusal));
+        }
+    }
     check.finish();
     if (const auto rela = dynamic_value(dynamic, dt_rela)) {
         if (dynamic_value(dynamic, dt_relaent).value_or(rela_entry_size) != rela_entry_size) {

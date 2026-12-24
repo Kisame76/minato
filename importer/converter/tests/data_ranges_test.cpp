@@ -720,6 +720,27 @@ TEST(the_offsets_run_on_across_a_shared_group_and_stop_at_its_count) {
     CHECK(scan.data.reach_of(0x204) == apk::data::Reach::weak);    // the shared group ends at 0x508, before the array
 }
 
+// A shared group that steps down (delta -8) from 0x528 to 0x520 fills the init array at 0x520: its addend is a strong
+// root, as for a group that steps up into the array.
+TEST(a_shared_group_that_steps_down_into_an_init_array_fills_it) {
+    using namespace apk::testing;
+    ElfBuilder builder;
+    builder.bytes.resize(0x400);
+    builder.put<std::uint64_t>(24, 0x200);
+    builder.segments({{pt_load, r | x, 0, 0, 0x400, 0x400, 0x1000}});
+    const std::uint32_t words[] = {ret, ldr_literal(0, 16, true), ret, nop, nop, 0x4862'fe44, nop, ret};
+    std::memcpy(builder.bytes.data() + 0x200, words, sizeof words);
+    // "APS2", 2 relocations, first offset 0x530. One group of 2, flags 15 (info, delta and addend shared), delta -8,
+    // info 1027, addend delta 0x204: offsets 0x528 and 0x520, addend 0x204.
+    const unsigned char table[] = {'A', 'P', 'S', '2', 2, 0xb0, 0x0a, 2, 15, 0x78, 0x83, 0x08, 0x84, 0x04};
+    std::memcpy(builder.bytes.data() + 0x300, table, sizeof table);
+    builder.sections({{".text", sht_progbits, shf_alloc | shf_execinstr, 0x200, 0x200, sizeof words},
+                      {".init_array", sht_progbits, shf_alloc | shf_write, 0x520, 0x340, 8},
+                      {".rela.dyn", 0x6000'0002, shf_alloc, 0x300, 0x300, sizeof table}});
+    const auto scan = apk::container::scan_code(builder.bytes);
+    CHECK(scan.data.reach_of(0x204) == apk::data::Reach::strong);
+}
+
 TEST(the_packed_decoder_keeps_the_offsets_of_its_relocations) {
     const unsigned char table[] = {'A', 'P', 'S', '2', 2, 0x80, 0x20, 2, 0x0b, 8, 0x83, 0x08, 0x80, 0x80, 0x01, 0x10};
     const auto runs = apk::data::packed_relocations({reinterpret_cast<const std::byte *>(table), sizeof(table)});

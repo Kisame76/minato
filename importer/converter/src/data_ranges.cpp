@@ -2,6 +2,8 @@
 
 #include "apkconv/data_hints.h"
 
+#include "APKRuntime/packed_relocations.h"
+
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -747,66 +749,18 @@ private:
 }  // namespace
 
 /// The relative and indirect relative relocations of a SHT_ANDROID_RELA table (APS2), as runs: a group that reads
-/// nothing per relocation is one run of `count` relocations `delta` apart, every other relocation is a run of one.
+/// nothing per relocation is one run of `count` relocations `delta` apart, every other relocation is a run of one. The
+/// table is read by the decoder the loader applies it with (APKRuntime/packed_relocations.h).
 std::vector<PackedRun> packed_relocations(Bytes content, bool *complete) {
     std::vector<PackedRun> runs;
     if (complete != nullptr) *complete = true;
     if (content.size() < 4 || std::memcmp(content.data(), "APS2", 4) != 0) return runs;
-    std::size_t at = 4;
-    bool ok = true;
-    const auto sleb = [&]() -> std::int64_t {
-        std::uint64_t value = 0;
-        unsigned shift = 0;
-        while (at < content.size() && shift < 64) {
-            const auto byte = static_cast<std::uint8_t>(content[at++]);
-            value |= static_cast<std::uint64_t>(byte & 0x7f) << shift;
-            shift += 7;
-            if ((byte & 0x80) == 0) {
-                if (shift < 64 && (byte & 0x40) != 0) value |= ~std::uint64_t{0} << shift;
-                return static_cast<std::int64_t>(value);
-            }
-        }
-        ok = false;
-        return 0;
-    };
-    auto remaining = static_cast<std::uint64_t>(sleb());
-    std::uint64_t offset = static_cast<std::uint64_t>(sleb());  // the offset the first delta is added to
-    std::uint64_t addend = 0;
-    while (ok && remaining > 0) {
-        const auto group_size = static_cast<std::uint64_t>(sleb());
-        const auto flags = static_cast<std::uint64_t>(sleb());
-        if (!ok || group_size == 0 || group_size > remaining) break;  // a group that cannot be read: cut short
-        const bool by_info = (flags & 1) != 0, by_delta = (flags & 2) != 0, by_addend = (flags & 4) != 0,
-                   has_addend = (flags & 8) != 0;
-        if (!has_addend) addend = 0;  // as bionic's reader: a group without addends has the addend 0
-        std::uint64_t group_delta = 0;
-        if (by_delta) group_delta = static_cast<std::uint64_t>(sleb());
-        std::uint64_t info = 0;
-        if (by_info) info = static_cast<std::uint64_t>(sleb());
-        if (has_addend && by_addend) addend += static_cast<std::uint64_t>(sleb());
-        // A group that reads nothing per relocation (every field is shared) has the counts of the file and no more
-        // bytes: all its relocations carry the same info and addend, so one run says what each of them says.
-        const bool reads_per_relocation = !by_delta || !by_info || (has_addend && !by_addend);
-        if (!reads_per_relocation) {
-            offset += group_delta;
-            if ((info & 0xffff'ffff) == 1027 || (info & 0xffff'ffff) == 1032) {
-                runs.push_back({offset, group_delta, group_size, addend});
-            }
-            offset += group_delta * (group_size - 1);
-        } else {
-            for (std::uint64_t k = 0; k < group_size && ok; ++k) {
-                offset += by_delta ? group_delta : static_cast<std::uint64_t>(sleb());
-                if (!by_info) info = static_cast<std::uint64_t>(sleb());
-                if (has_addend && !by_addend) addend += static_cast<std::uint64_t>(sleb());
-                if (ok && ((info & 0xffff'ffff) == 1027 || (info & 0xffff'ffff) == 1032)) {
-                    runs.push_back({offset, 0, 1, addend});
-                }
-            }
-        }
-        remaining -= group_size;
-    }
+    const auto *refusal = apk::packed::for_each_run(content, ~std::uint64_t{0}, [&](const apk::packed::Run &run) {
+        const auto type = run.info & 0xffff'ffff;
+        if (type == 1027 || type == 1032) runs.push_back({run.offset, run.delta, run.count, run.addend});
+    });
     // Whatever stopped the reading before the promised count is a table that is cut short.
-    if ((!ok || remaining != 0) && complete != nullptr) *complete = false;
+    if (refusal != nullptr && complete != nullptr) *complete = false;
     return runs;
 }
 
@@ -817,13 +771,20 @@ std::vector<std::uint64_t> packed_relocation_addends(Bytes content) {
     return addends;
 }
 
-/// Whether a relocation of `run` lies in [begin, end): the offsets are offset + k * delta for k below the count.
+/// Whether a relocation of `run` lies in [begin, end): the offsets are offset + k * delta for k below the count. A
+/// delta that steps down touches what the same run stepping up from its last offset does (the decoder refuses a run
+/// whose offsets wrap around).
 bool run_touches(const PackedRun &run, std::uint64_t begin, std::uint64_t end) {
-    if (run.offset >= end) return false;
-    if (run.offset >= begin) return true;
-    if (run.delta == 0) return false;
-    const std::uint64_t steps = (begin - run.offset + run.delta - 1) / run.delta;  // the first k at or past begin
-    return steps < run.count && run.offset + steps * run.delta < end;
+    if (run.count == 0) return false;
+    const bool down = static_cast<std::int64_t>(run.delta) < 0;
+    const std::uint64_t step = down ? 0 - run.delta : run.delta;
+    const std::uint64_t lowest = down ? run.offset - step * (run.count - 1) : run.offset;
+    if (lowest >= end) return false;
+    if (lowest >= begin) return true;
+    if (step == 0) return false;
+    // The first k at or past begin, without the overflow of rounding up by adding step - 1.
+    const std::uint64_t steps = (begin - lowest) / step + ((begin - lowest) % step != 0 ? 1 : 0);
+    return steps < run.count && lowest + steps * step < end;
 }
 
 Reach DataRanges::reach_of(std::uint64_t address) const {

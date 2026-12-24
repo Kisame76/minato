@@ -145,6 +145,126 @@ TEST(rela_resolves_symbols_through_the_resolver) {
                  "outside");
 }
 
+/// An APS2 table (Android's packed relocations) from its numbers, each written as a signed LEB128.
+std::vector<std::byte> aps2(std::initializer_list<std::int64_t> numbers) {
+    std::vector<std::byte> table{std::byte{'A'}, std::byte{'P'}, std::byte{'S'}, std::byte{'2'}};
+    for (auto value : numbers) {
+        for (bool more = true; more;) {
+            auto byte = static_cast<std::uint8_t>(value & 0x7f);
+            value >>= 7;
+            more = !((value == 0 && (byte & 0x40) == 0) || (value == -1 && (byte & 0x40) != 0));
+            table.push_back(static_cast<std::byte>(more ? byte | 0x80 : byte));
+        }
+    }
+    return table;
+}
+
+constexpr std::int64_t by_info = 1, by_delta = 2, by_addend = 4, has_addend = 8;
+
+TEST(a_packed_table_applies_as_its_rela_twin) {
+    // Symbol 1 resolves to 0x5000, symbol 2 is an undefined weak one; IRELATIVE goes to `other`.
+    const auto resolve = [](std::uint32_t symbol) -> std::uint64_t { return symbol == 1 ? 0x5000 : 0; };
+    const auto other = [](const apkrt::loader::Rela &entry, std::uint64_t *target) {
+        if (static_cast<std::uint32_t>(entry.info) != 1032 /* R_AARCH64_IRELATIVE */) return false;
+        *target = 0x1234;
+        return true;
+    };
+    const apkrt::loader::Rela plain[] = {
+        {0x3000, (1ull << 32) | 257 /* R_AARCH64_ABS64 */, 0x10},
+        {0x3008, (1ull << 32) | 1025 /* R_AARCH64_GLOB_DAT */, 0x8},
+        {0x3010, (1ull << 32) | 1026 /* R_AARCH64_JUMP_SLOT */, 0},
+        {0x3018, (2ull << 32) | 1025, 0},
+        {0x3020, 1027 /* R_AARCH64_RELATIVE */, 0x40}, {0x3028, 1027, 0x40}, {0x3030, 1027, 0x40}, {0x3038, 1027, 0x40},
+        {0x3040, 1027, 0x48}, {0x3050, 1027, 0x50},
+        {0x3058, 1032, 0},
+    };
+    // The same eleven relocations packed as lld packs them: a group whose relocations read their info and addend, one
+    // that shares everything (one run), one that shares its info, and one that shares nothing.
+    const auto packed = aps2({11, 0x2ff8,
+                              4, has_addend | by_delta, 8,
+                              (1ll << 32) | 257, 0x10, (1ll << 32) | 1025, -8, (1ll << 32) | 1026, -8,
+                              (2ll << 32) | 1025, 0,
+                              4, has_addend | by_addend | by_delta | by_info, 8, 1027, 0x40,
+                              2, has_addend | by_info, 1027, 8, 8, 0x10, 8,
+                              1, 0, 8, 1032});
+    std::vector<std::uint64_t> from_rela(12, 0xdead), from_packed(12, 0xdead);
+    const auto rela_bias = reinterpret_cast<std::uint64_t>(from_rela.data()) - 0x3000;
+    const auto packed_bias = reinterpret_cast<std::uint64_t>(from_packed.data()) - 0x3000;
+    apkrt::loader::apply_rela(plain, rela_bias, Range{0x3000, 0x3060}, resolve, other);
+    apkrt::loader::apply_packed(packed, packed_bias, Range{0x3000, 0x3060}, resolve, other);
+    for (std::size_t word = 0; word < 12; ++word) {
+        const auto relative = [&](std::uint64_t value, std::uint64_t bias) { return value - bias; };
+        const bool biased = word >= 4 && word <= 10 && word != 9;  // the RELATIVE words hold bias + addend
+        CHECK((biased ? relative(from_packed[word], packed_bias) : from_packed[word]) ==
+              (biased ? relative(from_rela[word], rela_bias) : from_rela[word]));
+    }
+    CHECK(from_packed[0] == 0x5010);
+    CHECK(from_packed[3] == 0);
+    CHECK(from_packed[7] == packed_bias + 0x40);
+    CHECK(from_packed[8] == packed_bias + 0x48);
+    CHECK(from_packed[9] == 0xdead);  // 0x3048: no relocation
+    CHECK(from_packed[10] == packed_bias + 0x50);
+    CHECK(from_packed[11] == 0x1234);
+
+    // Every relocation as one RELA entry, in the table's order.
+    std::vector<apkrt::loader::Rela> seen;
+    apkrt::loader::for_each_packed(packed, Range{0x3000, 0x3060}, [&](const apkrt::loader::Rela &entry) {
+        seen.push_back(entry);
+    });
+    CHECK(seen.size() == std::size(plain));
+    for (std::size_t index = 0; index < seen.size() && index < std::size(plain); ++index) {
+        CHECK(seen[index].offset == plain[index].offset && seen[index].info == plain[index].info &&
+              seen[index].addend == plain[index].addend);
+    }
+}
+
+TEST(a_packed_table_keeps_android_s_addends_and_offsets) {
+    std::vector<std::uint64_t> memory(4, 0xdead);
+    const auto bias = reinterpret_cast<std::uint64_t>(memory.data()) - 0x1000;
+    // A relocation with its own addend (0x30); a group that shares an addend without having one (Android's linker
+    // starts it at 0) and steps back, as lld's non-relative relocations do after the relative ones; a group without
+    // addends (0).
+    const auto packed = aps2({3, 0x1010,
+                              1, has_addend | by_info, 1027, 8, 0x30,
+                              1, by_addend | by_delta | by_info, -0x18, 1027,
+                              1, by_info, 1027, 8});
+    apkrt::loader::apply_packed(packed, bias, Range{0x1000, 0x1020});
+    CHECK(memory[3] == bias + 0x30);
+    CHECK(memory[0] == bias);
+    CHECK(memory[1] == bias);
+    CHECK(memory[2] == 0xdead);
+    // No table, nothing to do.
+    apkrt::loader::apply_packed({}, bias, Range{0x1000, 0x1020});
+}
+
+TEST(a_packed_table_that_cannot_be_read_is_refused) {
+    std::vector<std::uint64_t> memory(4, 0xdead);
+    const auto bias = reinterpret_cast<std::uint64_t>(memory.data()) - 0x1000;
+    const Range writable{0x1000, 0x1020};  // four words
+    const auto apply = [&](const std::vector<std::byte> &table) { apkrt::loader::apply_packed(table, bias, writable); };
+    auto wrong_magic = aps2({1, 0x0ff8, 1, by_delta | by_info, 8, 1027});
+    wrong_magic[3] = std::byte{'1'};
+    CHECK_THROWS(apkrt::loader::LoadError, apply(wrong_magic), "does not start with APS2");
+    CHECK_THROWS(apkrt::loader::LoadError, apply(aps2({2, 0x0ff8, 1})), "ends inside a number");
+    auto eleven_bytes = aps2({});
+    for (int index = 0; index < 10; ++index) eleven_bytes.push_back(std::byte{0x80});
+    eleven_bytes.push_back(std::byte{0});
+    CHECK_THROWS(apkrt::loader::LoadError, apply(eleven_bytes), "longer than 64 bits");
+    CHECK_THROWS(apkrt::loader::LoadError, apply(aps2({1, 0x0ff8, 0, 0})), "a group holds no relocations");
+    CHECK_THROWS(apkrt::loader::LoadError, apply(aps2({1, 0x0ff8, 2, by_delta | by_info, 8, 1027})),
+                 "runs past the count");
+    // Millions promised in a few bytes: refused before any of them is walked.
+    CHECK_THROWS(apkrt::loader::LoadError,
+                 apply(aps2({5'000'000, 0x0ff8, 5'000'000, by_delta | by_info, 8, 1027})),
+                 "more relocations than the image has writable words");
+    // Offsets that wrap around 2^64 inside one group.
+    CHECK_THROWS(apkrt::loader::LoadError, apply(aps2({2, -16, 2, by_delta | by_info, 8, 1027})),
+                 "wrap around");
+    // A relocation outside the writable part, as for RELA.
+    CHECK_THROWS(apkrt::loader::LoadError, apply(aps2({1, 0x1100, 1, by_delta | by_info, 8, 1027})), "outside");
+    CHECK(memory[0] == 0xdead && memory[1] == 0xdead && memory[2] == 0xdead && memory[3] == 0xdead);
+}
+
 /// What a Linux program sees at its entry: argc at sp, then argv, envp and auxv.
 struct StartView {
     std::uint64_t argc;

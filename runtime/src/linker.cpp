@@ -48,6 +48,9 @@ constexpr std::int64_t dt_preinit_array = 32;
 constexpr std::int64_t dt_preinit_arraysz = 33;
 constexpr std::int64_t dt_relrsz = 35;
 constexpr std::int64_t dt_relr = 36;
+constexpr std::int64_t dt_android_rel = 0x6000'000f;
+constexpr std::int64_t dt_android_rela = 0x6000'0011;
+constexpr std::int64_t dt_android_relasz = 0x6000'0012;
 constexpr std::int64_t dt_android_relr = 0x6fff'e000;
 constexpr std::int64_t dt_android_relrsz = 0x6fff'e001;
 constexpr std::int64_t dt_gnu_hash = 0x6fff'fef5;
@@ -292,6 +295,7 @@ Dynamic read_dynamic(const loader::Image &image) {
     std::vector<std::uint64_t> needed;
     std::uint64_t soname = ~std::uint64_t{0}, strtab = 0, symtab = 0, hash = 0, gnu_hash = 0;
     std::uint64_t rela = 0, rela_size = 0, jmprel = 0, jmprel_size = 0, relr = 0, relr_size = 0;
+    std::uint64_t packed = 0, packed_size = 0;
     std::uint64_t init_array = 0, init_array_size = 0, preinit_array = 0, preinit_array_size = 0;
     std::uint64_t versym = 0, verdef = 0, verdef_count = 0, verneed = 0, verneed_count = 0;
     const auto count = segment->memory_size / sizeof(DynamicEntry);
@@ -323,6 +327,9 @@ Dynamic read_dynamic(const loader::Image &image) {
             case dt_android_relr: relr = value; break;
             case dt_relrsz:
             case dt_android_relrsz: relr_size = value; break;
+            case dt_android_rela: packed = value; break;
+            case dt_android_relasz: packed_size = value; break;
+            case dt_android_rel: throw LoadError("packed REL relocations (DT_ANDROID_REL): AArch64 uses RELA");
             case dt_init: dynamic.init = image.bias + value; break;
             case dt_init_array: init_array = value; break;
             case dt_init_arraysz: init_array_size = value; break;
@@ -372,6 +379,9 @@ Dynamic read_dynamic(const loader::Image &image) {
     dynamic.rela = rela_span(rela, rela_size, "RELA table");
     dynamic.plt = rela_span(jmprel, jmprel_size, "PLT relocations");
     dynamic.relr = word_span(relr, relr_size, "RELR table");
+    if (packed != 0) {
+        dynamic.packed = std::span(bounds.at<std::byte>(packed, packed_size, "packed relocation table"), packed_size);
+    }
     dynamic.init_array = word_span(init_array, init_array_size, "init array");
     dynamic.preinit_array = word_span(preinit_array, preinit_array_size, "preinit array");
 
@@ -599,77 +609,82 @@ void relocate(const Object &object, std::span<const Object *const> scope) {
         }
         return is_tls_relocation(type);
     };
+    // linker64's order (soinfo::relocate): RELR, the packed table, RELA, then the PLT's.
     loader::apply_relr(object.dynamic.relr, object.image.bias, writable);
+    loader::apply_packed(object.dynamic.packed, object.image.bias, writable, resolver, other);
     loader::apply_rela(object.dynamic.rela, object.image.bias, writable, resolver, other);
     loader::apply_rela(object.dynamic.plt, object.image.bias, writable, resolver, other);
 }
 
 void relocate_tls(const Object &object, std::span<const Object *const> scope, const TlsResolvers &resolvers) {
     const auto writable = loader::writable_part(object.image);
-    for (const auto table : {object.dynamic.rela, object.dynamic.plt}) {
-        for (const auto &entry : table) {
-            const auto type = static_cast<std::uint32_t>(entry.info);
-            if (!is_tls_relocation(type)) continue;
-            const std::uint64_t size = type == r_aarch64_tlsdesc ? 16 : 8;
-            if (!writable.contains(entry.offset, size)) {
-                throw LoadError(std::format("{}: TLS relocation at {:#x} lies outside the writable part", object.name,
-                                            entry.offset));
-            }
-            auto *const target = reinterpret_cast<std::uint64_t *>(object.image.bias + entry.offset);
-            const auto addend = static_cast<std::uint64_t>(entry.addend);
-            // The variable's object and offset in its TLS block (symbol 0: the object itself).
-            const auto index = static_cast<std::uint32_t>(entry.info >> 32);
-            Definition definition{&object, nullptr, {}};
-            if (index != 0) definition = lookup(object, index, scope);
-            const auto value = definition.symbol == nullptr ? 0 : definition.symbol->value;
+    const auto apply = [&](const loader::Rela &entry) {
+        const auto type = static_cast<std::uint32_t>(entry.info);
+        if (!is_tls_relocation(type)) return;
+        const std::uint64_t size = type == r_aarch64_tlsdesc ? 16 : 8;
+        if (!writable.contains(entry.offset, size)) {
+            throw LoadError(std::format("{}: TLS relocation at {:#x} lies outside the writable part", object.name,
+                                        entry.offset));
+        }
+        auto *const target = reinterpret_cast<std::uint64_t *>(object.image.bias + entry.offset);
+        const auto addend = static_cast<std::uint64_t>(entry.addend);
+        // The variable's object and offset in its TLS block (symbol 0: the object itself).
+        const auto index = static_cast<std::uint32_t>(entry.info >> 32);
+        Definition definition{&object, nullptr, {}};
+        if (index != 0) definition = lookup(object, index, scope);
+        const auto value = definition.symbol == nullptr ? 0 : definition.symbol->value;
 
-            if (type == r_aarch64_tlsdesc) {
-                if (resolvers.static_resolver == 0) {
-                    throw LoadError(std::format("{}: TLS descriptors need bionic's libc.so", object.name));
-                }
-                if (definition.object == nullptr) {
-                    // An undefined weak variable: its address comes out as the addend, NULL for 0.
-                    target[0] = resolvers.unresolved_weak_resolver;
-                    target[1] = addend;
-                    continue;
-                }
+        if (type == r_aarch64_tlsdesc) {
+            if (resolvers.static_resolver == 0) {
+                throw LoadError(std::format("{}: TLS descriptors need bionic's libc.so", object.name));
             }
             if (definition.object == nullptr) {
-                target[0] = 0;  // DTPMOD64, DTPREL64, TPREL64 of an undefined weak variable
-                continue;
-            }
-            if (definition.object->tls_module_id == 0) {
-                throw LoadError(std::format("{}: TLS relocation at {:#x} against \"{}\", which has no TLS", object.name,
-                                            entry.offset, definition.object->name));
-            }
-            const auto &definer = *definition.object;
-            switch (type) {
-                case r_aarch64_tls_dtpmod64: *target = definer.tls_module_id; break;
-                case r_aarch64_tls_dtprel64: *target = value + addend; break;
-                case r_aarch64_tls_tprel64:
-                    if (!definer.static_tls) {
-                        throw LoadError(std::format(
-                            "TLS symbol \"{}\" in dlopened \"{}\" referenced from \"{}\" using IE access model",
-                            definition.name, definer.shown_name(), object.shown_name()));
-                    }
-                    // The offset of the variable from the thread pointer, in the static TLS block.
-                    *target = static_cast<std::uint64_t>(definer.tls_offset) + value + addend;
-                    break;
-                case r_aarch64_tlsdesc:
-                    if (definer.static_tls) {
-                        target[0] = resolvers.static_resolver;
-                        target[1] = static_cast<std::uint64_t>(definer.tls_offset) + value + addend;
-                    } else {
-                        // TlsDynamicResolverArg {generation, TlsIndex {module_id, offset}}; linker64
-                        // keeps these as long as the library, which here is forever.
-                        auto *argument = new std::uint64_t[3]{definer.tls_generation, definer.tls_module_id,
-                                                              value + addend};
-                        target[0] = resolvers.dynamic_resolver;
-                        target[1] = reinterpret_cast<std::uint64_t>(argument);
-                    }
-                    break;
+                // An undefined weak variable: its address comes out as the addend, NULL for 0.
+                target[0] = resolvers.unresolved_weak_resolver;
+                target[1] = addend;
+                return;
             }
         }
+        if (definition.object == nullptr) {
+            target[0] = 0;  // DTPMOD64, DTPREL64, TPREL64 of an undefined weak variable
+            return;
+        }
+        if (definition.object->tls_module_id == 0) {
+            throw LoadError(std::format("{}: TLS relocation at {:#x} against \"{}\", which has no TLS", object.name,
+                                        entry.offset, definition.object->name));
+        }
+        const auto &definer = *definition.object;
+        switch (type) {
+            case r_aarch64_tls_dtpmod64: *target = definer.tls_module_id; break;
+            case r_aarch64_tls_dtprel64: *target = value + addend; break;
+            case r_aarch64_tls_tprel64:
+                if (!definer.static_tls) {
+                    throw LoadError(std::format(
+                        "TLS symbol \"{}\" in dlopened \"{}\" referenced from \"{}\" using IE access model",
+                        definition.name, definer.shown_name(), object.shown_name()));
+                }
+                // The offset of the variable from the thread pointer, in the static TLS block.
+                *target = static_cast<std::uint64_t>(definer.tls_offset) + value + addend;
+                break;
+            case r_aarch64_tlsdesc:
+                if (definer.static_tls) {
+                    target[0] = resolvers.static_resolver;
+                    target[1] = static_cast<std::uint64_t>(definer.tls_offset) + value + addend;
+                } else {
+                    // TlsDynamicResolverArg {generation, TlsIndex {module_id, offset}}; linker64
+                    // keeps these as long as the library, which here is forever.
+                    auto *argument = new std::uint64_t[3]{definer.tls_generation, definer.tls_module_id,
+                                                          value + addend};
+                    target[0] = resolvers.dynamic_resolver;
+                    target[1] = reinterpret_cast<std::uint64_t>(argument);
+                }
+                break;
+        }
+    };
+    // In the order relocate applies the other relocations: the packed table, RELA, then the PLT's.
+    loader::for_each_packed(object.dynamic.packed, writable, apply);
+    for (const auto table : {object.dynamic.rela, object.dynamic.plt}) {
+        for (const auto &entry : table) apply(entry);
     }
 }
 
