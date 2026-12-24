@@ -110,6 +110,9 @@ class ActivityManager {
     /** @hide */
     public static final int BROADCAST_SUCCESS = 0;
 
+    /** @hide A sticky broadcast that names receiver permissions, which ActivityManagerService refuses. */
+    public static final int BROADCAST_STICKY_CANT_HAVE_PERMISSION = -1;
+
     /** @hide */
     public static final int INTENT_SENDER_BROADCAST = 1;
 

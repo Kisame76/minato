@@ -20,7 +20,7 @@
  * Who signed the app comes from the import's signers.json (ADR-0034 decision 2), as SigningDetails.
  *
  * Not read yet, each for the step that needs it: intent filters beyond whether there are any (b3.5b2),
- * <uses-library> (sharedLibraryFiles), <layout>, <property>, <grant-uri-permission>, <path-permission>,
+ * <uses-library> (sharedLibraryFiles), <layout>, <grant-uri-permission>, <path-permission>,
  * <permission-tree> and splits.
  */
 package android.app;
@@ -176,6 +176,13 @@ final class ManifestPackage {
     private final List<ProviderInfo> mProviders = new ArrayList<>();
     // Each component's intent filters as the package parser keeps them (step SV1), in manifest order.
     private final Map<ComponentInfo, List<IntentFilter>> mFilters = new IdentityHashMap<>();
+    /** The <property> elements of <application>, by name, the last of a name kept, as the package parser keeps them. */
+    private final Map<String, PackageManager.Property> mProperties = new LinkedHashMap<>();
+    /** Each component's <property> elements, by name, as ParsedComponentUtils.addProperty keeps them. */
+    private final Map<ComponentInfo, Map<String, PackageManager.Property>> mComponentProperties =
+            new IdentityHashMap<>();
+    /** The MIME groups the app's filters name, each with the types setMimeGroup gave it; made at the first use. */
+    private Map<String, Set<String>> mMimeGroups;
     private final List<PermissionInfo> mPermissions = new ArrayList<>();
     private final List<PermissionGroupInfo> mPermissionGroups = new ArrayList<>();
     private final List<InstrumentationInfo> mInstrumentations = new ArrayList<>();
@@ -528,6 +535,7 @@ final class ManifestPackage {
             }
             switch (parser.getName()) {
                 case "meta-data": mApplication.metaData = metaData(parser, mApplication.metaData); break;
+                case "property": keepProperty(mProperties, property(parser, null)); break;
                 case "activity": mActivities.add(parseActivity(parser, false)); break;
                 case "receiver": mReceivers.add(parseActivity(parser, true)); break;
                 case "activity-alias": mActivities.add(parseAlias(parser)); break;
@@ -1220,6 +1228,7 @@ final class ManifestPackage {
             }
             switch (parser.getName()) {
                 case "meta-data": ai.metaData = metaData(parser, ai.metaData); break;
+                case "property": keepProperty(mProperties, property(parser, null)); break;
                 case "activity": mActivities.add(parseActivity(parser, false)); break;
                 case "receiver": mReceivers.add(parseActivity(parser, true)); break;
                 case "activity-alias": mActivities.add(parseAlias(parser)); break;
@@ -1369,7 +1378,7 @@ final class ManifestPackage {
         }
         int[] filters = {0, 0, 0};
         List<IntentFilter> own = new ArrayList<>();
-        info.metaData = children(parser, filters, own);
+        info.metaData = children(parser, filters, own, info);
         // An intent filter without an action is dropped, so it does not count.
         info.exported = exportedSet ? exported : filters[0] > 0;
         keepFilters(info, own, !receiver);
@@ -1447,7 +1456,7 @@ final class ManifestPackage {
         }
         int[] filters = {0, 0, 0};
         List<IntentFilter> own = new ArrayList<>();
-        info.metaData = children(parser, filters, own);
+        info.metaData = children(parser, filters, own, info);
         info.exported = exportedSet ? exported : filters[0] > 0;
         keepFilters(info, own, true);
         if (filters[2] > 0) {
@@ -1491,7 +1500,7 @@ final class ManifestPackage {
         }
         int[] filters = {0, 0, 0};
         List<IntentFilter> own = new ArrayList<>();
-        info.metaData = children(parser, filters, own);
+        info.metaData = children(parser, filters, own, info);
         // A service's intent filter counts even without an action.
         info.exported = exportedSet ? exported : filters[1] > 0;
         mFilters.put(info, own);
@@ -1532,7 +1541,7 @@ final class ManifestPackage {
             sa.recycle();
         }
         List<IntentFilter> own = new ArrayList<>();
-        info.metaData = children(parser, new int[3], own);
+        info.metaData = children(parser, new int[3], own, info);
         mFilters.put(info, own);
         info.pathPermissions = new PathPermission[0];
         return info;
@@ -1588,6 +1597,12 @@ final class ManifestPackage {
      */
     private Bundle children(XmlResourceParser parser, int[] filters, List<IntentFilter> out)
             throws IOException, XmlPullParserException {
+        return children(parser, filters, out, null);
+    }
+
+    /** As children(parser, filters, out), with a component's <property> elements kept for `component`. */
+    private Bundle children(XmlResourceParser parser, int[] filters, List<IntentFilter> out, ComponentInfo component)
+            throws IOException, XmlPullParserException {
         Bundle metaData = null;
         int depth = parser.getDepth();
         int type;
@@ -1598,6 +1613,9 @@ final class ManifestPackage {
             }
             if ("meta-data".equals(parser.getName())) {
                 metaData = metaData(parser, metaData);
+            } else if ("property".equals(parser.getName()) && component != null) {
+                keepProperty(mComponentProperties.computeIfAbsent(component, key -> new LinkedHashMap<>()),
+                        property(parser, component.name));
             } else if ("intent-filter".equals(parser.getName()) && filters != null) {
                 boolean[] data = {false};
                 IntentFilter filter = intentFilter(parser, data);
@@ -1735,6 +1753,138 @@ final class ManifestPackage {
             }
         }
         mFilters.put(info, filters);
+    }
+
+    /**
+     * One <property>, as ParsingPackageUtils.parseProperty reads it at android-15.0.0_r1: a resource, else a string,
+     * boolean, integer (a color too) or float value; another type is left out with a warning, as a parser that is not
+     * rigid leaves it out. `className` is the component's, null for the application's.
+     */
+    private PackageManager.Property property(XmlResourceParser parser, String className) {
+        TypedArray sa = resources.obtainAttributes(parser, R.styleable.AndroidManifestProperty);
+        try {
+            String name = sa.getString(R.styleable.AndroidManifestProperty_name);
+            if (name == null) {
+                throw new IllegalStateException("<property> requires an android:name attribute");
+            }
+            TypedValue v = sa.peekValue(R.styleable.AndroidManifestProperty_resource);
+            if (v != null && v.resourceId != 0) {
+                return new PackageManager.Property(name, v.resourceId, true, packageName, className);
+            }
+            v = sa.peekValue(R.styleable.AndroidManifestProperty_value);
+            if (v == null) {
+                throw new IllegalStateException("<property> only supports string, integer, float, color, boolean, and"
+                        + " resource reference types");
+            }
+            if (v.type == TypedValue.TYPE_STRING) {
+                CharSequence cs = v.coerceToString();
+                return new PackageManager.Property(name, cs != null ? cs.toString() : null, packageName, className);
+            } else if (v.type == TypedValue.TYPE_INT_BOOLEAN) {
+                return new PackageManager.Property(name, v.data != 0, packageName, className);
+            } else if (v.type >= TypedValue.TYPE_FIRST_INT && v.type <= TypedValue.TYPE_LAST_INT) {
+                return new PackageManager.Property(name, v.data, false, packageName, className);
+            } else if (v.type == TypedValue.TYPE_FLOAT) {
+                return new PackageManager.Property(name, v.getFloat(), packageName, className);
+            }
+            Log.w("PackageParsing", "<property> only supports string, integer, float, color, boolean, and resource"
+                    + " reference types: " + name);
+            return null;
+        } finally {
+            sa.recycle();
+        }
+    }
+
+    private static void keepProperty(Map<String, PackageManager.Property> into, PackageManager.Property property) {
+        if (property != null) {
+            into.put(property.getName(), property);
+        }
+    }
+
+    /**
+     * @hide The property `name` of the application (className null) or of its component `className`, as
+     * PackageProperty.getProperty answers; null when there is none.
+     */
+    PackageManager.Property property(String name, String className) {
+        if (className == null) {
+            return mProperties.get(name);
+        }
+        for (Map.Entry<ComponentInfo, Map<String, PackageManager.Property>> entry : mComponentProperties.entrySet()) {
+            if (className.equals(entry.getKey().name) && entry.getValue().containsKey(name)) {
+                return entry.getValue().get(name);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @hide The properties named `name` of the application (kind 0) or of its activities and aliases (1), receivers
+     * (2), services (3) or providers (4), in manifest order, as PackageProperty.queryProperty lists them.
+     */
+    List<PackageManager.Property> properties(String name, int kind) {
+        List<PackageManager.Property> result = new ArrayList<>();
+        if (kind == 0) {
+            if (mProperties.containsKey(name)) {
+                result.add(mProperties.get(name));
+            }
+            return result;
+        }
+        List<? extends ComponentInfo> components = kind == 1 ? mActivities : kind == 2 ? mReceivers
+                : kind == 3 ? mServices : mProviders;
+        for (ComponentInfo component : components) {
+            Map<String, PackageManager.Property> own = mComponentProperties.get(component);
+            if (own != null && own.containsKey(name)) {
+                result.add(own.get(name));
+            }
+        }
+        return result;
+    }
+
+    /** The MIME groups of the app's filters, made once, each without types until setMimeGroup gives it some. */
+    private Map<String, Set<String>> mimeGroups() {
+        if (mMimeGroups == null) {
+            Map<String, Set<String>> groups = new HashMap<>();
+            for (List<IntentFilter> filters : mFilters.values()) {
+                for (IntentFilter filter : filters) {
+                    for (int i = 0; i < filter.countMimeGroups(); i++) {
+                        groups.putIfAbsent(filter.getMimeGroup(i), new HashSet<>());
+                    }
+                }
+            }
+            mMimeGroups = groups;
+        }
+        return mMimeGroups;
+    }
+
+    /** @hide The types of the app's MIME group, null for a group its filters do not name. */
+    synchronized Set<String> mimeGroup(String group) {
+        Set<String> types = mimeGroups().get(group);
+        return types == null ? null : new HashSet<>(types);
+    }
+
+    /**
+     * @hide As PackageManagerService.setMimeGroup for a group the filters name: its types, which every filter naming
+     * one of its groups then matches, as ComponentResolver.updateMimeGroup gives them.
+     */
+    synchronized void setMimeGroup(String group, Set<String> types) {
+        Map<String, Set<String>> groups = mimeGroups();
+        groups.put(group, new HashSet<>(types));
+        for (List<IntentFilter> filters : mFilters.values()) {
+            for (IntentFilter filter : filters) {
+                if (!filter.hasMimeGroup(group)) {
+                    continue;
+                }
+                filter.clearDynamicDataTypes();
+                for (int i = 0; i < filter.countMimeGroups(); i++) {
+                    for (String type : groups.getOrDefault(filter.getMimeGroup(i), Collections.emptySet())) {
+                        try {
+                            filter.addDynamicDataType(type);
+                        } catch (IntentFilter.MalformedMimeTypeException e) {
+                            Log.w("PackageManager", "Malformed mime type: " + type);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** One <meta-data> into the Bundle, as ParsingPackageUtils.parseMetaData and Property.toBundle put it. */

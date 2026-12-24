@@ -4,7 +4,8 @@
  * itself, with its own pid and uid, and a transaction is a call of onTransact in the same process. AOSP's Binder
  * holds a native BBinder and asks libbinder for the calling identity; ours keeps the identity and the thread's
  * StrictMode policy in Java. Apps extend it for their local services (a bound service's LocalBinder), and AIDL's Stub
- * classes extend it with attachInterface, through which ADR-0045's local services find their stub.
+ * classes extend it with attachInterface, through which ADR-0045's local services find their stub. The thread's work
+ * source (the uid a call is made for) is kept in Java as libbinder's IPCThreadState keeps it.
  */
 package android.os;
 
@@ -61,6 +62,43 @@ public class Binder implements IBinder {
     }
 
     public static final void restoreCallingIdentity(long token) {
+    }
+
+    // The work source as IPCThreadState keeps it: a uid, -1 when unset, and whether it propagates; a token packs the
+    // propagation bit at bit 32 over the uid, as kWorkSourcePropagatedBitIndex does. As libbinder's int32_t
+    // mWorkSource, the uid widens with its sign, so an unset work source gives the token -1 whatever the bit.
+    private static final int UNSET_WORK_SOURCE = -1;
+    private static final ThreadLocal<long[]> sWorkSource =
+            ThreadLocal.withInitial(() -> new long[] {UNSET_WORK_SOURCE, 0});
+
+    private static long setWorkSourceWithoutPropagation(int workSource) {
+        long[] state = sWorkSource.get();
+        long token = (state[1] << 32) | (int) state[0];
+        state[0] = workSource;
+        return token;
+    }
+
+    /** As libbinder's: the uid set by setCallingWorkSourceUid on this thread, -1 when none is. */
+    public static final int getCallingWorkSourceUid() {
+        return (int) sWorkSource.get()[0];
+    }
+
+    /** As libbinder's: sets the thread's work source, which then propagates; the token restores the old one. */
+    public static final long setCallingWorkSourceUid(int workSource) {
+        long token = setWorkSourceWithoutPropagation(workSource);
+        sWorkSource.get()[1] = 1;
+        return token;
+    }
+
+    /** As libbinder's: sets the work source to unset, which then propagates; the token restores the old one. */
+    public static final long clearCallingWorkSource() {
+        return setCallingWorkSourceUid(UNSET_WORK_SOURCE);
+    }
+
+    /** As libbinder's: the work source and its propagation as the token holds them. */
+    public static final void restoreCallingWorkSource(long token) {
+        setWorkSourceWithoutPropagation((int) token);
+        sWorkSource.get()[1] = (token >> 32) & 1;
     }
 
     /** No driver holds commands to flush. */

@@ -31,6 +31,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcelable;
 import android.text.TextUtils;
+import android.transition.TransitionManager;
 import android.util.Log;
 import android.util.Pair;
 import android.util.SparseArray;
@@ -337,6 +338,19 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
             }
         }
         return contentParent;
+    }
+
+    /** The window's TransitionManager, as AOSP's keeps it; the content's changes do not run its transitions yet. */
+    private TransitionManager mTransitionManager;
+
+    @Override
+    public TransitionManager getTransitionManager() {
+        return mTransitionManager;
+    }
+
+    @Override
+    public void setTransitionManager(TransitionManager tm) {
+        mTransitionManager = tm;
     }
 
     @Override

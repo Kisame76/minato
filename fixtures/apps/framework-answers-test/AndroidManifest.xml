@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test of framework members whose base bodies threw or that were missing (framework-answers-test): the package
+     manager's answers about a package (target SDK, visibility, stopped, suspended, archived, modules), its properties,
+     MIME groups, enabled settings, manifest parser, launch sender and checksums; contexts for a device and a window,
+     isolated and per-user binds, service groups, content URI permissions and sticky broadcasts; a window's transition
+     manager; Process' uid tests, names and CPU time; Binder's work source; and SurfaceView's HDR headroom, transaction
+     and host token. The launcher activity is the framework's own android.app.Activity, so that `am start` starts the
+     process on Android; the activity's probes run when it resumes. Its res/ makes the host aapt2 compile the manifest,
+     which writes the float and resource properties make-apk does not. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.frameworkanswers" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <!-- Sticky broadcasts are kept only for an app that holds this normal permission. -->
+  <uses-permission android:name="android.permission.BROADCAST_STICKY"/>
+  <application android:label="framework-answers-test"
+      android:name="io.github.kisame76.minato.test.frameworkanswers.AnswersApplication">
+    <property android:name="io.github.kisame76.minato.test.frameworkanswers.TEXT" android:value="hello"/>
+    <property android:name="io.github.kisame76.minato.test.frameworkanswers.NUMBER" android:value="7"/>
+    <property android:name="io.github.kisame76.minato.test.frameworkanswers.RATIO" android:value="0.5"/>
+    <property android:name="io.github.kisame76.minato.test.frameworkanswers.ICON"
+        android:resource="@android:drawable/sym_def_app_icon"/>
+    <activity android:name="android.app.Activity" android:exported="true">
+      <property android:name="io.github.kisame76.minato.test.frameworkanswers.FLAG" android:value="true"/>
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <!-- An activity whose filter takes the MIME group "shared", which setMimeGroup fills. -->
+    <activity android:name="android.app.AliasActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeGroup="shared"/>
+      </intent-filter>
+    </activity>
+    <service android:name=".ProbeService" android:exported="false">
+      <property android:name="io.github.kisame76.minato.test.frameworkanswers.FLAG" android:value="false"/>
+    </service>
+    <!-- A provider of the app's own in another process, which this process never makes: its URIs are the app's. -->
+    <provider android:name="android.content.ContentProvider" android:exported="false" android:process=":other"
+        android:authorities="io.github.kisame76.minato.test.frameworkanswers.provider"/>
+  </application>
+</manifest>

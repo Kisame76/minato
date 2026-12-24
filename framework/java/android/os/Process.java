@@ -5,7 +5,9 @@
  * javac errors on their own. Step c1 adds what UserHandle, HandlerThread, StrictMode and ContextImpl call, step c2c3
  * what Instrumentation calls, and the corpus harness's Displayed line the start times, which apps read too. The
  * The Unity test APK probe's blocker 7 adds the thread priorities, the tag's natives in libandroid_runtime.
- * setArgV0 and myProcessName name the process as the tag's do (the manifest's android:process).
+ * setArgV0 and myProcessName name the process as the tag's do (the manifest's android:process). The rest of the
+ * public API's members follow the tag's: the uid tests and constants, the SDK sandbox uid pair, the process's CPU
+ * time and the names' uids and gids (natives as the tag's), no exclusive cores.
  */
 package android.os;
 
@@ -32,6 +34,15 @@ public class Process {
      * @hide
      */
     public static final int WIFI_UID = 1010;
+
+    /** As AOSP's: the uid of the telephony processes. */
+    public static final int PHONE_UID = 1001;
+
+    /** As AOSP's: the uid of the Bluetooth processes. */
+    public static final int BLUETOOTH_UID = 1002;
+
+    /** As AOSP's: the shell's uid (adb shell). */
+    public static final int SHELL_UID = 2000;
 
     /**
      * As AOSP's: no pid, which an AttributionSource without one carries (ADR-0045).
@@ -123,6 +134,55 @@ public class Process {
         int appId = UserHandle.getAppId(uid);
         return (appId >= FIRST_ISOLATED_UID && appId <= LAST_ISOLATED_UID)
                 || (appId >= FIRST_APP_ZYGOTE_ISOLATED_UID && appId <= LAST_APP_ZYGOTE_ISOLATED_UID);
+    }
+
+    /** As the tag's isIsolatedUid: whether the uid is an isolated process's or an app zygote's. */
+    public static final boolean isIsolatedUid(int uid) {
+        return isIsolated(uid);
+    }
+
+    /** As the tag's: whether this process is isolated, which Minato's app process never is. */
+    public static final boolean isIsolated() {
+        return isIsolated(myUid());
+    }
+
+    /** As the tag's: whether the uid is an app's, as UserHandle.isApp tells it (androidx.core's ProcessCompat asks). */
+    public static boolean isApplicationUid(int uid) {
+        int appId = UserHandle.getAppId(uid);
+        return appId >= FIRST_APPLICATION_UID && appId <= LAST_APPLICATION_UID;
+    }
+
+    /** As the tag's: the uid of the SDK sandbox that belongs to the app's uid. */
+    public static final int getSdkSandboxUidForAppUid(int uid) {
+        return uid + (FIRST_SDK_SANDBOX_UID - FIRST_APPLICATION_UID);
+    }
+
+    /** As the tag's: the app's uid that the SDK sandbox's uid belongs to. */
+    public static final int getAppUidForSdkSandboxUid(int uid) {
+        return uid - (FIRST_SDK_SANDBOX_UID - FIRST_APPLICATION_UID);
+    }
+
+    /** As the tag's, deprecated: always true. */
+    @Deprecated
+    public static final boolean supportsProcesses() {
+        return true;
+    }
+
+    /** As the tag's: the CPU time the process has used, in milliseconds (CLOCK_PROCESS_CPUTIME_ID; 0 if it fails). */
+    public static final native long getElapsedCpuTime();
+
+    /** As the tag's: the uid of a user name (getpwnam), a number as itself, -1 for an unknown one. */
+    public static final native int getUidForName(String name);
+
+    /** As the tag's: the gid of a group name (getgrnam), a number as itself, -1 for an unknown one. */
+    public static final native int getGidForName(String name);
+
+    /**
+     * As the tag's where the device reserves no CPU cores for the app in front: none. iOS reserves none for an app
+     * and tells nothing of its cores' use.
+     */
+    public static int[] getExclusiveCores() {
+        return new int[0];
     }
 
     /** Whether the uid is an SDK sandbox's, as the tag's tells it, which Environment asks. Minato's app never is. */

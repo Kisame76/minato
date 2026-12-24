@@ -40,6 +40,8 @@ public interface IActivityManager extends IInterface {
             String[] requiredPermissions, String[] excludePermissions, String[] excludePackages, int appOp,
             Bundle options, boolean serialized, boolean sticky, int userId) throws RemoteException;
 
+    void unbroadcastIntent(IApplicationThread caller, Intent intent, int userId) throws RemoteException;
+
     void finishReceiver(IBinder who, int resultCode, String resultData, Bundle map, boolean abortBroadcast,
             int flags) throws RemoteException;
 

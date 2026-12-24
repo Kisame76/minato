@@ -1,0 +1,98 @@
+I/framework-answers-test: target sdk: 35
+I/framework-answers-test: target sdk, android: true
+I/framework-answers-test: target sdk, unknown: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: can query itself: true
+I/framework-answers-test: can query android: true
+I/framework-answers-test: can query both: [true, true]
+I/framework-answers-test: can query, unknown target: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: can query, unknown source: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: stopped, unknown: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: suspended: false
+I/framework-answers-test: suspended, unknown: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: suspended, self: false
+I/framework-answers-test: suspended extras: null
+I/framework-answers-test: module info: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: installed modules: true
+I/framework-answers-test: archived package: io.github.kisame76.minato.test.frameworkanswers
+I/framework-answers-test: archived package, unknown: null
+I/framework-answers-test: archivable: false
+I/framework-answers-test: archivable, unknown: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: synthetic details activity: true
+I/framework-answers-test: synthetic details activity, unknown: throws java.lang.IllegalArgumentException
+I/framework-answers-test: relinquish update ownership: ok
+I/framework-answers-test: relinquish update ownership, unknown: throws java.lang.IllegalArgumentException
+I/framework-answers-test: launch sender: io.github.kisame76.minato.test.frameworkanswers
+I/framework-answers-test: launch sender, unknown: io.github.kisame76.minato.test.frameworkanswers
+I/framework-answers-test: property, text: string hello of io.github.kisame76.minato.test.frameworkanswers/null
+I/framework-answers-test: property, number: integer 7 of io.github.kisame76.minato.test.frameworkanswers/null
+I/framework-answers-test: property, ratio: float 0.5 of io.github.kisame76.minato.test.frameworkanswers/null
+I/framework-answers-test: property, icon: resource true of io.github.kisame76.minato.test.frameworkanswers/null
+I/framework-answers-test: property, missing: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: property, unknown package: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: property, activity: boolean true of io.github.kisame76.minato.test.frameworkanswers/android.app.Activity
+I/framework-answers-test: property, service: boolean false of io.github.kisame76.minato.test.frameworkanswers/io.github.kisame76.minato.test.frameworkanswers.ProbeService
+I/framework-answers-test: property, no component: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: application properties: 1
+I/framework-answers-test: activity properties: boolean true of io.github.kisame76.minato.test.frameworkanswers/android.app.Activity
+I/framework-answers-test: service properties: boolean false of io.github.kisame76.minato.test.frameworkanswers/io.github.kisame76.minato.test.frameworkanswers.ProbeService
+I/framework-answers-test: receiver properties: 0
+I/framework-answers-test: provider properties: 0
+I/framework-answers-test: mime group: []
+I/framework-answers-test: mime group, matches before: 0
+I/framework-answers-test: mime group, set: [text/plain]
+I/framework-answers-test: mime group, matches after: 1
+I/framework-answers-test: mime group, unknown: throws java.lang.IllegalArgumentException
+I/framework-answers-test: mime group, set unknown: throws java.lang.IllegalArgumentException
+I/framework-answers-test: mime group, long type: throws java.lang.IllegalArgumentException
+I/framework-answers-test: mime group, emptied: []
+I/framework-answers-test: enabled settings, duplicate: throws java.lang.IllegalArgumentException
+I/framework-answers-test: enabled settings, conflict: throws java.lang.IllegalArgumentException
+I/framework-answers-test: enabled settings, missing component: throws java.lang.IllegalArgumentException
+I/framework-answers-test: enabled settings: 2 2
+I/framework-answers-test: enabled settings, back: 0 0
+I/framework-answers-test: manifest: manifest io.github.kisame76.minato.test.frameworkanswers, elements 21
+I/framework-answers-test: manifest, missing file: throws java.io.IOException
+I/framework-answers-test: checksums: whole sha-256 true
+I/framework-answers-test: checksums, unknown: throws android.content.pm.PackageManager$NameNotFoundException
+I/framework-answers-test: checksums, no installers: throws java.lang.IllegalArgumentException
+I/framework-answers-test: device context: 0
+I/framework-answers-test: device context, other: throws java.lang.IllegalArgumentException
+I/framework-answers-test: device context, invalid: throws java.lang.IllegalArgumentException
+I/framework-answers-test: device id listener: ok
+I/framework-answers-test: device id listener, twice: throws java.lang.IllegalArgumentException
+I/framework-answers-test: device id listener, removed twice: ok
+I/framework-answers-test: device id listener, no executor: throws java.lang.NullPointerException
+I/framework-answers-test: window context, application: throws java.lang.UnsupportedOperationException
+I/framework-answers-test: window context, display: ui true, display 0, window manager true
+I/framework-answers-test: window context, no display: throws java.lang.IllegalArgumentException
+I/framework-answers-test: isolated bind, no instance: throws java.lang.NullPointerException
+I/framework-answers-test: isolated bind, service not isolated: throws java.lang.IllegalArgumentException
+I/framework-answers-test: service group, not bound: throws java.lang.IllegalArgumentException
+I/framework-answers-test: bind as user, own: true, group ok
+I/framework-answers-test: bind as user, other: throws java.lang.SecurityException
+I/framework-answers-test: content uri permission, own provider: 0
+I/framework-answers-test: content uri permission, unknown provider: -1
+I/framework-answers-test: sticky: n 2
+I/framework-answers-test: sticky, removed: none
+I/framework-answers-test: sticky, component: throws java.lang.SecurityException
+I/framework-answers-test: application uid: true false
+I/framework-answers-test: isolated: false false true true
+I/framework-answers-test: sdk sandbox uids: 20005 10005
+I/framework-answers-test: supports processes: true
+I/framework-answers-test: uids: 2000 1001 1002
+I/framework-answers-test: uid for name: 2000 1234 -1 -1
+I/framework-answers-test: gid for name: 3003 -1
+I/framework-answers-test: uid for null: throws java.lang.NullPointerException
+I/framework-answers-test: cpu time: true
+I/framework-answers-test: work source: -1 1234 -1 1234 -1, tokens -1 4294968530 -1 4294967301 -1
+I/framework-answers-test: window context, activity: ui true, display 0
+I/framework-answers-test: transition manager: true
+I/framework-answers-test: exclusive cores: 0
+I/framework-answers-test: hdr headroom: ok
+I/framework-answers-test: hdr headroom, below one: throws java.lang.IllegalArgumentException
+I/framework-answers-test: hdr headroom, not finite: throws java.lang.IllegalArgumentException
+I/framework-answers-test: host token, detached: null
+I/framework-answers-test: transaction to frame, no surface: throws java.lang.IllegalStateException
+I/framework-answers-test: stopped: false
+I/framework-answers-test: back dispatcher of a view: true
+I/framework-answers-test: done

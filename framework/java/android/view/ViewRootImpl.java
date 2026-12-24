@@ -1887,6 +1887,12 @@ public final class ViewRootImpl implements ViewParent, View.AttachInfo.Callbacks
         return mOnBackInvokedDispatcher;
     }
 
+    /** As the tag's: a view of the window finds the window's dispatcher (View.findOnBackInvokedDispatcher). */
+    @Override
+    public OnBackInvokedDispatcher findOnBackInvokedDispatcherForChild(View child, View requester) {
+        return getOnBackInvokedDispatcher();
+    }
+
     /**
      * @hide WindowManagerGlobal's: the system's back for this window, which has the focus (ADR-0041 decision 10).
      * A back without a gesture, COMMIT alone as the host's menu sends it, is Android's BACK key: the compat callback

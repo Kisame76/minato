@@ -17,6 +17,7 @@ import android.graphics.Canvas;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Region;
+import android.os.IBinder;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.Log;
@@ -386,6 +387,41 @@ public class SurfaceView extends View implements ViewRootImpl.WindowSurfaceCallb
 
     /** Minato's surface has no SurfaceControl (ADR-0043 c4): null, as our ViewRootImpl answers. */
     public SurfaceControl getSurfaceControl() {
+        return null;
+    }
+
+    /**
+     * As AOSP's: IllegalStateException without a surface. With one, the transaction is taken over as AOSP takes it;
+     * Minato's transactions hold no change to apply (SurfaceControl's are placeholders), so nothing is merged.
+     */
+    public void applyTransactionToFrame(SurfaceControl.Transaction transaction) {
+        if (!mState.isCreated() || !mSurface.isValid()) {
+            throw new IllegalStateException("Surface does not exist!");
+        }
+    }
+
+    /** The HDR headroom asked for, 0 for the default; iOS' layer chooses its own headroom, so it is kept only. */
+    private float mRequestedHdrHeadroom;
+
+    /** As AOSP's: the headroom must be finite and 0 or within [1, 10000]. */
+    public void setDesiredHdrHeadroom(float desiredHeadroom) {
+        if (!Float.isFinite(desiredHeadroom)) {
+            throw new IllegalArgumentException("desiredHeadroom must be finite: " + desiredHeadroom);
+        }
+        if (desiredHeadroom != 0 && (desiredHeadroom < 1.0f || desiredHeadroom > 10000.0f)) {
+            throw new IllegalArgumentException(
+                    "desiredHeadroom must be 0.0 or in the range [1.0, 10000.0f], received: " + desiredHeadroom);
+        }
+        mRequestedHdrHeadroom = desiredHeadroom;
+        invalidate();
+    }
+
+    /**
+     * The token for SurfaceControlViewHost, which AOSP takes from the view root's input channel: Minato's windows
+     * have none and there is no SurfaceControlViewHost, so null, as AOSP answers without a view root.
+     */
+    @Deprecated
+    public IBinder getHostToken() {
         return null;
     }
 

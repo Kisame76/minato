@@ -39,6 +39,7 @@ import android.hardware.input.InputManager;
 import android.net.wifi.WifiManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.FileUtils;
@@ -74,6 +75,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executor;
+import java.util.function.IntConsumer;
 import libcore.io.Memory;
 
 class ContextImpl {
@@ -110,6 +112,10 @@ class ContextImpl {
     private Resources mResources;
     /** A context that createDisplayContext made, which is associated with display 0 without being a UI context. */
     private boolean mIsDisplayContext;
+    /** A context that createWindowContext made: a UI context on its display, whose token is its own (mToken). */
+    private boolean mIsWindowContext;
+    /** registerDeviceIdChangeListener's listeners; Minato's device ID never changes, so none is called. */
+    private final ArrayList<IntConsumer> mDeviceIdListeners = new ArrayList<>();
     /** The storage flags of the tag's mFlags: credential or device protected. */
     private final int mFlags;
     /** The attribution tag of createAttributionContext, null for the app's default. */
@@ -147,6 +153,7 @@ class ContextImpl {
         context.mToken = mToken;
         context.mIsActivityContext = mIsActivityContext;
         context.mIsDisplayContext = mIsDisplayContext;
+        context.mIsWindowContext = mIsWindowContext;
         context.mResources = mResources;
         context.mAttributionTag = mAttributionTag;
         context.mClassLoader = mClassLoader;
@@ -296,9 +303,9 @@ class ContextImpl {
         return mIsActivityContext || mIsDisplayContext ? getDisplayId() : Display.INVALID_DISPLAY;
     }
 
-    /** @hide An activity's context is a UI context, the application's is not. */
+    /** @hide An activity's context and a window context are UI contexts, the application's is not. */
     public boolean isUiContext() {
-        return mIsActivityContext;
+        return mIsActivityContext || mIsWindowContext;
     }
 
     /** @hide */
@@ -306,9 +313,43 @@ class ContextImpl {
         return mIsActivityContext ? mToken : null;
     }
 
-    /** @hide No context of Minato's is a window context (createWindowContext). */
+    /** @hide A window context's token (createWindowContext), null for every other context. */
     public IBinder getWindowContextToken() {
-        return null;
+        return mIsWindowContext ? mToken : null;
+    }
+
+    /**
+     * As the tag's: the default device's context; Minato has no virtual devices, so any other ID is refused as the
+     * tag refuses one VirtualDeviceManager does not know.
+     */
+    public Context createDeviceContext(int deviceId) {
+        if (deviceId != Context.DEVICE_ID_DEFAULT) {
+            throw new IllegalArgumentException(
+                    "Not a valid ID of the default device or any virtual device: " + deviceId);
+        }
+        return (Context) (Object) copy(mFlags);
+    }
+
+    /** As the tag's: listeners kept once each; the device ID of Minato's contexts never changes. */
+    public void registerDeviceIdChangeListener(Executor executor, IntConsumer listener) {
+        Objects.requireNonNull(executor, "executor cannot be null");
+        Objects.requireNonNull(listener, "listener cannot be null");
+        synchronized (mDeviceIdListeners) {
+            for (IntConsumer registered : mDeviceIdListeners) {
+                if (registered == listener) {
+                    throw new IllegalArgumentException("attempt to call registerDeviceIdChangeListener() "
+                            + "on a previously registered listener");
+                }
+            }
+            mDeviceIdListeners.add(listener);
+        }
+    }
+
+    public void unregisterDeviceIdChangeListener(IntConsumer listener) {
+        Objects.requireNonNull(listener, "listener cannot be null");
+        synchronized (mDeviceIdListeners) {
+            mDeviceIdListeners.removeIf(registered -> registered == listener);
+        }
     }
 
     public String getSystemServiceName(Class<?> serviceClass) {
@@ -383,6 +424,39 @@ class ContextImpl {
 
     public void sendBroadcast(Intent intent) {
         broadcast(intent, null, null, false, null, null, Activity.RESULT_OK, null, null);
+    }
+
+    public void sendStickyBroadcast(Intent intent) {
+        sendStickyBroadcast(intent, null);
+    }
+
+    /** As the tag's: the service keeps it (with BROADCAST_STICKY), registration answers it, then it is sent. */
+    public void sendStickyBroadcast(Intent intent, Bundle options) {
+        String resolvedType = intent.resolveTypeIfNeeded(getContentResolver());
+        try {
+            intent.prepareToLeaveProcess(getOuterContext());
+            ActivityManager.getService().broadcastIntentWithFeature(mMainThread.getApplicationThread(),
+                    getAttributionTag(), intent, resolvedType, null, Activity.RESULT_OK, null, null, null, null, null,
+                    AppOpsManager.OP_NONE, options, false, true, UserHandle.myUserId());
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
+    }
+
+    /** As the tag's: the kept broadcast that filterEquals the intent goes (with BROADCAST_STICKY). */
+    public void removeStickyBroadcast(Intent intent) {
+        String resolvedType = intent.resolveTypeIfNeeded(getContentResolver());
+        if (resolvedType != null) {
+            intent = new Intent(intent);
+            intent.setDataAndType(intent.getData(), resolvedType);
+        }
+        try {
+            intent.prepareToLeaveProcess(getOuterContext());
+            ActivityManager.getService().unbroadcastIntent(mMainThread.getApplicationThread(), intent,
+                    UserHandle.myUserId());
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
     }
 
     public void sendBroadcast(Intent intent, String receiverPermission) {
@@ -480,33 +554,72 @@ class ContextImpl {
     }
 
     // Step SV3: bound services, as the tag's ContextImpl binds them: the connection's dispatcher (LoadedApk) on the main
-    // thread's handler or the caller's executor, then the local activity manager service. bindIsolatedService and the
-    // forms for another user stay the generated methods.
+    // thread's handler or the caller's executor, then the local activity manager service. An instance name goes to
+    // the service as bindIsolatedService gives it; the forms for a user bind for the app's own user only.
 
     public boolean bindService(Intent service, ServiceConnection conn, int flags) {
-        return bindServiceCommon(service, conn, Integer.toUnsignedLong(flags), mMainThread.getHandler(), null);
+        return bindServiceCommon(service, conn, Integer.toUnsignedLong(flags), null, mMainThread.getHandler(), null,
+                null);
     }
 
     public boolean bindService(Intent service, ServiceConnection conn, BindServiceFlags flags) {
-        return bindServiceCommon(service, conn, flags.getValue(), mMainThread.getHandler(), null);
+        return bindServiceCommon(service, conn, flags.getValue(), null, mMainThread.getHandler(), null, null);
     }
 
     public boolean bindService(Intent service, int flags, Executor executor, ServiceConnection conn) {
-        return bindServiceCommon(service, conn, Integer.toUnsignedLong(flags), null, executor);
+        return bindServiceCommon(service, conn, Integer.toUnsignedLong(flags), null, null, executor, null);
     }
 
     public boolean bindService(Intent service, BindServiceFlags flags, Executor executor, ServiceConnection conn) {
-        return bindServiceCommon(service, conn, flags.getValue(), null, executor);
+        return bindServiceCommon(service, conn, flags.getValue(), null, null, executor, null);
     }
 
-    /** As AOSP's bindServiceCommon: true once bound, false when no service is found. */
-    private boolean bindServiceCommon(Intent service, ServiceConnection conn, long flags, Handler handler,
-            Executor executor) {
+    public boolean bindIsolatedService(Intent service, int flags, String instanceName, Executor executor,
+            ServiceConnection conn) {
+        if (instanceName == null) {
+            throw new NullPointerException("null instanceName");
+        }
+        return bindServiceCommon(service, conn, Integer.toUnsignedLong(flags), instanceName, null, executor, null);
+    }
+
+    public boolean bindIsolatedService(Intent service, BindServiceFlags flags, String instanceName, Executor executor,
+            ServiceConnection conn) {
+        if (instanceName == null) {
+            throw new NullPointerException("null instanceName");
+        }
+        return bindServiceCommon(service, conn, flags.getValue(), instanceName, null, executor, null);
+    }
+
+    public boolean bindServiceAsUser(Intent service, ServiceConnection conn, int flags, UserHandle user) {
+        return bindServiceCommon(service, conn, Integer.toUnsignedLong(flags), null, mMainThread.getHandler(), null,
+                user);
+    }
+
+    public boolean bindServiceAsUser(Intent service, ServiceConnection conn, BindServiceFlags flags, UserHandle user) {
+        return bindServiceCommon(service, conn, flags.getValue(), null, mMainThread.getHandler(), null, user);
+    }
+
+    /**
+     * As AOSP's bindServiceCommon: true once bound, false when no service is found. A user other than the app's own
+     * is refused as ActivityManagerService's handleIncomingUser refuses an app without INTERACT_ACROSS_USERS.
+     */
+    private boolean bindServiceCommon(Intent service, ServiceConnection conn, long flags, String instanceName,
+            Handler handler, Executor executor, UserHandle user) {
         if (conn == null) {
             throw new IllegalArgumentException("connection is null");
         }
         if (handler != null && executor != null) {
             throw new IllegalArgumentException("Handler and Executor both supplied");
+        }
+        int userId = user == null ? UserHandle.myUserId() : user.getIdentifier();
+        if (userId == UserHandle.USER_CURRENT || userId == UserHandle.USER_CURRENT_OR_SELF) {
+            userId = UserHandle.myUserId();
+        }
+        if (userId != UserHandle.myUserId()) {
+            throw new SecurityException("Permission Denial: service from " + getOpPackageName() + " asks to run as user "
+                    + userId + " but is calling from uid " + Process.myUid() + "; this requires "
+                    + android.Manifest.permission.INTERACT_ACROSS_USERS_FULL + " or "
+                    + android.Manifest.permission.INTERACT_ACROSS_USERS);
         }
         IServiceConnection sd = executor != null
                 ? mPackageInfo.getServiceDispatcher(conn, getOuterContext(), executor, flags)
@@ -515,14 +628,27 @@ class ContextImpl {
         try {
             service.prepareToLeaveProcess(this);
             int res = ActivityManager.getService().bindServiceInstance(mMainThread.getApplicationThread(),
-                    getActivityToken(), service, service.resolveTypeIfNeeded(getContentResolver()), sd, flags, null,
-                    getOpPackageName(), UserHandle.myUserId());
+                    getActivityToken(), service, service.resolveTypeIfNeeded(getContentResolver()), sd, flags,
+                    instanceName, getOpPackageName(), userId);
             if (res < 0) {
                 throw new SecurityException("Not allowed to bind to service " + service);
             }
             return res != 0;
         } catch (RemoteException e) {
             throw e.rethrowFromSystemServer();
+        }
+    }
+
+    /**
+     * As the tag's: the connection must be bound; the group and importance order processes for the out-of-memory
+     * killer, which Minato's one process has nothing to order by.
+     */
+    public void updateServiceGroup(ServiceConnection conn, int group, int importance) {
+        if (conn == null) {
+            throw new IllegalArgumentException("connection is null");
+        }
+        if (mPackageInfo.lookupServiceDispatcher(conn, getOuterContext()) == null) {
+            throw new IllegalArgumentException("ServiceConnection not currently bound: " + conn);
         }
     }
 
@@ -994,6 +1120,33 @@ class ContextImpl {
         return (Context) (Object) context;
     }
 
+    /** As the tag's: a window context on this context's display; getDisplay refuses a context without one. */
+    public Context createWindowContext(int type, Bundle options) {
+        return createWindowContextInternal(getDisplay(), type, options);
+    }
+
+    public Context createWindowContext(Display display, int type, Bundle options) {
+        if (display == null) {
+            throw new IllegalArgumentException("Display must not be null");
+        }
+        return createWindowContextInternal(display, type, options);
+    }
+
+    /**
+     * As the tag's createWindowContextInternal: a UI context on the display with a token of its own, which its
+     * WindowManager gives the windows it adds. The window type is checked when a window is added, as the window
+     * manager checks it. Minato has display 0 only, so its Resources are the package's.
+     */
+    private Context createWindowContextInternal(Display display, int type, Bundle options) {
+        ContextImpl context = copy(mFlags);
+        context.mIsActivityContext = false;
+        context.mIsDisplayContext = true;
+        context.mIsWindowContext = true;
+        context.mToken = new Binder();
+        context.mResources = mPackageInfo.getResources();
+        return (Context) (Object) context;
+    }
+
     /**
      * As the tag's: a context associated with the display, which is no UI context; Minato has display 0 only, so its
      * Resources are the package's.
@@ -1005,6 +1158,7 @@ class ContextImpl {
         ContextImpl context = copy(mFlags);
         context.mIsActivityContext = false;
         context.mIsDisplayContext = true;
+        context.mIsWindowContext = false;
         context.mResources = mPackageInfo.getResources();
         return (Context) (Object) context;
     }
@@ -1134,6 +1288,20 @@ class ContextImpl {
 
     public int checkUriPermission(Uri uri, int pid, int uid, int modeFlags) {
         return uriPermission(uri, uid, modeFlags);
+    }
+
+    /**
+     * As ActivityManagerService's: the grants, as checkUriPermission, and the provider's own access, which its app
+     * always has.
+     */
+    public int checkContentUriPermissionFull(Uri uri, int pid, int uid, int modeFlags) {
+        if (uriPermission(uri, uid, modeFlags) == PackageManager.PERMISSION_GRANTED) {
+            return PackageManager.PERMISSION_GRANTED;
+        }
+        android.content.pm.ProviderInfo provider = uri == null || uri.getAuthority() == null ? null
+                : getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+        return provider != null && UserHandle.isSameApp(provider.applicationInfo.uid, uid)
+                ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
 
     public int checkUriPermission(Uri uri, int pid, int uid, int modeFlags, IBinder callerToken) {

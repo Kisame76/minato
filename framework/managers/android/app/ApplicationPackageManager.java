@@ -4,15 +4,20 @@
 // without IPackageManager.
 import android.app.Application;
 import android.content.ComponentName;
+import android.content.IIntentSender;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.IntentSender;
 import android.content.pm.ActivityInfo;
 import android.hardware.LocalCameraService;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.ArchivedActivityInfo;
 import android.content.pm.ChangedPackages;
 import android.content.pm.FeatureInfo;
+import android.content.pm.ArchivedPackageInfo;
 import android.content.pm.InstrumentationInfo;
 import android.content.pm.LocalPackageInstaller;
+import android.content.pm.ModuleInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageItemInfo;
@@ -34,9 +39,11 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.RemoteException;
 import android.os.SystemProperties;
 import android.os.UserHandle;
 import android.util.ArrayMap;
+import android.util.ArraySet;
 import android.util.Log;
 import com.android.externalstorage.ExternalStorageProvider;
 import com.android.internal.minato.install.InstallConfirmActivity;
@@ -52,6 +59,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 class ApplicationPackageManager {
     private final ActivityThread mThread;
@@ -307,15 +315,361 @@ class ApplicationPackageManager {
         return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
     }
 
-    /**
-     * As AOSP's for a property that is not defined, in any package (ADR-0045's storage and app ops step:
-     * Environment's isExternalStorageLegacy asks PROPERTY_NO_APP_DATA_STORAGE): the package reader keeps no property
-     * elements yet, a listed gap, so every one is undefined.
-     */
+    // Properties (<property>), as PackageManagerService answers them from PackageProperty: the app's own, from its
+    // manifest; "android" and the WebView provider's declare none here. Environment's isExternalStorageLegacy asks
+    // PROPERTY_NO_APP_DATA_STORAGE (ADR-0045's storage and app ops step).
+
     public Property getProperty(String propertyName, String packageName) throws NameNotFoundException {
         Objects.requireNonNull(packageName);
         Objects.requireNonNull(propertyName);
-        throw new NameNotFoundException();
+        return property(propertyName, packageName, null);
+    }
+
+    public Property getProperty(String propertyName, ComponentName component) throws NameNotFoundException {
+        Objects.requireNonNull(component);
+        Objects.requireNonNull(propertyName);
+        return property(propertyName, component.getPackageName(), component.getClassName());
+    }
+
+    private Property property(String propertyName, String packageName, String className)
+            throws NameNotFoundException {
+        ManifestPackage pkg = mThread.getManifestPackage();
+        Property property = pkg != null && pkg.packageName.equals(packageName)
+                ? pkg.property(propertyName, className) : null;
+        if (property == null) {
+            throw new NameNotFoundException();
+        }
+        return property;
+    }
+
+    public List<Property> queryApplicationProperty(String propertyName) {
+        return queryProperty(propertyName, 0);
+    }
+
+    public List<Property> queryActivityProperty(String propertyName) {
+        return queryProperty(propertyName, 1);
+    }
+
+    public List<Property> queryReceiverProperty(String propertyName) {
+        return queryProperty(propertyName, 2);
+    }
+
+    public List<Property> queryServiceProperty(String propertyName) {
+        return queryProperty(propertyName, 3);
+    }
+
+    public List<Property> queryProviderProperty(String propertyName) {
+        return queryProperty(propertyName, 4);
+    }
+
+    private List<Property> queryProperty(String propertyName, int kind) {
+        Objects.requireNonNull(propertyName);
+        ManifestPackage pkg = mThread.getManifestPackage();
+        return pkg == null ? Collections.emptyList() : pkg.properties(propertyName, kind);
+    }
+
+    // Answers about one package, as PackageManagerService gives an ordinary app them for the packages it sees here:
+    // its own, "android" and the WebView provider's; any other is unknown. None is stopped, suspended or archived, no
+    // package has an update owner, and Minato has no Mainline modules.
+
+    /** NameNotFoundException(packageName) for a package the app does not see here. */
+    private void known(String packageName) throws NameNotFoundException {
+        getApplicationInfo(packageName, 0);
+    }
+
+    private String ownPackageName() {
+        ManifestPackage pkg = mThread.getManifestPackage();
+        return pkg == null ? null : pkg.packageName;
+    }
+
+    public int getTargetSdkVersion(String packageName) throws NameNotFoundException {
+        return getApplicationInfo(packageName, 0).targetSdkVersion;
+    }
+
+    public boolean canPackageQuery(String sourcePackageName, String targetPackageName) throws NameNotFoundException {
+        Objects.requireNonNull(sourcePackageName);
+        Objects.requireNonNull(targetPackageName);
+        return canPackageQuery(sourcePackageName, new String[] {targetPackageName})[0];
+    }
+
+    /**
+     * As ComputerEngine.canPackageQuery: NameNotFoundException unless the app sees the source and every target, then
+     * whether the source sees each target. A package sees itself and "android", "android" sees every package, and the
+     * app sees the packages it sees here.
+     */
+    public boolean[] canPackageQuery(String sourcePackageName, String[] targetPackageNames)
+            throws NameNotFoundException {
+        Objects.requireNonNull(sourcePackageName);
+        Objects.requireNonNull(targetPackageNames);
+        try {
+            known(sourcePackageName);
+            for (String target : targetPackageNames) {
+                known(target);
+            }
+        } catch (NameNotFoundException e) {
+            throw new NameNotFoundException("Package(s) " + sourcePackageName + " and/or "
+                    + java.util.Arrays.toString(targetPackageNames) + " not found.");
+        }
+        boolean[] results = new boolean[targetPackageNames.length];
+        for (int i = 0; i < results.length; i++) {
+            String target = targetPackageNames[i];
+            results[i] = target.equals(sourcePackageName) || ANDROID.equals(target) || ANDROID.equals(sourcePackageName)
+                    || sourcePackageName.equals(ownPackageName());
+        }
+        return results;
+    }
+
+    public boolean isPackageStopped(String packageName) throws NameNotFoundException {
+        known(packageName);
+        return false;
+    }
+
+    public boolean isPackageSuspended(String packageName) throws NameNotFoundException {
+        known(packageName);
+        return false;
+    }
+
+    public boolean isPackageSuspended() {
+        return false;
+    }
+
+    public Bundle getSuspendedPackageAppExtras() {
+        return null;
+    }
+
+    public ModuleInfo getModuleInfo(String packageName, int flags) throws NameNotFoundException {
+        throw new NameNotFoundException("No module info for package: " + packageName);
+    }
+
+    public List<ModuleInfo> getInstalledModules(int flags) {
+        return new ArrayList<>();
+    }
+
+    /**
+     * As PackageManagerService.getArchivedPackageInternal for an installed package, which no archive here replaces:
+     * its signing, version, target SDK, storage flags and launcher activities; null for an unknown package, and the
+     * IllegalArgumentException for one without a launcher activity.
+     */
+    public ArchivedPackageInfo getArchivedPackage(String packageName) {
+        Objects.requireNonNull(packageName);
+        PackageInfo info;
+        try {
+            info = getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES);
+        } catch (NameNotFoundException e) {
+            return null;
+        }
+        List<ArchivedActivityInfo> activities = new ArrayList<>();
+        Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName);
+        for (ResolveInfo resolved : queryIntentActivities(main, 0)) {
+            ActivityInfo activity = resolved.activityInfo;
+            ArchivedActivityInfo archived = new ArchivedActivityInfo(resolved.loadLabel(this),
+                    new ComponentName(activity.packageName, activity.name));
+            if (activity.getIconResource() != 0) {
+                archived.setIcon(resolved.loadIcon(this));
+            }
+            activities.add(archived);
+        }
+        if (activities.isEmpty() || info.signingInfo == null) {
+            throw new IllegalArgumentException("Package does not have a main activity");
+        }
+        ApplicationInfo app = info.applicationInfo;
+        long versionCode = info.getLongVersionCode();
+        return new ArchivedPackageInfo(packageName, info.signingInfo, activities)
+                .setVersionCodeMajor((int) (versionCode >> 32))
+                .setVersionCode((int) versionCode)
+                .setTargetSdkVersion(app.targetSdkVersion)
+                .setDefaultToDeviceProtectedStorage(String.valueOf(app.isDefaultToDeviceProtectedStorage()))
+                .setRequestLegacyExternalStorage(String.valueOf(app.hasRequestedLegacyExternalStorage()))
+                .setUserDataFragile(String.valueOf(app.hasFragileUserData()));
+    }
+
+    /** As PackageArchiver.isAppArchivable for an app without an installer that archives: false. */
+    public boolean isAppArchivable(String packageName) throws NameNotFoundException {
+        Objects.requireNonNull(packageName);
+        known(packageName);
+        return false;
+    }
+
+    /**
+     * As the tag's, whose synthetic app details activity no package disables here: true for a package the app sees,
+     * else the IllegalArgumentException of getComponentEnabledSetting for an unknown component.
+     */
+    public boolean getSyntheticAppDetailsActivityEnabled(String packageName) {
+        try {
+            known(packageName);
+        } catch (NameNotFoundException e) {
+            throw new IllegalArgumentException("Unknown component: "
+                    + new ComponentName(packageName, PackageManager.APP_DETAILS_ACTIVITY_CLASS_NAME));
+        }
+        return true;
+    }
+
+    /** As PackageManagerService's: nothing for a package without an update owner, every one here. */
+    public void relinquishUpdateOwnership(String targetPackage) {
+        Objects.requireNonNull(targetPackage);
+        try {
+            known(targetPackage);
+        } catch (NameNotFoundException e) {
+            throw new IllegalArgumentException("Unknown package: " + targetPackage);
+        }
+    }
+
+    /**
+     * As ResolveIntentHelper.getLaunchIntentSenderForPackage: an immutable activity sender, from the app, for the
+     * package's INFO or launcher activity; a package without one gets a sender whose intent names no component.
+     */
+    public IntentSender getLaunchIntentSenderForPackage(String packageName) {
+        Objects.requireNonNull(packageName);
+        Intent intentToResolve = new Intent(Intent.ACTION_MAIN);
+        intentToResolve.addCategory(Intent.CATEGORY_INFO);
+        intentToResolve.setPackage(packageName);
+        List<ResolveInfo> ris = queryIntentActivities(intentToResolve, 0);
+        if (ris == null || ris.size() <= 0) {
+            intentToResolve.removeCategory(Intent.CATEGORY_INFO);
+            intentToResolve.addCategory(Intent.CATEGORY_LAUNCHER);
+            intentToResolve.setPackage(packageName);
+            ris = queryIntentActivities(intentToResolve, 0);
+        }
+        Intent intent = new Intent(intentToResolve);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (ris != null && !ris.isEmpty()) {
+            intent.setPackage(null);
+            intent.setClassName(ris.get(0).activityInfo.packageName, ris.get(0).activityInfo.name);
+        }
+        try {
+            IIntentSender target = ActivityManager.getService().getIntentSenderWithFeature(
+                    ActivityManager.INTENT_SENDER_ACTIVITY, ownPackageName(), null, null, null, 1,
+                    new Intent[] {intent}, null, PendingIntent.FLAG_IMMUTABLE, null, UserHandle.myUserId());
+            return new IntentSender(target);
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
+    }
+
+    /** As PackageManagerService.getMimeGroup for the app's own package. */
+    public Set<String> getMimeGroup(String mimeGroup) {
+        ManifestPackage pkg = mThread.getManifestPackage();
+        Set<String> types = pkg == null ? null : pkg.mimeGroup(mimeGroup);
+        if (types == null) {
+            throw new IllegalArgumentException("Unknown MIME group " + mimeGroup + " for package " + ownPackageName());
+        }
+        return new ArraySet<>(types);
+    }
+
+    /**
+     * As PackageManagerService.setMimeGroup for the app's own package: each type at most 255 characters, a group its
+     * filters name, at most 500 types; its filters then match the types. Kept for the process, as component states.
+     */
+    public void setMimeGroup(String mimeGroup, Set<String> mimeTypes) {
+        Set<String> types = mimeTypes == null ? Collections.emptySet() : mimeTypes;
+        for (String type : types) {
+            if (type.length() > 255) {
+                throw new IllegalArgumentException("MIME type length exceeds 255 characters");
+            }
+        }
+        ManifestPackage pkg = mThread.getManifestPackage();
+        Set<String> existing = pkg == null ? null : pkg.mimeGroup(mimeGroup);
+        if (existing == null) {
+            throw new IllegalArgumentException("Unknown MIME group " + mimeGroup + " for package " + ownPackageName());
+        }
+        if (existing.size() == types.size() && existing.containsAll(types)) {
+            return;
+        }
+        if (types.size() > 500) {
+            throw new IllegalStateException("Max limit on MIME types for MIME group " + mimeGroup
+                    + " exceeded for package " + ownPackageName());
+        }
+        pkg.setMimeGroup(mimeGroup, types);
+    }
+
+    /**
+     * As AOSP's (getAndroidManifestParser): the APK's AndroidManifest.xml through ApkAssets, which is closed once the
+     * parser is open, as AOSP closes it.
+     */
+    public <T> T parseAndroidManifest(File apkFile, java.util.function.Function<XmlResourceParser, T> parserFunction)
+            throws java.io.IOException {
+        Objects.requireNonNull(apkFile, "apkFile cannot be null");
+        Objects.requireNonNull(parserFunction, "parserFunction cannot be null");
+        XmlResourceParser parser;
+        android.content.res.ApkAssets apkAssets = null;
+        try {
+            apkAssets = android.content.res.ApkAssets.loadFromPath(apkFile.getAbsolutePath());
+            parser = apkAssets.openXml("AndroidManifest.xml");
+        } catch (java.io.IOException e) {
+            Log.w("ApplicationPackageManager", "Failed to get the android manifest parser", e);
+            throw e;
+        } finally {
+            if (apkAssets != null) {
+                try {
+                    apkAssets.close();
+                } catch (Throwable ignored) {
+                    Log.w("ApplicationPackageManager", "Failed to close apkAssets", ignored);
+                }
+            }
+        }
+        try (XmlResourceParser xmlResourceParser = parser) {
+            return parserFunction.apply(xmlResourceParser);
+        }
+    }
+
+    /**
+     * As ApkChecksums for the app's own APKs: the whole-file digests asked for (MD5, SHA-1, SHA-256, SHA-512), on a
+     * thread of their own, as the binder thread delivers them. The Merkle-tree digests are not made here; another
+     * package's APKs are not readable, so its list is empty.
+     */
+    public void requestChecksums(String packageName, boolean includeSplits, int required,
+            List<java.security.cert.Certificate> trustedInstallers, OnChecksumsReadyListener onChecksumsReadyListener)
+            throws java.security.cert.CertificateEncodingException, NameNotFoundException {
+        Objects.requireNonNull(packageName);
+        Objects.requireNonNull(onChecksumsReadyListener);
+        Objects.requireNonNull(trustedInstallers);
+        if (trustedInstallers != TRUST_ALL && trustedInstallers != TRUST_NONE && trustedInstallers.isEmpty()) {
+            throw new IllegalArgumentException("trustedInstallers has to be one of TRUST_ALL/TRUST_NONE or a non-empty "
+                    + "list of certificates.");
+        }
+        ApplicationInfo info = getApplicationInfo(packageName, 0);
+        List<String> splits = new ArrayList<>();
+        List<String> files = new ArrayList<>();
+        if (packageName.equals(ownPackageName())) {
+            splits.add(null);
+            files.add(info.sourceDir);
+            if (includeSplits && info.splitNames != null && info.splitSourceDirs != null) {
+                for (int i = 0; i < info.splitNames.length; i++) {
+                    splits.add(info.splitNames[i]);
+                    files.add(info.splitSourceDirs[i]);
+                }
+            }
+        }
+        new Thread(() -> onChecksumsReadyListener.onChecksumsReady(checksums(splits, files, required)),
+                "Checksums").start();
+    }
+
+    private static final int[] WHOLE_TYPES = {android.content.pm.Checksum.TYPE_WHOLE_MD5,
+            android.content.pm.Checksum.TYPE_WHOLE_SHA1, android.content.pm.Checksum.TYPE_WHOLE_SHA256,
+            android.content.pm.Checksum.TYPE_WHOLE_SHA512};
+    private static final String[] WHOLE_ALGORITHMS = {"MD5", "SHA-1", "SHA-256", "SHA-512"};
+
+    private static List<android.content.pm.ApkChecksum> checksums(List<String> splits, List<String> files,
+            int required) {
+        List<android.content.pm.ApkChecksum> result = new ArrayList<>();
+        for (int f = 0; f < files.size(); f++) {
+            for (int i = 0; i < WHOLE_TYPES.length; i++) {
+                if ((required & WHOLE_TYPES[i]) == 0) {
+                    continue;
+                }
+                try (java.io.InputStream in = new java.io.FileInputStream(files.get(f))) {
+                    java.security.MessageDigest digest = java.security.MessageDigest.getInstance(WHOLE_ALGORITHMS[i]);
+                    byte[] buffer = new byte[64 * 1024];
+                    for (int n; (n = in.read(buffer)) > 0; ) {
+                        digest.update(buffer, 0, n);
+                    }
+                    result.add(new android.content.pm.ApkChecksum(splits.get(f), WHOLE_TYPES[i], digest.digest()));
+                } catch (java.io.IOException | java.security.NoSuchAlgorithmException e) {
+                    Log.w("ApplicationPackageManager", "Checksum of " + files.get(f) + " failed: " + e);
+                }
+            }
+        }
+        return result;
     }
 
     public ActivityInfo getActivityInfo(ComponentName className, int flags) throws NameNotFoundException {
@@ -787,6 +1141,63 @@ class ApplicationPackageManager {
                 sComponentStates.remove(componentName);
             } else {
                 sComponentStates.put(componentName, newState);
+            }
+        }
+    }
+
+    /**
+     * As PackageManagerService.setEnabledSettings: states and duplicates checked, every component checked, then each
+     * set; a package's own setting goes to setApplicationEnabledSetting.
+     */
+    public void setComponentEnabledSettings(List<ComponentEnabledSetting> settings) {
+        for (ComponentEnabledSetting setting : settings) {
+            int state = setting.getEnabledState();
+            if (state < PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                    || state > PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
+                throw new IllegalArgumentException("Invalid new component state: " + state);
+            }
+        }
+        if (settings.size() > 1) {
+            ArraySet<String> packages = new ArraySet<>();
+            ArraySet<ComponentName> components = new ArraySet<>();
+            ArrayMap<String, Integer> flags = new ArrayMap<>();
+            for (ComponentEnabledSetting setting : settings) {
+                String packageName = setting.getPackageName();
+                if (setting.isComponent()) {
+                    ComponentName name = setting.getComponentName();
+                    if (!components.add(name)) {
+                        throw new IllegalArgumentException("The component " + name + " is duplicated");
+                    }
+                    Integer first = flags.get(packageName);
+                    if (first == null) {
+                        flags.put(packageName, setting.getEnabledFlags());
+                    } else if ((first & PackageManager.DONT_KILL_APP)
+                            != (setting.getEnabledFlags() & PackageManager.DONT_KILL_APP)) {
+                        throw new IllegalArgumentException(
+                                "A conflict of the DONT_KILL_APP flag between components in the package " + packageName);
+                    }
+                } else if (!packages.add(packageName)) {
+                    throw new IllegalArgumentException("The package " + packageName + " is duplicated");
+                }
+            }
+        }
+        for (ComponentEnabledSetting setting : settings) {
+            if (setting.isComponent()) {
+                ComponentName name = setting.getComponentName();
+                checkOwnComponent(name);
+                if (!hasComponent(name)) {
+                    throw new IllegalArgumentException("Component class " + name.getClassName()
+                            + " does not exist in " + name.getPackageName());
+                }
+            }
+        }
+        for (ComponentEnabledSetting setting : settings) {
+            if (setting.isComponent()) {
+                setComponentEnabledSetting(setting.getComponentName(), setting.getEnabledState(),
+                        setting.getEnabledFlags());
+            } else {
+                setApplicationEnabledSetting(setting.getPackageName(), setting.getEnabledState(),
+                        setting.getEnabledFlags());
             }
         }
     }

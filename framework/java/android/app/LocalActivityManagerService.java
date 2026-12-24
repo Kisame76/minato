@@ -6,8 +6,9 @@
  * filter is a protected broadcast of framework-res's manifest, else SecurityException, as the compat change
  * DYNAMIC_RECEIVER_EXPLICIT_EXPORT_REQUIRED (@EnabledSince UPSIDE_DOWN_CAKE) has it. Registration answers the first
  * sticky broadcast the filter matches, and a receiver gets each of them at once, as its initial sticky broadcast;
- * a null receiver only looks them up. The sticky broadcasts are the system's: the battery's ACTION_BATTERY_CHANGED
- * (LocalBatteryService), kept as the last of its kind, as ActivityManagerService keeps one per filterEquals. A
+ * a null receiver only looks them up. The sticky broadcasts are the system's, the battery's ACTION_BATTERY_CHANGED
+ * (LocalBatteryService), and the app's (with BROADCAST_STICKY), each kept as the last of its kind, as
+ * ActivityManagerService keeps one per filterEquals. A
  * broadcast reaches the registered filters that match it, by
  * priority and then in registration order, each receiver with its own copy of the intent and of the result: an
  * unordered one at once and assumed delivered, as Android 14's queue does for registered receivers; an ordered one
@@ -16,8 +17,8 @@
  * matched. Broadcasts reach the process one after the other, as Android's per-process queue delivers them: one waits
  * while an ordered one before it waits for a receiver. The one app is sender and receiver alike, so exported or not,
  * every filter matches it, and permissions are the app's own. PendingIntents (step d3) are LocalPendingIntents'. Not
- * yet written, each answered as the generated methods are, with a line once and Android's default: the app's own
- * sticky broadcasts, broadcast options and app ops, manifest receivers (ADR-0045 decision 5), a PendingIntent's intent,
+ * yet written, each answered as the generated methods are, with a line once and Android's default: broadcast options
+ * and app ops, manifest receivers (ADR-0045 decision 5), a PendingIntent's intent,
  * tag
  * and target, StrictMode's dropbox, instrumentation and locus contexts that framework.jar also asks the activity
  * manager about. Started and bound services (steps SV2 and SV3) are LocalActiveServices'.
@@ -72,7 +73,7 @@ public final class LocalActivityManagerService extends IActivityManager.Stub {
     private final ArrayList<BroadcastFilter> mFilters = new ArrayList<>();
     /** The broadcasts for the process, the first delivering. */
     private final ArrayDeque<Broadcast> mQueue = new ArrayDeque<>();
-    /** The system's sticky broadcasts, one per filterEquals; under mLock. */
+    /** The sticky broadcasts, the system's and the app's, one per filterEquals; under mLock. */
     private final ArrayList<Intent> mStickies = new ArrayList<>();
 
     /** A registered receiver and its filters, as ActivityManagerService's ReceiverList. */
@@ -256,6 +257,23 @@ public final class LocalActivityManagerService extends IActivityManager.Stub {
      * unregisterReceiverTraced finishes through. The delivery already posted to it acknowledges itself: LoadedApk's Args
      * finds its dispatcher forgotten, InnerReceiver its dispatcher collected.
      */
+    /** As ActivityManagerService's: with BROADCAST_STICKY, the kept broadcast that filterEquals the intent goes. */
+    @Override
+    public void unbroadcastIntent(IApplicationThread caller, Intent intent, int userId) {
+        if (intent != null && intent.hasFileDescriptors()) {
+            throw new IllegalArgumentException("File descriptors passed in Intent");
+        }
+        if (!held(android.Manifest.permission.BROADCAST_STICKY)) {
+            String msg = "Permission Denial: unbroadcastIntent() from pid=" + Process.myPid() + ", uid="
+                    + Process.myUid() + " requires " + android.Manifest.permission.BROADCAST_STICKY;
+            Slog.w(TAG, msg);
+            throw new SecurityException(msg);
+        }
+        synchronized (mLock) {
+            mStickies.removeIf(intent::filterEquals);
+        }
+    }
+
     @Override
     public void unregisterReceiver(IIntentReceiver receiver) {
         synchronized (mLock) {
@@ -271,11 +289,29 @@ public final class LocalActivityManagerService extends IActivityManager.Stub {
             String resolvedType, IIntentReceiver resultTo, int resultCode, String resultData, Bundle map,
             String[] requiredPermissions, String[] excludePermissions, String[] excludePackages, int appOp,
             Bundle options, boolean serialized, boolean sticky, int userId) {
-        if (sticky) {
-            Unwritten.log("android.app.IActivityManager.broadcastIntentWithFeature for a sticky broadcast",
-                    "an unsticky broadcast");
-        }
         Intent sent = new Intent(intent);
+        if (sticky) {
+            // As broadcastIntentLocked: the permission first, then no receiver permission and no component.
+            if (!held(android.Manifest.permission.BROADCAST_STICKY)) {
+                String msg = "Permission Denial: broadcastIntent() requesting a sticky broadcast from pid="
+                        + Process.myPid() + ", uid=" + Process.myUid() + " requires "
+                        + android.Manifest.permission.BROADCAST_STICKY;
+                Slog.w(TAG, msg);
+                throw new SecurityException(msg);
+            }
+            if (requiredPermissions != null && requiredPermissions.length > 0) {
+                Slog.w(TAG, "Can't broadcast sticky intent " + intent + " and enforce permissions "
+                        + java.util.Arrays.toString(requiredPermissions));
+                return ActivityManager.BROADCAST_STICKY_CANT_HAVE_PERMISSION;
+            }
+            if (intent.getComponent() != null) {
+                throw new SecurityException("Sticky broadcasts can't target a specific component");
+            }
+            synchronized (mLock) {
+                mStickies.removeIf(sent::filterEquals);
+                mStickies.add(new Intent(sent));
+            }
+        }
         List<BroadcastFilter> receivers = new ArrayList<>();
         synchronized (mLock) {
             // Registered receivers get no explicit broadcast, and one for another package reaches none of the app's.
