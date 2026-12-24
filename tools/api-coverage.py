@@ -30,7 +30,8 @@ The pure-Java types go into batches of up to --batch types (60), whole packages 
 types the most missing types of other packages use. Within a package a type comes after the ones it uses. A type that
 another step takes (fixtures/corpus/api-taken.txt: a package, which is its own types only, or a type, then a tab and the
 step) goes into no batch; the table lists it with its step. The APIs that Android 15 builds apart from the core one,
-each a library of its own (--module-api <name>=<current.txt>: the connectivity modules', Wi-Fi's and location's), are
+each a library of its own (--module-api <name>=<current.txt>: the connectivity modules', Wi-Fi's, location's,
+Bluetooth's, NFC's, AppSearch's and Health Connect's), are
 counted apart, by package: which of their top-level types framework.jar has, and which another step takes. Their
 sources lie in other projects, so no batch takes them. Writes the table and the JSON
 for the batches (build/api-coverage.json). It reads framework.jar's classes in build/framework/classes, so
@@ -81,6 +82,10 @@ AIDL_NAME = re.compile(r"^I[A-Z][a-z]\w*$")
 MODULE_APIS = [("connectivity", "connectivity_api/framework/api/current.txt"),
                ("connectivity_t", "connectivity_t_api/framework-t/api/current.txt"),
                ("location", "location_api/location/api/current.txt"), ("wifi", "wifi_api/framework/api/current.txt")]
+# The module APIs that are counted only: tools/build-framework.sh makes no compile-only stubs of them.
+COUNTED_MODULE_APIS = [("bluetooth", "bluetooth_api/framework/api/current.txt"), ("nfc", "nfc_api/nfc/api/current.txt"),
+                       ("appsearch", "appsearch_api/framework/api/current.txt"),
+                       ("healthfitness", "healthfitness_api/framework/api/current.txt")]
 
 
 def read_api(path):
@@ -380,7 +385,7 @@ def main():
         stub_apis = [path for path in stub_apis if os.path.exists(path)]
     if not modules:
         sources = os.path.join(REPO, "build", "sources")
-        modules = [(name, os.path.join(sources, *path.split("/"))) for name, path in MODULE_APIS]
+        modules = [(name, os.path.join(sources, *path.split("/"))) for name, path in MODULE_APIS + COUNTED_MODULE_APIS]
         modules = [(name, path) for name, path in modules if os.path.exists(path)]
     if not known:
         framework = os.path.dirname(os.path.abspath(options["--classes"]))

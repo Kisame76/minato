@@ -325,7 +325,10 @@ which counts the rest as "unexplained missing"): `telephony` (calls, SMS, SIM, S
 `system-service` (base classes an app implements for the system to bind: accessibility, input methods, dreams,
 wallpapers, notification listeners), `device-admin`, `print-hardware`, `wifi-hardware` (Wi-Fi Aware, ranging,
 Passpoint, Wi-Fi Direct discovery), `chromium-stack` (`HttpEngine`, `UrlRequest` and `BidirectionalStream`, which run
-over Chromium's network stack), `carrier-network` (VCN), `gnss-raw`, `secure-hardware` (trusted UI, the secure
-element, identity credentials), `tv-platform`, `test-only` (UiAutomation), `usb-host` (MTP over USB), `vpn-role` (a
-VPN app's profile), `window-host` (`SurfaceControlViewHost`, views that another process draws) and `apache-http` (the
-legacy HTTP client). Every other missing type is a task, not a limit.
+over Chromium's network stack, and their options, callbacks and exceptions), `carrier-network` (VCN), `gnss-raw`,
+`secure-hardware` (trusted UI, the secure element, identity credentials), `tv-platform`, `test-only` (UiAutomation),
+`usb-host` (MTP over USB), `vpn-role` (a VPN app's profile), `window-host` (`SurfaceControlViewHost`, views that
+another process draws), `midi-hardware` (MIDI device ports), `bluetooth-off` (profiles, codecs and advertising sets of
+an adapter that is on), `nfc-hardware` (tags, card emulation) and `apache-http` (the legacy HTTP client). Every other
+missing type is a task, not a limit; the counted APIs include Bluetooth's, NFC's, AppSearch's and Health Connect's
+modules.

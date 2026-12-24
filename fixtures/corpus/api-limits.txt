@@ -3,10 +3,13 @@
 # The reasons are repeated in docs/COMPATIBILITY.md, "Limits that stay".
 
 # reason apache-http: the legacy Apache HTTP client's classes, removed from Android's API in 6.0: not a goal
+# reason bluetooth-off: no Bluetooth feature, an adapter that is off: no profile, codec or advertising set reaches an app
 # reason chromium-stack: HttpEngine, UrlRequest and BidirectionalStream run over Chromium's network stack: not carried
 # reason carrier-network: the virtual carrier network (VCN): a carrier- and system-only API
 # reason device-admin: device administration, enterprise and recovery: only a device owner or the system uses it
 # reason gnss-raw: raw GNSS measurements and location setting injection: iOS gives apps no raw satellite data
+# reason midi-hardware: MIDI device ports: Minato reports no MIDI (android.software.midi), so no device opens
+# reason nfc-hardware: no NFC feature: no tag, tag technology, card emulation or NFC antenna reaches an app
 # reason print-hardware: the print framework's services and jobs: iOS prints through AirPrint, not through these classes
 # reason secure-hardware: trusted UI, the secure element (OMAPI) and identity credentials: hardware iOS gives no app
 # reason system-service: a base class an app implements for the Android system to bind (accessibility, IME, dream, ...)
@@ -57,6 +60,7 @@ android.se.omapi.SEService service secure-hardware
 android.se.omapi.Session service secure-hardware
 android.security.ConfirmationPrompt module secure-hardware
 android.security.identity.IdentityCredentialStore module secure-hardware
+android.security.keystore.SecureKeyImportUnavailableException module secure-hardware
 android.accessibilityservice.AccessibilityButtonController service system-service
 android.accessibilityservice.AccessibilityService service system-service
 android.accessibilityservice.BrailleDisplayController service system-service
@@ -68,6 +72,7 @@ android.companion.CompanionDeviceService service system-service
 android.content.AbstractThreadedSyncAdapter service system-service
 android.content.SyncContext service system-service
 android.inputmethodservice.AbstractInputMethodService module system-service
+android.inputmethodservice.ExtractEditText pure Java system-service
 android.inputmethodservice.InputMethodService module system-service
 android.media.MediaRoute2ProviderService service system-service
 android.media.midi.MidiDeviceService service system-service
@@ -91,9 +96,13 @@ android.service.wallpaper.WallpaperService module system-service
 android.speech.RecognitionService module system-service
 android.speech.tts.TextToSpeechService service system-service
 android.view.inputmethod.InlineSuggestion service system-service
+android.view.inputmethod.InlineSuggestionInfo pure Java system-service
+android.view.inputmethod.InlineSuggestionsRequest pure Java system-service
+android.view.inputmethod.InlineSuggestionsResponse pure Java system-service
 android.view.inputmethod.InputMethod module system-service
 android.view.inputmethod.InputMethodSession service system-service
 android.widget.RemoteViewsService service system-service
+android.widget.inline.InlineContentView pure Java system-service
 android.net.rtp.AudioCodec not fetched telephony
 android.net.rtp.AudioGroup not fetched telephony
 android.net.rtp.AudioStream not fetched telephony
@@ -111,10 +120,13 @@ android.service.carrier.CarrierMessagingService service telephony
 android.service.carrier.CarrierService module telephony
 android.telecom.Call service telephony
 android.telecom.CallControl service telephony
+android.telecom.CallControlCallback pure Java telephony
 android.telecom.CallEventCallback service telephony
 android.telecom.CallRedirectionService service telephony
 android.telecom.CallScreeningService service telephony
+android.telecom.Conference pure Java telephony
 android.telecom.Connection service telephony
+android.telecom.ConnectionRequest pure Java telephony
 android.telecom.ConnectionService module telephony
 android.telecom.DisconnectCause module telephony
 android.telecom.InCallService service telephony
@@ -153,8 +165,20 @@ android.media.tv.interactive.TvInteractiveAppView service tv-platform
 android.mtp.MtpDevice native usb-host
 android.net.Ikev2VpnProfile module vpn-role
 android.net.http.BidirectionalStream module chromium-stack
+android.net.http.CallbackException module api chromium-stack
+android.net.http.ConnectionMigrationOptions module api chromium-stack
+android.net.http.DnsOptions module api chromium-stack
+android.net.http.HeaderBlock module api chromium-stack
 android.net.http.HttpEngine module chromium-stack
+android.net.http.HttpException module api chromium-stack
+android.net.http.InlineExecutionProhibitedException module api chromium-stack
+android.net.http.NetworkException module api chromium-stack
+android.net.http.QuicException module api chromium-stack
+android.net.http.QuicOptions module api chromium-stack
+android.net.http.UploadDataProvider module api chromium-stack
+android.net.http.UploadDataSink module api chromium-stack
 android.net.http.UrlRequest module chromium-stack
+android.net.http.UrlResponseInfo module api chromium-stack
 android.net.wifi.EasyConnectStatusCallback module api wifi-hardware
 android.net.wifi.MloLink module api wifi-hardware
 android.net.wifi.WifiAvailableChannel module api wifi-hardware
@@ -195,3 +219,53 @@ android.net.wifi.rtt.ResponderConfig module api wifi-hardware
 android.net.wifi.rtt.ResponderLocation module api wifi-hardware
 android.net.wifi.rtt.WifiRttManager module api wifi-hardware
 android.view.SurfaceControlViewHost module window-host
+android.media.midi.MidiInputPort service midi-hardware
+android.media.midi.MidiOutputPort service midi-hardware
+android.bluetooth.BluetoothA2dp module api bluetooth-off
+android.bluetooth.BluetoothAssignedNumbers module api bluetooth-off
+android.bluetooth.BluetoothCodecConfig module api bluetooth-off
+android.bluetooth.BluetoothCodecStatus module api bluetooth-off
+android.bluetooth.BluetoothCodecType module api bluetooth-off
+android.bluetooth.BluetoothCsipSetCoordinator module api bluetooth-off
+android.bluetooth.BluetoothHeadset module api bluetooth-off
+android.bluetooth.BluetoothHealth module api bluetooth-off
+android.bluetooth.BluetoothHealthAppConfiguration module api bluetooth-off
+android.bluetooth.BluetoothHealthCallback module api bluetooth-off
+android.bluetooth.BluetoothHearingAid module api bluetooth-off
+android.bluetooth.BluetoothHidDevice module api bluetooth-off
+android.bluetooth.BluetoothHidDeviceAppQosSettings module api bluetooth-off
+android.bluetooth.BluetoothHidDeviceAppSdpSettings module api bluetooth-off
+android.bluetooth.BluetoothLeAudio module api bluetooth-off
+android.bluetooth.BluetoothLeAudioCodecConfig module api bluetooth-off
+android.bluetooth.BluetoothLeAudioCodecStatus module api bluetooth-off
+android.bluetooth.BluetoothSocketException module api bluetooth-off
+android.bluetooth.BluetoothStatusCodes module api bluetooth-off
+android.bluetooth.le.AdvertisingSet module api bluetooth-off
+android.bluetooth.le.AdvertisingSetCallback module api bluetooth-off
+android.bluetooth.le.AdvertisingSetParameters module api bluetooth-off
+android.bluetooth.le.PeriodicAdvertisingParameters module api bluetooth-off
+android.bluetooth.le.TransportBlock module api bluetooth-off
+android.bluetooth.le.TransportDiscoveryData module api bluetooth-off
+android.nfc.AvailableNfcAntenna module api nfc-hardware
+android.nfc.NfcAntennaInfo module api nfc-hardware
+android.nfc.NfcEvent module api nfc-hardware
+android.nfc.Tag module api nfc-hardware
+android.nfc.TagLostException module api nfc-hardware
+android.nfc.WlcListenerDeviceInfo module api nfc-hardware
+android.nfc.cardemulation.CardEmulation module api nfc-hardware
+android.nfc.cardemulation.HostApduService module api nfc-hardware
+android.nfc.cardemulation.HostNfcFService module api nfc-hardware
+android.nfc.cardemulation.NfcFCardEmulation module api nfc-hardware
+android.nfc.cardemulation.OffHostApduService module api nfc-hardware
+android.nfc.cardemulation.PollingFrame module api nfc-hardware
+android.nfc.tech.IsoDep module api nfc-hardware
+android.nfc.tech.MifareClassic module api nfc-hardware
+android.nfc.tech.MifareUltralight module api nfc-hardware
+android.nfc.tech.Ndef module api nfc-hardware
+android.nfc.tech.NdefFormatable module api nfc-hardware
+android.nfc.tech.NfcA module api nfc-hardware
+android.nfc.tech.NfcB module api nfc-hardware
+android.nfc.tech.NfcBarcode module api nfc-hardware
+android.nfc.tech.NfcF module api nfc-hardware
+android.nfc.tech.NfcV module api nfc-hardware
+android.nfc.tech.TagTechnology module api nfc-hardware
