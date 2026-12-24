@@ -96,7 +96,11 @@ public class LocationApplication extends Application {
                 Location last = mManager.getLastKnownLocation(provider);
                 log("last known " + provider + ": " + (last == null ? "none" : "a location"));
                 if (last != null) {
-                    device("last known " + provider + ": " + last);
+                    // Never the position itself: on a real device it is the user's.
+                    device("last known " + provider + ": accuracy " + (last.hasAccuracy()
+                            ? (last.getAccuracy() <= 50 ? "<=50" : last.getAccuracy() <= 500 ? "<=500" : ">500") + " m"
+                            : "none") + ", age " + ((android.os.SystemClock.elapsedRealtimeNanos()
+                            - last.getElapsedRealtimeNanos()) / 1_000_000_000L <= 60 ? "<=60" : ">60") + " s");
                 }
             } catch (RuntimeException e) {
                 log("last known " + provider + ": " + problem(e));

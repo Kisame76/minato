@@ -88,7 +88,9 @@ public class SettingsApplication extends Application {
         Log.i(TAG, "secure: android_id 16 hex digits " + (id != null && id.matches("[0-9a-f]{16}"))
                 + ", the same again " + (id != null && id.equals(Settings.Secure.getString(resolver,
                 Settings.Secure.ANDROID_ID))));
-        Log.i(DEVICE_TAG, "android_id " + id);
+        // Never the id itself, which on a real device names the install: only whether it is the one
+        // tools/settings-check.sh hands the host (--android-id).
+        Log.i(DEVICE_TAG, "android_id is the check's " + "0123456789abcdef".equals(id));
     }
 
     private void refusedReads(ContentResolver resolver) {

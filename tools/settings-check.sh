@@ -6,7 +6,7 @@
 # (fixtures/expected/settings-test.logcat, from tools/android-reference.sh --app settings-test): the app's
 # ContentResolver, ViewConfiguration's four settings, values apps read, refused reads and writes, the provider's
 # queries, a content observer and text to speech without an engine. The app starts with ActivityThread's
-# --android-id, as the host gives it, and its device line must show that value.
+# --android-id, as the host gives it, and its device line must say it is that value (never the value itself).
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/settings-check.sh
 set -euo pipefail
@@ -33,7 +33,7 @@ out=$(python3 framework/tests/java_app_run.py --android-id "$ANDROID_ID" setting
   build/framework-res/framework-res build/settings-test/settings-test.apk fixtures/expected/settings-test.logcat) || {
   echo "$out"; exit 1; }
 echo "$out"
-if [[ "$out" != *skipped:* && "$out" != *"device: I/settings-test-device: android_id $ANDROID_ID"* ]]; then
+if [[ "$out" != *skipped:* && "$out" != *"device: I/settings-test-device: android_id is the check's true"* ]]; then
   echo "FAIL: android_id is not --android-id's $ANDROID_ID"
   exit 1
 fi
