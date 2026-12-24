@@ -1,0 +1,18 @@
+I/media-codec-reset-test: error: a wrong packet: java.lang.IllegalStateException
+I/media-codec-reset-test: error: stop: java.lang.IllegalStateException, flush: java.lang.IllegalStateException
+I/media-codec-reset-test: error: reset: fine, the same name true
+I/media-codec-reset-test: error: start without configure: java.lang.IllegalStateException
+I/media-codec-reset-test: error: a second reset: fine
+I/media-codec-reset-test: error: used again: 9600 bytes, then the end
+I/media-codec-reset-test: error: stop: fine
+I/media-codec-reset-test: states: made: fine, used again: 9600 bytes, then the end
+I/media-codec-reset-test: states: at its end: fine, used again: 9600 bytes, then the end
+I/media-codec-reset-test: states: stopped: fine, used again: 9600 bytes, then the end
+I/media-codec-reset-test: states: configured: fine, used again: 9600 bytes, then the end
+I/media-codec-reset-test: states: with an input buffer out: true, fine, queued then: java.lang.IllegalStateException, used again: 9600 bytes, then the end
+I/media-codec-reset-test: callback: an input buffer: true, dequeueInputBuffer: java.lang.IllegalStateException
+I/media-codec-reset-test: callback: reset: fine, used again without one: 9600 bytes, then the end
+I/media-codec-reset-test: encoder: reset: fine
+I/media-codec-reset-test: encoder: used again: to the end
+I/media-codec-reset-test: released: reset: java.lang.IllegalStateException
+I/media-codec-reset-test: done

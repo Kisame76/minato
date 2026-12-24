@@ -11,6 +11,8 @@
 // - getImage gives a MediaCodec.MediaImage of an output buffer's NV12 frame through its MediaImage2 description (three
 //   planes, Cb and Cr interleaved: column increment 2), as the tag's getImage does for YUV buffers; an input image is
 //   null (the decoders' input is a byte stream).
+// - A call holds the codec while it runs, as the tag's: a release on another thread ends a waiting dequeue with
+//   IllegalStateException and leaves the codec's memory to the last call [verified: media-codec-flush-test].
 // - setCallback: the core's asynchronous mode, its thread's calls posted to Java with postEventFromNative
 //   (EVENT_CALLBACK and CB_*), as the tag's AMessage handler posts them.
 // - OnFrameRenderedListener (ADR-0060 e2c3): the core's frame rendered callback, each frame posted as
@@ -39,6 +41,7 @@
 #include <nativehelper/JNIHelp.h>
 #include <string.h>
 
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -84,6 +87,8 @@ struct Private {
     decltype(&minato_media_codec_at) codecAt = nullptr;
     decltype(&minato_AMediaCodec_isReleased) isReleased = nullptr;
     decltype(&minato_AMediaCodec_setVideoScalingMode) setScaling = nullptr;
+    decltype(&minato_AMediaCodec_reset) reset = nullptr;
+    decltype(&minato_AMediaCodec_awaitCallback) awaitCallback = nullptr;
 };
 
 const Private &private_functions() {
@@ -98,13 +103,17 @@ const Private &private_functions() {
                 reinterpret_cast<decltype(found.isReleased)>(dlsym(library, "minato_AMediaCodec_isReleased"));
             found.setScaling = reinterpret_cast<decltype(found.setScaling)>(
                 dlsym(library, "minato_AMediaCodec_setVideoScalingMode"));
+            found.reset = reinterpret_cast<decltype(found.reset)>(dlsym(library, "minato_AMediaCodec_reset"));
+            found.awaitCallback = reinterpret_cast<decltype(found.awaitCallback)>(
+                dlsym(library, "minato_AMediaCodec_awaitCallback"));
         }
         return found;
     }();
     return functions;
 }
 
-// A Java MediaCodec's native side.
+// A Java MediaCodec's native side, which each call of its natives shares while it runs, as the tag's sp<JMediaCodec>:
+// after a release on another thread the last of them deletes it.
 struct Codec {
     AMediaCodec *codec = nullptr;
     std::string name;
@@ -112,26 +121,48 @@ struct Codec {
     jobject weak = nullptr;  // the MediaCodec, for callbacks
     bool asynchronous = false;
     int64_t times[8] = {};  // each output buffer's time, for its image
+
+    Codec() = default;
+    Codec(const Codec &) = delete;
+    Codec &operator=(const Codec &) = delete;
+    ~Codec() {
+        if (codec != nullptr) AMediaCodec_delete(codec);
+        JNIEnv *env = nullptr;
+        if (weak != nullptr && vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_OK) {
+            env->DeleteWeakGlobalRef(weak);
+        }
+    }
 };
 
-Codec *codec_of(JNIEnv *env, jobject thiz) {
-    return reinterpret_cast<Codec *>(env->GetLongField(thiz, gFields.context));
+std::mutex gContexts;  // each MediaCodec's mNativeContext, the address of a std::shared_ptr<Codec>, or 0
+
+std::shared_ptr<Codec> codec_of(JNIEnv *env, jobject thiz) {
+    const std::lock_guard hold(gContexts);
+    const auto *held = reinterpret_cast<const std::shared_ptr<Codec> *>(env->GetLongField(thiz, gFields.context));
+    return held != nullptr ? *held : nullptr;
 }
 
-/// The codec, or NULL with IllegalStateException for a released one, by the app or by itself.
-AMediaCodec *live(JNIEnv *env, jobject thiz) {
-    Codec *codec = codec_of(env, thiz);
-    if (codec == nullptr || codec->codec == nullptr) {
+/// A Java MediaCodec's codec for one call, as its AMediaCodec; empty (NULL) for none.
+struct Live {
+    std::shared_ptr<Codec> native;
+    operator AMediaCodec *() const & { return native != nullptr ? native->codec : nullptr; }
+    operator AMediaCodec *() const && = delete;  // no codec without a Live that keeps it
+};
+
+/// The codec, or none with IllegalStateException for a released one, by the app or by itself.
+Live live(JNIEnv *env, jobject thiz) {
+    Live codec{codec_of(env, thiz)};
+    if (codec == nullptr) {
         jniThrowException(env, "java/lang/IllegalStateException", nullptr);
-        return nullptr;
+        return {};
     }
     const Private &functions = private_functions();
-    if (functions.isReleased != nullptr && functions.isReleased(codec->codec) != 0) {
+    if (functions.isReleased != nullptr && functions.isReleased(codec) != 0) {
         jniThrowException(env, "java/lang/IllegalStateException",
                           "Invalid to call at Released state; only valid in executing state");
-        return nullptr;
+        return {};
     }
-    return codec->codec;
+    return codec;
 }
 
 /// Throws the Java exception of a status not AMEDIA_OK; true when it threw.
@@ -332,6 +363,7 @@ void on_output(AMediaCodec *, void *userdata, int32_t index, AMediaCodecBufferIn
 void on_format(AMediaCodec *, void *userdata, AMediaFormat *format) {
     post(static_cast<Codec *>(userdata), kOutputFormatChange, 0,
          [](JNIEnv *env, void *argument) { return map_of(env, static_cast<AMediaFormat *>(argument)); }, format);
+    AMediaFormat_delete(format);  // the callback's own, as the NDK's MediaCodec gives it
 }
 
 void on_error(AMediaCodec *, void *userdata, media_status_t, int32_t, const char *) {
@@ -361,7 +393,7 @@ void MediaCodec_setup(JNIEnv *env, jobject thiz, jstring name, jboolean nameIsTy
         return;
     }
     env->ReleaseStringUTFChars(name, text);
-    auto *codec = new Codec;
+    auto codec = std::make_shared<Codec>();
     codec->codec = made;
     char *made_name = nullptr;
     if (AMediaCodec_getName(made, &made_name) == AMEDIA_OK) {
@@ -370,25 +402,39 @@ void MediaCodec_setup(JNIEnv *env, jobject thiz, jstring name, jboolean nameIsTy
     }
     env->GetJavaVM(&codec->vm);
     codec->weak = env->NewWeakGlobalRef(thiz);
-    env->SetLongField(thiz, gFields.context, reinterpret_cast<jlong>(codec));
+    auto *held = new std::shared_ptr<Codec>(std::move(codec));
+    const std::lock_guard hold(gContexts);
+    env->SetLongField(thiz, gFields.context, reinterpret_cast<jlong>(held));
 }
 
 void MediaCodec_release(JNIEnv *env, jobject thiz) {
-    Codec *codec = codec_of(env, thiz);
-    if (codec == nullptr) return;
-    env->SetLongField(thiz, gFields.context, 0);
-    if (codec->codec != nullptr) AMediaCodec_delete(codec->codec);
-    if (codec->weak != nullptr) env->DeleteWeakGlobalRef(codec->weak);
-    delete codec;
+    std::unique_ptr<std::shared_ptr<Codec>> held;
+    {
+        const std::lock_guard hold(gContexts);
+        held.reset(reinterpret_cast<std::shared_ptr<Codec> *>(env->GetLongField(thiz, gFields.context)));
+        env->SetLongField(thiz, gFields.context, 0);
+    }
+    // Its decoder, surface and thread end here, and so does another thread's wait in a dequeue, which throws, as the
+    // tag's release cancels it.
+    const Private &functions = private_functions();
+    if (held != nullptr && functions.reset != nullptr) functions.reset((*held)->codec);
 }
 
 void MediaCodec_reset(JNIEnv *env, jobject thiz) {
-    if (AMediaCodec *codec = live(env, thiz)) AMediaCodec_stop(codec);
+    // Not live(): a codec that released itself can be reset, as Android's.
+    const Live codec{codec_of(env, thiz)};
+    if (codec == nullptr) {
+        jniThrowException(env, "java/lang/IllegalStateException", nullptr);
+        return;
+    }
+    const Private &functions = private_functions();
+    if (functions.reset != nullptr) functions.reset(codec);
+    codec.native->asynchronous = false;
 }
 
 void MediaCodec_configure(JNIEnv *env, jobject thiz, jobjectArray keys, jobjectArray values, jobject surface,
                           jobject crypto, jobject descrambler, jint flags) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return;
     if (crypto != nullptr || descrambler != nullptr) {
         jniThrowException(env, "java/lang/IllegalArgumentException", "not supported yet: crypto");
@@ -417,30 +463,35 @@ void MediaCodec_configure(JNIEnv *env, jobject thiz, jobjectArray keys, jobjectA
 }
 
 void MediaCodec_setCallback(JNIEnv *env, jobject thiz, jobject callback) {
-    Codec *native = codec_of(env, thiz);
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return;
     AMediaCodecOnAsyncNotifyCallback callbacks{};
     if (callback != nullptr) callbacks = {on_input, on_output, on_format, on_error};
-    native->asynchronous = callback != nullptr;
-    throw_status(env, AMediaCodec_setAsyncNotifyCallback(codec, callbacks, native), "setCallback");
+    codec.native->asynchronous = callback != nullptr;
+    throw_status(env, AMediaCodec_setAsyncNotifyCallback(codec, callbacks, codec.native.get()), "setCallback");
 }
 
 void MediaCodec_start(JNIEnv *env, jobject thiz) {
-    if (AMediaCodec *codec = live(env, thiz)) throw_status(env, AMediaCodec_start(codec), "start");
+    if (const Live codec = live(env, thiz)) throw_status(env, AMediaCodec_start(codec), "start");
 }
 
 void MediaCodec_stop(JNIEnv *env, jobject thiz) {
-    if (AMediaCodec *codec = live(env, thiz)) throw_status(env, AMediaCodec_stop(codec), "stop");
+    const Live codec = live(env, thiz);
+    if (codec == nullptr || throw_status(env, AMediaCodec_stop(codec), "stop")) return;
+    codec.native->asynchronous = false;  // Android's Initialized state has no callback
 }
 
 void MediaCodec_flush(JNIEnv *env, jobject thiz) {
-    if (AMediaCodec *codec = live(env, thiz)) throw_status(env, AMediaCodec_flush(codec), "flush");
+    const Live codec = live(env, thiz);
+    if (codec == nullptr || throw_status(env, AMediaCodec_flush(codec), "flush")) return;
+    // A callback of before the flush is posted by now, so that the app can tell its buffer from those after the start.
+    const Private &functions = private_functions();
+    if (functions.awaitCallback != nullptr) functions.awaitCallback(codec);
 }
 
 void MediaCodec_queueInputBuffer(JNIEnv *env, jobject thiz, jint index, jint offset, jint size, jlong timeUs,
                                  jint flags) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return;
     if (index < 0 || offset < 0 || size < 0) {
         jniThrowException(env, "java/lang/IllegalArgumentException", nullptr);
@@ -463,17 +514,17 @@ jint dequeued(JNIEnv *env, ssize_t answer, const char *what) {
 }
 
 jint MediaCodec_dequeueInputBuffer(JNIEnv *env, jobject thiz, jlong timeoutUs) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return 0;
     return dequeued(env, AMediaCodec_dequeueInputBuffer(codec, timeoutUs), "dequeueInputBuffer");
 }
 
 jint MediaCodec_dequeueOutputBuffer(JNIEnv *env, jobject thiz, jobject info, jlong timeoutUs) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return 0;
     AMediaCodecBufferInfo answer{};
     const ssize_t index = AMediaCodec_dequeueOutputBuffer(codec, &answer, timeoutUs);
-    if (index >= 0 && index < 8) codec_of(env, thiz)->times[index] = answer.presentationTimeUs;
+    if (index >= 0 && index < 8) codec.native->times[index] = answer.presentationTimeUs;
     if (index >= 0 && info != nullptr) {
         env->CallVoidMethod(info, gFields.bufferInfoSet, answer.offset, answer.size, answer.presentationTimeUs,
                             static_cast<jint>(answer.flags));
@@ -483,7 +534,7 @@ jint MediaCodec_dequeueOutputBuffer(JNIEnv *env, jobject thiz, jobject info, jlo
 
 void MediaCodec_releaseOutputBuffer(JNIEnv *env, jobject thiz, jint index, jboolean render, jboolean update_time,
                                     jlong timestamp_ns) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return;
     if (index < 0) {
         jniThrowException(env, "java/lang/IllegalArgumentException", nullptr);
@@ -497,7 +548,7 @@ void MediaCodec_releaseOutputBuffer(JNIEnv *env, jobject thiz, jint index, jbool
 }
 
 void MediaCodec_signalEndOfInputStream(JNIEnv *env, jobject thiz) {
-    if (AMediaCodec *codec = live(env, thiz)) {
+    if (const Live codec = live(env, thiz)) {
         throw_status(env, AMediaCodec_signalEndOfInputStream(codec), "signalEndOfInputStream");
     }
 }
@@ -514,7 +565,7 @@ jobject direct_buffer(JNIEnv *env, uint8_t *data, size_t size) {
 }
 
 jobject MediaCodec_getBuffer(JNIEnv *env, jobject thiz, jboolean input, jint index) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr || index < 0) return nullptr;
     size_t size = 0;
     uint8_t *data = input ? AMediaCodec_getInputBuffer(codec, static_cast<size_t>(index), &size)
@@ -523,10 +574,9 @@ jobject MediaCodec_getBuffer(JNIEnv *env, jobject thiz, jboolean input, jint ind
 }
 
 jobjectArray MediaCodec_getBuffers(JNIEnv *env, jobject thiz, jboolean input) {
-    Codec *native = codec_of(env, thiz);
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return nullptr;
-    if (native->asynchronous) {
+    if (codec.native->asynchronous) {
         jniThrowException(env, "java/lang/IllegalStateException", nullptr);  // the tag's: none in async mode
         return nullptr;
     }
@@ -543,7 +593,7 @@ jobjectArray MediaCodec_getBuffers(JNIEnv *env, jobject thiz, jboolean input) {
 }
 
 jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint index) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr || input || index < 0) return nullptr;
     size_t size = 0;
     uint8_t *data = AMediaCodec_getOutputBuffer(codec, static_cast<size_t>(index), &size);
@@ -577,7 +627,7 @@ jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint inde
     env->DeleteLocalRef(env->CallObjectMethod(info, gFields.bufferOrder, order));
     jobject buffer = direct_buffer(env, data, frame);
     // MediaImage's time is in nanoseconds, the buffer's in microseconds, as the tag's getImage converts it.
-    const jlong timestamp = index < 8 ? minato_media_time_ns(codec_of(env, thiz)->times[index]) : 0;
+    const jlong timestamp = index < 8 ? minato_media_time_ns(codec.native->times[index]) : 0;
     jobject crop = env->NewObject(gFields.rectClass, gFields.rectConstructor, left, top, right + 1, bottom + 1);
     jobject image = env->NewObject(gFields.mediaImageClass, gFields.mediaImageConstructor, buffer, info, JNI_TRUE,
                                    timestamp, 0, 0, crop);
@@ -587,7 +637,7 @@ jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint inde
 }
 
 jobject MediaCodec_getFormatNative(JNIEnv *env, jobject thiz, jboolean input) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return nullptr;
     AMediaFormat *format = input ? AMediaCodec_getInputFormat(codec) : AMediaCodec_getOutputFormat(codec);
     jobject map = map_of(env, format);
@@ -600,8 +650,8 @@ jobject MediaCodec_getOutputFormatNative(JNIEnv *env, jobject thiz, jint) {
 }
 
 jstring MediaCodec_getCanonicalName(JNIEnv *env, jobject thiz) {
-    Codec *codec = codec_of(env, thiz);
-    if (codec == nullptr || codec->codec == nullptr) {
+    const std::shared_ptr<Codec> codec = codec_of(env, thiz);
+    if (codec == nullptr) {
         jniThrowException(env, "java/lang/IllegalStateException", nullptr);
         return nullptr;
     }
@@ -616,7 +666,7 @@ jstring MediaCodec_getCanonicalName(JNIEnv *env, jobject thiz) {
 }
 
 void MediaCodec_setParameters(JNIEnv *env, jobject thiz, jobjectArray keys, jobjectArray values) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return;
     AMediaFormat *format = format_of(env, keys, values);
     if (format == nullptr) return;
@@ -629,7 +679,7 @@ jobject MediaCodec_getOwnCodecInfo(JNIEnv *, jobject) {
 }
 
 void MediaCodec_setVideoScalingMode(JNIEnv *env, jobject thiz, jint mode) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return;
     if (mode != 1 && mode != 2) {  // VIDEO_SCALING_MODE_SCALE_TO_FIT, SCALE_TO_FIT_WITH_CROPPING
         jniThrowExceptionFmt(env, "java/lang/IllegalArgumentException", "Unrecognized mode: %d", mode);
@@ -642,8 +692,8 @@ void MediaCodec_setVideoScalingMode(JNIEnv *env, jobject thiz, jint mode) {
 }
 
 // A frame the core rendered, posted to the Java MediaCodec as EVENT_FRAME_RENDERED with the tag's map, on the
-// thread that released it, attached to the VM for it. It reads the Codec after the core let its lock go, as the
-// asynchronous callbacks did before e2c3: a release of the MediaCodec on another thread meanwhile is the app's race.
+// thread that released it, attached to the VM for it. It reads the Codec after the core let its lock go; the call of
+// that thread keeps the Codec.
 void on_rendered(AMediaCodec *, void *userdata, int64_t media_time_us, int64_t system_nano) {
     auto *codec = static_cast<Codec *>(userdata);
     JNIEnv *env = nullptr;
@@ -681,16 +731,16 @@ void on_rendered(AMediaCodec *, void *userdata, int64_t media_time_us, int64_t s
 }
 
 void MediaCodec_enableOnFrameRenderedListener(JNIEnv *env, jobject thiz, jboolean enable) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return;
     throw_status(env,
                  AMediaCodec_setOnFrameRenderedCallback(codec, enable ? on_rendered : nullptr,
-                                                        enable ? codec_of(env, thiz) : nullptr),
+                                                        enable ? codec.native.get() : nullptr),
                  "enableOnFrameRenderedListener");
 }
 
 void MediaCodec_setSurface(JNIEnv *env, jobject thiz, jobject surface) {
-    AMediaCodec *codec = live(env, thiz);
+    const Live codec = live(env, thiz);
     if (codec == nullptr) return;
     ANativeWindow *window = surface != nullptr ? minato_ANativeWindow_fromSurface(env, surface) : nullptr;
     if (window == nullptr) {

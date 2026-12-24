@@ -50,6 +50,15 @@ const struct minato_media_codec_info *minato_media_codec_at(size_t index);
    it answers AMEDIA_ERROR_INVALID_OPERATION then (getName and the formats still answer), which MediaCodec's natives
    throw as Android's IllegalStateException of the Released state. */
 int minato_AMediaCodec_isReleased(struct AMediaCodec *codec);
+/* MediaCodec.reset, which the NDK has no function for: a codec as it was made, from every state, after an error and
+   after it released itself; its callback is gone too, as Android's reset clears the asynchronous mode. A wait on
+   another thread ends. AMEDIA_OK. */
+int minato_AMediaCodec_reset(struct AMediaCodec *codec);
+/* Returns once the asynchronous callbacks that began before the call have returned; at once on their own thread. For
+   MediaCodec's natives after a flush: Android's looper posts the callbacks and answers flush, so that no buffer of
+   before the flush is posted after it has returned. Not in AMediaCodec_flush itself, as Android's does not wait: an
+   NDK app may hold a lock that its callback wants. */
+void minato_AMediaCodec_awaitCallback(struct AMediaCodec *codec);
 /* MediaCodec.setVideoScalingMode's mode (VIDEO_SCALING_MODE_SCALE_TO_FIT 1, SCALE_TO_FIT_WITH_CROPPING 2) for the
    frames rendered into a host window: AMEDIA_OK (0); AMEDIA_ERROR_INVALID_PARAMETER for another mode, which
    MediaCodec's natives throw as Android's IllegalArgumentException; AMEDIA_ERROR_INVALID_OPERATION for a codec

@@ -169,7 +169,8 @@ LIBRARIES = {
                                     "AMediaCodec_start", "AMediaCodec_stop"],
                     "stubbed": [],
                     "private": ["minato_AMediaFormat_count", "minato_AMediaFormat_entry", "minato_media_codec_count",
-                                "minato_media_codec_at", "minato_AMediaCodec_isReleased",
+                                "minato_media_codec_at", "minato_AMediaCodec_awaitCallback",
+                                "minato_AMediaCodec_isReleased", "minato_AMediaCodec_reset",
                                 "minato_AMediaCodec_setVideoScalingMode"]},
     # The libraries an app may name in NEEDED although Minato has nothing behind them: libsync, libamidi,
     # libbinder_ndk, libneuralnetworks and libOpenMAXAL load, and every function answers its API's error, as on a phone

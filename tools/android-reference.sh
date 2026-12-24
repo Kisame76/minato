@@ -742,6 +742,12 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       mask=yes limit=120
       ;;
+    # media-codec-reset-test: MediaCodec's reset from every state, after an error and with a callback;
+    # media-codec-flush-test: its flush in asynchronous mode, and calls that end a dequeue waiting on another thread.
+    media-codec-reset-test | media-codec-flush-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
+      mask=yes limit=120
+      ;;
     # camera-characteristics-test and its twin camera-characteristics-test-granted (ADR-0073), from the same sources:
     # the twin gets CAMERA before the start and opens each camera; camera-legacy-test and camera-preview-test (step e)
     # get CAMERA too, and so does camera2-test's twin camera2-test-granted.

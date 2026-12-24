@@ -1,0 +1,23 @@
+I/media-codec-flush-test: asynchronous: decoded up to the last packet
+I/media-codec-flush-test: asynchronous: flush 1: fine
+I/media-codec-flush-test: asynchronous: callbacks until start: 0
+I/media-codec-flush-test: asynchronous: flushed: dequeueInputBuffer: java.lang.IllegalStateException, setCallback: java.lang.IllegalStateException, getOutputFormat: fine, flush: fine
+I/media-codec-flush-test: asynchronous: start: fine
+I/media-codec-flush-test: asynchronous: decoded up to the last packet
+I/media-codec-flush-test: asynchronous: flush 2: fine
+I/media-codec-flush-test: asynchronous: callbacks until start: 0
+I/media-codec-flush-test: asynchronous: start: fine
+I/media-codec-flush-test: asynchronous: decoded up to the last packet
+I/media-codec-flush-test: asynchronous: start again: java.lang.IllegalStateException
+I/media-codec-flush-test: asynchronous: decoded up to the last packet
+I/media-codec-flush-test: asynchronous: flush, then stop: fine, fine
+I/media-codec-flush-test: asynchronous: after stop without a callback: dequeueInputBuffer: fine
+I/media-codec-flush-test: synchronous: an input buffer: true
+I/media-codec-flush-test: synchronous: flush: fine, start: java.lang.IllegalStateException
+I/media-codec-flush-test: synchronous: an input buffer: true
+I/media-codec-flush-test: waiting: flush: it waits true, flush fine, the dequeue then java.lang.IllegalStateException
+I/media-codec-flush-test: waiting: stop: it waits true, stop fine, the dequeue then java.lang.IllegalStateException
+I/media-codec-flush-test: waiting: reset: it waits true, reset fine, the dequeue then java.lang.IllegalStateException
+I/media-codec-flush-test: waiting: release: it waits true, release fine, the dequeue then java.lang.IllegalStateException
+I/media-codec-flush-test: released in use: IllegalStateException on the other thread 50 times of 50
+I/media-codec-flush-test: done

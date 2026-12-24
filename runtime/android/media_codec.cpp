@@ -7,7 +7,9 @@
 // are not here: their calls answer AMEDIA_ERROR_UNSUPPORTED, and another encoder or type cannot be made (NULL), as on
 // a device without it.
 // - States as Android's: made, configured (configure), started (start: the host's decoder), and back to made at
-//   stop; flush keeps it started. A call in the wrong state answers AMEDIA_ERROR_INVALID_OPERATION.
+//   stop, which ends the asynchronous mode too, and at reset, which every state and an error lead to. flush keeps the
+//   codec started; in asynchronous mode it is flushed then, without a callback until start [verified:
+//   media-codec-flush-test]. A call in the wrong state answers AMEDIA_ERROR_INVALID_OPERATION.
 // - Input: four buffers of max-input-size bytes (the format's, else width x height x 3 / 2, at least 1 MiB); a queued
 //   one is copied at once, so its buffer is free again; the units the host does not take yet wait in order and go
 //   at the next call, so that queueInputBuffer never fails for a host that is behind.
@@ -16,7 +18,9 @@
 //   frame and before a frame of another size; the output format has the size, stride, slice height, color format and
 //   the crop ("crop", a rect, AMEDIAFORMAT_KEY_DISPLAY_CROP). The end of the stream is an output buffer of size 0 with
 //   AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM.
-// - A wait (dequeue with a timeout) polls the host every 2 ms, as its decoder calls back on its own threads.
+// - A wait (dequeue with a timeout) polls the host every 2 ms, as its decoder calls back on its own threads. A flush,
+//   stop, reset or delete on another thread ends it with AMEDIA_ERROR_INVALID_OPERATION, as Android cancels a pending
+//   dequeue; the delete frees the codec after the last wait has ended.
 // - Asynchronous mode (setAsyncNotifyCallback before configure): a thread of the codec's, from start to stop, pumps
 //   and calls the app back: each free input buffer once, the format, each output buffer, outside the codec's lock.
 // - Surface output (ADR-0060 e2c): configured with a window of libnativewindow's queue (a SurfaceTexture's, an
@@ -461,7 +465,10 @@ struct EncodedRecord {
 struct AMediaCodec {
     const minato_media_codec_info *info;
     pthread_mutex_t mutex;
-    enum { kMade, kConfigured, kStarted, kReleased } state;  // kReleased: by itself, its window gone (e2c3)
+    // kFlushed: asynchronous mode, from flush to start; kReleased: by itself, its window gone (e2c3), or deleted.
+    enum { kMade, kConfigured, kStarted, kFlushed, kReleased } state;
+    int waiters;           // the calls that let the lock go and take it again: the delete waits for their end
+    unsigned waits_ended;  // a count: a wait that began before it changed ends
     uint32_t type;  // the host's video decoder type, or for an audio codec its audio codec type
     bool audio;
     int32_t width, height;
@@ -532,6 +539,7 @@ struct AMediaCodec {
     bool asynchronous, thread_running, stopping;
     bool thread_joinable;  // a thread made and neither joined nor detached yet
     unsigned generation;   // start's count, which a thread stopped and started again from its callback is not of
+    unsigned callbacks_begun, callbacks_done;  // counts, for a wait until those under way have returned
     pthread_t thread;
 };
 
@@ -1301,19 +1309,27 @@ void pump(AMediaCodec *codec) {
     push_units(codec);
 }
 
-/// Waits up to `timeout_us` (forever below 0) for `ready`, pumping every 2 ms, with the codec's lock held.
+/// Waits up to `timeout_us` (forever below 0) for `ready`, pumping every 2 ms, with the started codec's lock held:
+/// AMEDIA_OK once it is, AMEDIACODEC_INFO_TRY_AGAIN_LATER after the time, the codec's error, or
+/// AMEDIA_ERROR_INVALID_OPERATION when a call on another thread ended the wait.
 template <typename Ready>
-bool wait_for(AMediaCodec *codec, int64_t timeout_us, Ready ready) {
+ssize_t wait_for(AMediaCodec *codec, int64_t timeout_us, Ready ready) {
     const int64_t deadline = timeout_us < 0 ? INT64_MAX : now_us() + timeout_us;
+    const unsigned waits_ended = codec->waits_ended;
     for (;;) {
         pump(codec);
-        if (ready()) return true;
-        if (codec->state != AMediaCodec::kStarted || codec->error != AMEDIA_OK) return false;
+        if (ready()) return AMEDIA_OK;
+        if (codec->error != AMEDIA_OK) return codec->error;
         const int64_t left = deadline - now_us();
-        if (left <= 0) return false;
+        if (left <= 0) return AMEDIACODEC_INFO_TRY_AGAIN_LATER;
+        codec->waiters++;
         pthread_mutex_unlock(&codec->mutex);
         usleep(static_cast<useconds_t>(left < 2000 ? left : 2000));
         pthread_mutex_lock(&codec->mutex);
+        codec->waiters--;
+        if (codec->state != AMediaCodec::kStarted || codec->waits_ended != waits_ended) {
+            return AMEDIA_ERROR_INVALID_OPERATION;
+        }
     }
 }
 
@@ -1358,18 +1374,22 @@ void join_thread(AMediaCodec *codec) {
         pthread_detach(codec->thread);
         return;
     }
+    codec->waiters++;
     pthread_mutex_unlock(&codec->mutex);
     pthread_join(codec->thread, nullptr);
     pthread_mutex_lock(&codec->mutex);
+    codec->waiters--;
 }
 
 /// Ends the asynchronous thread, with the codec's lock held. Stopped from its own callback (a stop of the app's) the
 /// thread stays joinable, as after the codec released itself (e2c3), and the next start or the delete joins it, so
 /// that a delete on another thread never frees the codec while the thread still returns into it.
 void stop_thread(AMediaCodec *codec) {
-    if (!codec->thread_running) return;
-    codec->stopping = true;
-    codec->thread_running = false;
+    if (codec->thread_running) {
+        codec->stopping = true;
+        codec->thread_running = false;
+    }
+    // Also one that release_itself told to stop, which may still be in a callback.
     if (!pthread_equal(codec->thread, pthread_self())) join_thread(codec);
 }
 
@@ -1391,6 +1411,21 @@ void end_window(AMediaCodec *codec) {
     }
     codec->window = nullptr;
     codec->host_window = 0;
+}
+
+/// The codec as it was made, for stop and reset, with the codec's lock held: its thread, decoder and surface ended,
+/// the waits on other threads too, no error, and as Android's Initialized state clears the callback, no
+/// asynchronous mode.
+void make_anew(AMediaCodec *codec) {
+    codec->waits_ended++;
+    stop_thread(codec);
+    end_decoder(codec);
+    end_window(codec);
+    codec->failed = false;
+    codec->callbacks = AMediaCodecOnAsyncNotifyCallback{};
+    codec->userdata = nullptr;
+    codec->asynchronous = false;
+    codec->state = AMediaCodec::kMade;
 }
 
 /// What release_frame did with a frame.
@@ -1497,50 +1532,68 @@ void *run_callbacks(void *argument) {
     pthread_mutex_lock(&codec->mutex);
     const unsigned generation = codec->generation;
     const auto running = [&] { return !codec->stopping && codec->generation == generation; };
+    const auto calling = [&] { return running() && codec->state == AMediaCodec::kStarted; };
+    // One callback, outside the lock, by the table and userdata that were the codec's under it.
+    const auto call_out = [&](auto &&call) {
+        const AMediaCodecOnAsyncNotifyCallback callbacks = codec->callbacks;
+        void *const userdata = codec->userdata;
+        codec->callbacks_begun++;
+        pthread_mutex_unlock(&codec->mutex);
+        call(callbacks, userdata);
+        pthread_mutex_lock(&codec->mutex);
+        codec->callbacks_done++;
+    };
     while (running()) {
+        if (!calling()) {  // flushed: nothing to call until start
+            pthread_mutex_unlock(&codec->mutex);
+            usleep(2000);
+            pthread_mutex_lock(&codec->mutex);
+            continue;
+        }
         pump(codec);
         bool called = false;
         if (codec->error != AMEDIA_OK) {
             const media_status_t error = codec->error;
             codec->error = AMEDIA_OK;
             codec->failed = true;
-            pthread_mutex_unlock(&codec->mutex);
-            if (codec->callbacks.onAsyncError != nullptr) {
-                codec->callbacks.onAsyncError(codec, codec->userdata, error, 0, "decoding failed");
-            }
-            pthread_mutex_lock(&codec->mutex);
+            call_out([&](const auto &callbacks, void *userdata) {
+                if (callbacks.onAsyncError != nullptr) {
+                    callbacks.onAsyncError(codec, userdata, error, 0, "decoding failed");
+                }
+            });
             continue;
         }
         const int input = free_input(codec);
         if (input >= 0) {
             codec->input_dequeued[input] = true;
-            pthread_mutex_unlock(&codec->mutex);
-            if (codec->callbacks.onAsyncInputAvailable != nullptr) {
-                codec->callbacks.onAsyncInputAvailable(codec, codec->userdata, input);
-            }
-            pthread_mutex_lock(&codec->mutex);
+            call_out([&](const auto &callbacks, void *userdata) {
+                if (callbacks.onAsyncInputAvailable != nullptr) {
+                    callbacks.onAsyncInputAvailable(codec, userdata, input);
+                }
+            });
             called = true;
         }
-        if (codec->ready_count > 0 && running()) {
+        if (codec->ready_count > 0 && calling()) {
             if (take_format(codec) || (codec->format_changed && codec->output_format != nullptr)) {
                 codec->format_changed = false;
                 AMediaFormat *format = AMediaFormat_new();
                 if (format != nullptr) AMediaFormat_copy(format, codec->output_format);
-                pthread_mutex_unlock(&codec->mutex);
-                if (format != nullptr && codec->callbacks.onAsyncFormatChanged != nullptr) {
-                    codec->callbacks.onAsyncFormatChanged(codec, codec->userdata, format);
-                }
-                AMediaFormat_delete(format);
-                pthread_mutex_lock(&codec->mutex);
+                call_out([&](const auto &callbacks, void *userdata) {
+                    if (format != nullptr && callbacks.onAsyncFormatChanged != nullptr) {
+                        callbacks.onAsyncFormatChanged(codec, userdata, format);  // the app's from here on
+                    } else {
+                        AMediaFormat_delete(format);
+                    }
+                });
             }
-            if (codec->ready_count > 0 && running()) {
+            if (codec->ready_count > 0 && calling()) {
                 const int index = take_ready(codec);
                 AMediaCodecBufferInfo info = codec->outputs[index].info;
-                pthread_mutex_unlock(&codec->mutex);
-                if (codec->callbacks.onAsyncOutputAvailable != nullptr) {
-                    codec->callbacks.onAsyncOutputAvailable(codec, codec->userdata, index, &info);
-                }
-                pthread_mutex_lock(&codec->mutex);
+                call_out([&](const auto &callbacks, void *userdata) {
+                    if (callbacks.onAsyncOutputAvailable != nullptr) {
+                        callbacks.onAsyncOutputAvailable(codec, userdata, index, &info);
+                    }
+                });
             }
             called = true;
         }
@@ -1893,8 +1946,15 @@ AMediaCodec *AMediaCodec_createEncoderByType(const char *mime_type) {
 media_status_t AMediaCodec_delete(AMediaCodec *codec) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_OBJECT;
     pthread_mutex_lock(&codec->mutex);
+    codec->state = AMediaCodec::kReleased;
+    codec->waits_ended++;
     stop_thread(codec);
     join_thread(codec);
+    while (codec->waiters > 0) {  // each lets the lock go for the last time after it has counted itself out
+        pthread_mutex_unlock(&codec->mutex);
+        usleep(500);
+        pthread_mutex_lock(&codec->mutex);
+    }
     end_decoder(codec);
     end_window(codec);
     pthread_mutex_unlock(&codec->mutex);
@@ -1988,7 +2048,7 @@ media_status_t AMediaCodec_setAsyncNotifyCallback(AMediaCodec *codec, AMediaCode
                                                   void *userdata) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
-    if (codec->state == AMediaCodec::kStarted || codec->state == AMediaCodec::kReleased) {
+    if (codec->state != AMediaCodec::kMade && codec->state != AMediaCodec::kConfigured) {
         return AMEDIA_ERROR_INVALID_OPERATION;
     }
     codec->callbacks = callback;
@@ -2000,8 +2060,13 @@ media_status_t AMediaCodec_setAsyncNotifyCallback(AMediaCodec *codec, AMediaCode
 media_status_t AMediaCodec_start(AMediaCodec *codec) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
+    if (codec->state == AMediaCodec::kFlushed) {  // its thread goes on
+        codec->state = AMediaCodec::kStarted;
+        return AMEDIA_OK;
+    }
+    if (codec->state != AMediaCodec::kConfigured) return AMEDIA_ERROR_INVALID_OPERATION;  // a running thread stays
     join_thread(codec);  // one stopped from its own callback
-    if (codec->state != AMediaCodec::kConfigured) return AMEDIA_ERROR_INVALID_OPERATION;
+    if (codec->state != AMediaCodec::kConfigured) return AMEDIA_ERROR_INVALID_OPERATION;  // the join lets the lock go
     if (codec->audio) {
         const media_status_t started = codec->encoder ? start_encoder(codec) : start_audio(codec);
         if (started != AMEDIA_OK) return started;
@@ -2030,19 +2095,19 @@ media_status_t AMediaCodec_stop(AMediaCodec *codec) {
         codec->failed = true;
         return AMEDIA_ERROR_INVALID_OPERATION;
     }
-    stop_thread(codec);
-    end_decoder(codec);
-    end_window(codec);  // a surface is configure's, as Android's
-    codec->state = AMediaCodec::kMade;
+    make_anew(codec);
     return AMEDIA_OK;
 }
 
 media_status_t AMediaCodec_flush(AMediaCodec *codec) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
-    if (codec->state != AMediaCodec::kStarted || codec->failed || codec->error != AMEDIA_OK) {
+    if ((codec->state != AMediaCodec::kStarted && codec->state != AMediaCodec::kFlushed) || codec->failed ||
+        codec->error != AMEDIA_OK) {
         return AMEDIA_ERROR_INVALID_OPERATION;
     }
+    codec->waits_ended++;
+    if (codec->asynchronous) codec->state = AMediaCodec::kFlushed;
     if (codec->encoder) return flush_encoder(codec);
     if (codec->audio) return flush_audio(codec);
     if (video_call(APKRT_VIDEO_DECODER_FLUSH, codec->decoder) != 0) return AMEDIA_ERROR_UNKNOWN;
@@ -2055,10 +2120,8 @@ ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *codec, int64_t timeout_us) {
     Lock hold(&codec->mutex);
     if (codec->state != AMediaCodec::kStarted || codec->asynchronous) return AMEDIA_ERROR_INVALID_OPERATION;
     int index = -1;
-    wait_for(codec, timeout_us, [&] { return (index = free_input(codec)) >= 0; });
-    if (index < 0) {
-        return codec->error != AMEDIA_OK ? static_cast<ssize_t>(codec->error) : AMEDIACODEC_INFO_TRY_AGAIN_LATER;
-    }
+    const ssize_t waited = wait_for(codec, timeout_us, [&] { return (index = free_input(codec)) >= 0; });
+    if (waited != AMEDIA_OK) return waited;
     codec->input_dequeued[index] = true;
     return index;
 }
@@ -2103,10 +2166,8 @@ ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *codec, AMediaCodecBufferInf
     if (codec == nullptr || info == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
     if (codec->state != AMediaCodec::kStarted || codec->asynchronous) return AMEDIA_ERROR_INVALID_OPERATION;
-    wait_for(codec, timeout_us, [&] { return codec->ready_count > 0; });
-    if (codec->ready_count == 0) {
-        return codec->error != AMEDIA_OK ? static_cast<ssize_t>(codec->error) : AMEDIACODEC_INFO_TRY_AGAIN_LATER;
-    }
+    const ssize_t waited = wait_for(codec, timeout_us, [&] { return codec->ready_count > 0; });
+    if (waited != AMEDIA_OK) return waited;
     if (take_format(codec)) return AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED;
     if (codec->format_changed) {
         codec->format_changed = false;
@@ -2191,6 +2252,30 @@ int minato_AMediaCodec_isReleased(AMediaCodec *codec) {
     if (codec == nullptr) return 0;
     Lock hold(&codec->mutex);
     return codec->state == AMediaCodec::kReleased ? 1 : 0;
+}
+
+int minato_AMediaCodec_reset(AMediaCodec *codec) {
+    if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
+    Lock hold(&codec->mutex);
+    codec->state = AMediaCodec::kMade;  // no call starts it again while its thread ends
+    make_anew(codec);
+    // A codec that released itself left its thread to end alone: now it has.
+    if (codec->thread_joinable && !pthread_equal(codec->thread, pthread_self())) join_thread(codec);
+    return AMEDIA_OK;
+}
+
+void minato_AMediaCodec_awaitCallback(AMediaCodec *codec) {
+    if (codec == nullptr) return;
+    Lock hold(&codec->mutex);
+    if (codec->thread_joinable && pthread_equal(codec->thread, pthread_self())) return;  // from the callback itself
+    const unsigned begun = codec->callbacks_begun;
+    codec->waiters++;
+    while (static_cast<int>(codec->callbacks_done - begun) < 0) {
+        pthread_mutex_unlock(&codec->mutex);
+        usleep(200);
+        pthread_mutex_lock(&codec->mutex);
+    }
+    codec->waiters--;
 }
 
 int minato_AMediaCodec_setVideoScalingMode(AMediaCodec *codec, int mode) {

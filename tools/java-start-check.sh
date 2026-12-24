@@ -53,7 +53,8 @@
 # android.media.MediaExtractor on Minato's own mp4 files.
 # media-codec-audio-test (ADR-0060 e2f) is one too: MediaCodec's AAC decoder on the host's AudioToolbox; and
 # media-codec-decoders-test (e2f.2): its MP3, FLAC and raw decoders; media-codec-opus-test (e2): its Opus decoder;
-# media-codec-encoder-test: its AAC encoder; and media-extractor-ogg-test (e2): MediaExtractor on Ogg Opus.
+# media-codec-encoder-test: its AAC encoder; media-codec-reset-test and media-codec-flush-test: a codec's states; and
+# media-extractor-ogg-test (e2): MediaExtractor on Ogg Opus.
 # webview-test (ADR-0056 c2) is one too: its WebView's pages on graphics/host's WKWebView, in the session's view below
 # the window's layer, which then is not opaque. So are the WebView app fixtures (the Mac's tools/webview-app-check.sh):
 # webview-localhost-test (pages the app serves itself over https), webview-prompt-bridge-test (an asset page that
@@ -213,6 +214,8 @@ APPS=("app-start-test io.github.kisame76.minato.test.appstart" "context-test io.
       "media-codec-decoders-test io.github.kisame76.minato.test.mediacodecdecoders"
       "media-codec-opus-test io.github.kisame76.minato.test.mediacodecopus"
       "media-codec-encoder-test io.github.kisame76.minato.test.mediacodecencoder"
+      "media-codec-reset-test io.github.kisame76.minato.test.mediacodecreset"
+      "media-codec-flush-test io.github.kisame76.minato.test.mediacodecflush"
       "media-extractor-ogg-test io.github.kisame76.minato.test.mediaextractorogg"
       "webview-test io.github.kisame76.minato.test.webview"
       "webview-localhost-test io.github.kisame76.minato.test.webviewlocalhost"
@@ -3986,6 +3989,8 @@ run_one media-codec-audio-test io.github.kisame76.minato.test.mediacodecaudio
 run_one media-codec-decoders-test io.github.kisame76.minato.test.mediacodecdecoders
 run_one media-codec-opus-test io.github.kisame76.minato.test.mediacodecopus
 run_one media-codec-encoder-test io.github.kisame76.minato.test.mediacodecencoder
+run_one media-codec-reset-test io.github.kisame76.minato.test.mediacodecreset
+run_one media-codec-flush-test io.github.kisame76.minato.test.mediacodecflush
 run_one media-extractor-ogg-test io.github.kisame76.minato.test.mediaextractorogg
 # ADR-0056 c2: the WebView's page on graphics/host's WKWebView, which goes into the session's view below the window's
 # layer, and the layer lets it through.
