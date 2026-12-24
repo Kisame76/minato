@@ -222,6 +222,34 @@ final class NotificationHost: NSObject, Sendable, UNUserNotificationCenterDelega
         return (package, number.int32Value, info[tagKey] as? String ?? "", intent)
     }
 
+    /// Removes the files of `folder`, an app's NotificationService.EXTRAS_FOLDER, that no shown or coming notification
+    /// of `package` names, nor `startIntent` (ADR-0074 decision 4): the extras of notifications the user tapped or
+    /// dismissed, or the app replaced without a file. Before each start of the app, while no guest writes there.
+    static func removeStaleExtras(package: String, folder: URL, keeping startIntent: String?) async {
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path), !files.isEmpty else {
+            return
+        }
+        let center = UNUserNotificationCenter.current()
+        let shown = await withCheckedContinuation { (done: CheckedContinuation<[String], Never>) in
+            center.getDeliveredNotifications { done.resume(returning: intents($0.map(\.request.content), of: package)) }
+        }
+        let coming = await withCheckedContinuation { (done: CheckedContinuation<[String], Never>) in
+            center.getPendingNotificationRequests { done.resume(returning: intents($0.map(\.content), of: package)) }
+        }
+        let named = shown + coming + [startIntent].compactMap { $0 }
+        for name in NotificationTap.staleExtras(files: files, intents: named) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    /// The stored content intents of `package`'s notifications among `contents`.
+    private static func intents(_ contents: [UNNotificationContent], of package: String) -> [String] {
+        contents.compactMap { content in
+            guard (content.userInfo[packageKey] as? String) == package else { return nil }
+            return content.userInfo[intentKey] as? String
+        }
+    }
+
     /// The tap on the notification `key` names, on the main thread: the running session's app sends its content intent;
     /// with no session the library starts the app (a cold tap); during another app's session it only brings Minato up.
     @MainActor private static func tapped(_ key: (package: String, id: Int32, tag: String, intent: String?)) {

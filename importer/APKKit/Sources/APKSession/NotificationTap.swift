@@ -40,6 +40,21 @@ public enum NotificationTap {
         return activities.contains(qualified) ? uri : nil
     }
 
+    /// The file of the extras' parcel a stored intent names (NotificationService.START_EXTRAS_FILE), nil for none.
+    public static func extrasFile(in uri: String) -> String? {
+        guard let start = uri.range(of: ";S.android.minato.START_EXTRAS_FILE=") else { return nil }
+        let rest = uri[start.upperBound...]
+        guard let end = rest.firstIndex(of: ";"), end > rest.startIndex else { return nil }
+        return String(rest[..<end])
+    }
+
+    /// The files of an app's extras folder that none of `intents` names, to remove: the extras of notifications that
+    /// are gone, and anything else there (a write's leftover).
+    public static func staleExtras(files: [String], intents: [String]) -> [String] {
+        let named = Set(intents.compactMap(extrasFile(in:)))
+        return files.filter { !named.contains($0) }.sorted()
+    }
+
     /// FNV-1a 64 of the tag's UTF-8, which the tap's event carries with the id (APKRT_EVENT_NOTIFICATION_TAP).
     public static func tagHash(_ tag: String) -> UInt64 {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325

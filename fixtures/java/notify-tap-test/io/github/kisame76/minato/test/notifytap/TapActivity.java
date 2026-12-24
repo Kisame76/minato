@@ -31,11 +31,13 @@ public class TapActivity extends Activity {
     private static String extras(Intent intent) {
         Bundle thread = intent.getBundleExtra("thread");
         Intent inner = intent.getParcelableExtra("inner");
+        String story = intent.getStringExtra("story");
         return "thread " + (thread == null ? "null" : thread.getInt("id") + " " + thread.getString("title"))
                 + ", tags " + Arrays.toString(intent.getStringArrayExtra("tags"))
                 + ", counts " + Arrays.toString(intent.getIntArrayExtra("counts"))
                 + ", uri " + intent.getParcelableExtra("uri")
                 + ", inner " + (inner == null ? "null" : inner.getAction() + " " + inner.getIntExtra("article", 0))
-                + ", uuid " + intent.getParcelableExtra("uuid");
+                + ", uuid " + intent.getParcelableExtra("uuid")
+                + ", story " + (story == null ? "null" : story.length());
     }
 }

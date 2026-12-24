@@ -47,6 +47,10 @@ import com.android.minato.app.ToastQueue;
 import com.android.minato.notifications.ActiveNotifications;
 import com.android.minato.notifications.NotificationText;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -183,7 +187,8 @@ public final class NotificationService extends INotificationManager.Default {
         host(NotificationText.post(id, tag, channel.getId(), channel.getImportance(), channel.getSound() != null,
                 notification.when, notification.getGroup(),
                 notification.extras.getCharSequence(Notification.EXTRA_TITLE),
-                notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT), startIntent(pkg, notification),
+                notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT),
+                startIntent(pkg, id, tag, notification),
                 text));
     }
 
@@ -193,15 +198,26 @@ public final class NotificationService extends INotificationManager.Default {
      * article's ID in a Bundle, an array or a Parcelable as well. ActivityThread puts them back and drops the key.
      */
     public static final String START_EXTRAS = "android.minato.START_EXTRAS";
+    /**
+     * The extra of a cold tap's intent URI that names the file of the extras' parcel where it does not fit the URI:
+     * EXTRAS_FOLDER in the app's data folder, one file per notification, named by extrasFileName. ActivityThread reads
+     * it, deletes it and puts the extras back; the host removes the files no shown notification names at each start.
+     */
+    public static final String START_EXTRAS_FILE = "android.minato.START_EXTRAS_FILE";
+    public static final String EXTRAS_FOLDER = "notification-extras";
+    /** The largest parcel kept in a file: Binder's transaction buffer, which a PendingIntent's extras pass. */
+    public static final int EXTRAS_FILE_BYTES = 1024 * 1024;
     /** NotificationText.INTENT_BYTES: a longer URI is not handed over. */
     private static final int INTENT_BYTES = 2048;
 
     /**
      * The content intent for a cold tap (ADR-0074 decision 4): Intent.toUri of a PendingIntent the app made for one of
-     * its own activities, its extras as their parcel (START_EXTRAS) where that is possible and fits; null for any
-     * other, so that the tap only opens the app. The host and ActivityThread check it again before the start.
+     * its own activities, its extras as their parcel in the URI (START_EXTRAS) or, where that does not fit, in a file
+     * the URI names (START_EXTRAS_FILE); null for any other, so that the tap only opens the app. The host and
+     * ActivityThread check it again before the start. The notification's file before goes in any case.
      */
-    private static String startIntent(String pkg, Notification notification) {
+    private static String startIntent(String pkg, int id, String tag, Notification notification) {
+        removeExtrasFile(extrasFileName(id, tag));
         final PendingIntent content = notification.contentIntent;
         if (content == null || !content.isActivity() || !pkg.equals(content.getCreatorPackage())) {
             return null;
@@ -211,13 +227,19 @@ public final class NotificationService extends INotificationManager.Default {
         if (intent == null || intent.getComponent() == null || !pkg.equals(intent.getComponent().getPackageName())) {
             return null;
         }
-        final String extras = extrasParcel(intent);
-        if (extras != null) {
+        final byte[] parcel = extrasParcel(intent);
+        if (parcel != null) {
             final Intent bare = new Intent(intent);
             bare.replaceExtras((Bundle) null);
-            final String uri = bare.putExtra(START_EXTRAS, extras).toUri(Intent.URI_INTENT_SCHEME);
+            final String inline = Base64.encodeToString(parcel, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            final String uri = new Intent(bare).putExtra(START_EXTRAS, inline).toUri(Intent.URI_INTENT_SCHEME);
             if (uri.length() <= INTENT_BYTES) {
                 return uri;
+            }
+            final String name = extrasFileName(id, tag);
+            final String named = bare.putExtra(START_EXTRAS_FILE, name).toUri(Intent.URI_INTENT_SCHEME);
+            if (named.length() <= INTENT_BYTES && parcel.length <= EXTRAS_FILE_BYTES && writeExtrasFile(name, parcel)) {
+                return named;
             }
         }
         // Without its parcel the URI keeps what Intent.toUri can: strings, numbers and booleans.
@@ -225,10 +247,10 @@ public final class NotificationService extends INotificationManager.Default {
     }
 
     /**
-     * The intent's extras as Bundle.writeToParcel writes them, in URL-safe Base64; null for none, and for extras the
-     * parcel cannot carry outside a Binder call (binders, file descriptors) or whose Parcelable throws.
+     * The intent's extras as Bundle.writeToParcel writes them; null for none, and for extras the parcel cannot carry
+     * outside a Binder call (binders, file descriptors) or whose Parcelable throws.
      */
-    private static String extrasParcel(Intent intent) {
+    private static byte[] extrasParcel(Intent intent) {
         final Bundle extras = intent.getExtras();
         if (extras == null || extras.isEmpty()) {
             return null;
@@ -236,7 +258,7 @@ public final class NotificationService extends INotificationManager.Default {
         final Parcel parcel = Parcel.obtain();
         try {
             parcel.writeBundle(extras);
-            return Base64.encodeToString(parcel.marshall(), Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            return parcel.marshall();
         } catch (RuntimeException e) {
             return null;
         } finally {
@@ -244,9 +266,48 @@ public final class NotificationService extends INotificationManager.Default {
         }
     }
 
+    /** The parcel file's name of notification `id` with `tag`: the id, '-' and the tag's FNV-1a 64 in 16 hex digits. */
+    public static String extrasFileName(int id, String tag) {
+        final String hash = Long.toHexString(ActiveNotifications.tagHash(tag));
+        return id + "-" + "0000000000000000".substring(hash.length()) + hash;
+    }
+
+    /** EXTRAS_FOLDER in the app's data folder; null before the app has one. */
+    public static File extrasFolder() {
+        final Application app = ActivityThread.currentApplication();
+        return app == null ? null : new File(app.getDataDir(), EXTRAS_FOLDER);
+    }
+
+    /** Writes the parcel whole, as LocalJobScheduler writes its file; false where it could not. */
+    private static boolean writeExtrasFile(String name, byte[] parcel) {
+        final File folder = extrasFolder();
+        if (folder == null || !(folder.isDirectory() || folder.mkdir())) {
+            return false;
+        }
+        final File file = new File(folder, name);
+        final File temporary = new File(folder, name + ".new");
+        try {
+            Files.write(temporary.toPath(), parcel);
+            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (IOException e) {
+            Log.w(TAG, "A notification's extras could not be written: " + e);
+            temporary.delete();
+            return false;
+        }
+    }
+
+    private static void removeExtrasFile(String name) {
+        final File folder = extrasFolder();
+        if (folder != null) {
+            new File(folder, name).delete();
+        }
+    }
+
     @Override
     public synchronized void cancelNotificationWithTag(String pkg, String opPkg, String tag, int id, int userId) {
         checkSameApp(pkg);
+        removeExtrasFile(extrasFileName(id, tag));
         if (mActive.cancel(tag, id) && hasPermission()) {
             host(NotificationText.cancel(id, tag));
         }
@@ -255,6 +316,11 @@ public final class NotificationService extends INotificationManager.Default {
     @Override
     public synchronized void cancelAllNotifications(String pkg, int userId) {
         checkSameApp(pkg);
+        final File folder = extrasFolder();
+        final File[] files = folder == null ? null : folder.listFiles();
+        for (File file : files == null ? new File[0] : files) {
+            file.delete();
+        }
         mActive.cancelAll();
         if (hasPermission()) {
             host(NotificationText.cancelAll());

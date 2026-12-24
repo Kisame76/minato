@@ -68,4 +68,16 @@ import Testing
         #expect(NotificationTap.tagHash("a") == 0xaf63_dc4c_8601_ec8c)
         #expect(NotificationTap.tagHash("chat") != NotificationTap.tagHash("chats"))
     }
+
+    @Test func theExtrasFilesNoShownNotificationNamesAreStale() {
+        let named = "intent:#Intent;component=com.example.app/.ChatActivity;"
+            + "S.android.minato.START_EXTRAS_FILE=-3-0123456789abcdef;end"
+        #expect(start(named) == named)
+        #expect(NotificationTap.extrasFile(in: named) == "-3-0123456789abcdef")
+        #expect(NotificationTap.extrasFile(in: "intent:#Intent;component=com.example.app/.ChatActivity;S.room=7;end")
+            == nil)
+        let files = ["-3-0123456789abcdef", "4-0000000000000000", "-3-0123456789abcdef.new"]
+        #expect(NotificationTap.staleExtras(files: files, intents: [named, "intent:#Intent;end"])
+            == ["-3-0123456789abcdef.new", "4-0000000000000000"])
+    }
 }

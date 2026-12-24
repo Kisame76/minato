@@ -1056,6 +1056,10 @@ public final class ActivityThread {
         handleTopResumedActivityChanged(r, true);
     }
 
+    /** Whether the start intent's extras file was read, and its Bundle (null for none that reads). */
+    private boolean mStartExtrasFileRead;
+    private Bundle mStartExtrasFromFile;
+
     /**
      * The content intent of the notification whose tap started this process (MINATO_START_INTENT, which the host
      * checked already): an explicit intent of an activity of the app's own, without a selector; null for none or any
@@ -1085,7 +1089,23 @@ public final class ActivityThread {
             return null;
         }
         final String extras = intent.getStringExtra(NotificationService.START_EXTRAS);
-        if (extras != null) {
+        final String file = intent.getStringExtra(NotificationService.START_EXTRAS_FILE);
+        if (file != null) {
+            // The parcel that did not fit the URI, read once, as the file goes then whether it reads or not: the start
+            // asks for its intent more than once (the starting window, the task, the launch).
+            if (!mStartExtrasFileRead) {
+                mStartExtrasFileRead = true;
+                mStartExtrasFromFile = extrasFromFile(file);
+            }
+            if (mStartExtrasFromFile != null) {
+                intent.replaceExtras(new Bundle(mStartExtrasFromFile));
+            } else {
+                intent.removeExtra(NotificationService.START_EXTRAS_FILE);
+                if (log) {
+                    Log.w(TAG, "a notification's start intent whose extras do not read");
+                }
+            }
+        } else if (extras != null) {
             // The extras as the app put them in, from their parcel; the app's class loader reads its own Parcelables
             // later (setExtrasClassLoader), as for an intent from a Binder call. A parcel that does not read leaves
             // the URI's own extras, without the key.
@@ -1107,9 +1127,39 @@ public final class ActivityThread {
      * (it never writes an empty Bundle), bytes left after the Bundle, or a parcel that throws.
      */
     private static Bundle extrasFromParcel(String extras) {
+        try {
+            return bundleFromParcel(android.util.Base64.decode(extras, android.util.Base64.URL_SAFE));
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The Bundle in the file NotificationService wrote for a cold tap (START_EXTRAS_FILE, a name of extrasFileName's
+     * form in its EXTRAS_FOLDER), which is deleted here; null when it does not read, as extrasFromParcel.
+     */
+    private static Bundle extrasFromFile(String name) {
+        final java.io.File folder = NotificationService.extrasFolder();
+        if (folder == null || !name.matches("-?[0-9]{1,10}-[0-9a-f]{16}")) {
+            return null;
+        }
+        final java.io.File file = new java.io.File(folder, name);
+        try {
+            if (file.length() > NotificationService.EXTRAS_FILE_BYTES) {
+                return null;
+            }
+            return bundleFromParcel(java.nio.file.Files.readAllBytes(file.toPath()));
+        } catch (java.io.IOException | RuntimeException e) {
+            return null;
+        } finally {
+            file.delete();
+        }
+    }
+
+    /** The Bundle of a parcel's bytes; null for none, bytes left after it, or a parcel that throws. */
+    private static Bundle bundleFromParcel(byte[] bytes) {
         final android.os.Parcel parcel = android.os.Parcel.obtain();
         try {
-            final byte[] bytes = android.util.Base64.decode(extras, android.util.Base64.URL_SAFE);
             if (bytes.length == 0) {
                 return null;
             }

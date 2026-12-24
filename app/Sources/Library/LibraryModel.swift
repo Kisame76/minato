@@ -592,6 +592,9 @@ final class LibraryModel {
     /// as opened for Home's Recently Opened now, since the process ends right after.
     private func start(_ entry: LibraryEntry, startIntent: String? = nil) async {
         guard let paths else { return }
+        // The extras of notifications no longer shown go before the app starts (ADR-0074 decision 4).
+        let extras = paths.dataDirectory(for: entry.id).appendingPathComponent("data/notification-extras")
+        await NotificationHost.removeStaleExtras(package: entry.id, folder: extras, keeping: startIntent)
         do {
             try LaunchRequestStore(folder: paths.applicationSupport)
                 .write(LaunchRequest(package: entry.id, time: .now, startIntent: startIntent))
