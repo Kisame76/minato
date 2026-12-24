@@ -137,7 +137,25 @@ enum Texts {
         case .appNotReady(let entry):
             launchProblem(of: entry)
         case .quitUnexpectedly(let notice):
-            ("“\(notice.name)” quit unexpectedly.", lastSessionCause(notice.cause))
+            ("“\(notice.name)” quit unexpectedly.", notice.reason.map(stopReason) ?? lastSessionCause(notice.cause))
+        }
+    }
+
+    /// The notice's message for a session the runtime named a reason for (StopReason). The reason most likely holds,
+    /// and one stop proves nothing about the app as a whole, so the text leaves the verdict open.
+    private static func stopReason(_ reason: StopReason) -> String {
+        switch reason {
+        case .secondProcess:
+            "It tried to start a second process, which iOS doesn’t allow. "
+                + "If this happens every time, it can’t run in Minato."
+        }
+    }
+
+    /// Get Info's footer for an app whose last session the runtime named a reason for, until its next start.
+    static func stopReason(_ name: String, _ reason: StopReason) -> String {
+        switch reason {
+        case .secondProcess:
+            "Last time, “\(name)” quit after it tried to start a second process, which iOS doesn’t allow."
         }
     }
 

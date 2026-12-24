@@ -244,6 +244,23 @@ struct AppReportTests {
         #expect(line(1).contains("Last session: it closed itself 1 second after it opened\n"))
     }
 
+    /// The runtime's stop reason has its own line in the text and in the form's details, also from Get Info, where
+    /// no end is known, and makes the end a crash in the form's "What happens".
+    @Test func aStopReasonIsNamedInTheTextAndTheForm() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let entry = try await entry(sandbox)
+        func report(_ ending: AppReport.Ending?) -> AppReport {
+            AppReport(entry: entry, device: device, status: "Ready", issues: [], ending: ending, log: nil,
+                      stopReason: .secondProcess)
+        }
+        let line = "Stop reason: it tried to start a second process, which iOS does not allow"
+        let crash = report(.signal(11, name: "SIGSEGV"))
+        #expect(crash.summary.contains("Last session: it ended with signal 11 (SIGSEGV)\n\(line)\n"))
+        #expect(try fields(crash.url)["details"]?.hasSuffix("\n" + line) == true)
+        #expect(report(nil).summary.hasSuffix("\n\(line)\n") && report(nil).what == .crashes)
+    }
+
     /// The runtime's record of the end (LastSessionNotice.record) follows the end's line, indented, in the text the
     /// user reads and trims; the form's URL leaves it out, as it does the log.
     @Test func theEndsRecordFollowsItsLineInTheTextOnly() async throws {

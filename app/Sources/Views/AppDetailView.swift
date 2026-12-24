@@ -12,6 +12,7 @@ struct AppDetailView: View {
     @State private var report: AppReport?
     /// The seconds after which the app closed itself at its last start.
     @State private var closedItself: Int?
+    @State private var stopReason: StopReason?
     #if DEBUG
     /// Debug builds: what the converter did to the app's libraries, numbers only (DebugNativeCounts).
     @State private var nativeCounts: String?
@@ -30,7 +31,12 @@ struct AppDetailView: View {
                         }
                     }
                 } footer: {
-                    if let closedItself { Text(Texts.closedItself(entry.displayName, seconds: closedItself)) }
+                    // The runtime's reason says more than that the app closed itself.
+                    if let stopReason {
+                        Text(Texts.stopReason(entry.displayName, stopReason))
+                    } else if let closedItself {
+                        Text(Texts.closedItself(entry.displayName, seconds: closedItself))
+                    }
                 }
 
                 if entry.state == .ready, let shown = profile {
@@ -137,6 +143,7 @@ struct AppDetailView: View {
             .onAppear {
                 profile = model.profile(of: entry)
                 closedItself = model.closedItself(entry)
+                stopReason = model.stopReason(entry)
             }
             #if DEBUG
             // The converter reads every library, a Unity app's over 100 MB: off the main thread, and the section

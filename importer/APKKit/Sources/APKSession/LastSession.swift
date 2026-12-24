@@ -1,3 +1,4 @@
+import APKLibrary
 import Darwin
 import Foundation
 
@@ -38,12 +39,15 @@ public struct LastSessionNotice: Equatable, Sendable {
     /// The runtime's record after the status line, as it writes it at a kill of itself or a crash: the cause, then
     /// the registers and frames with the libraries named or masked (Runtime); empty in a status of an older build.
     public var record: [String]
+    /// Why the session stopped, where the runtime named it: the notice says it instead of the cause.
+    public var reason: StopReason?
 
-    public init(name: String, cause: Cause, package: String? = nil, record: [String] = []) {
+    public init(name: String, cause: Cause, package: String? = nil, record: [String] = [], reason: StopReason? = nil) {
         self.name = name
         self.cause = cause
         self.package = package
         self.record = record
+        self.reason = reason
     }
 
     private static let signalNames = [
@@ -108,16 +112,21 @@ public struct LastSessionStore: Sendable {
     /// Read once, then removed: what the library shows, nil for an end that went right.
     public func take() -> LastSessionNotice? {
         let session = read()
-        let (status, record) = Self.status((try? String(contentsOf: statusFile, encoding: .utf8)) ?? "")
+        let (status, record, reason) = Self.status((try? String(contentsOf: statusFile, encoding: .utf8)) ?? "")
         try? FileManager.default.removeItem(at: recordFile)
         try? FileManager.default.removeItem(at: statusFile)
         guard let session else { return nil }
-        let notice = { LastSessionNotice(name: session.name, cause: $0, package: session.package, record: record) }
+        let notice = {
+            LastSessionNotice(name: session.name, cause: $0, package: session.package, record: record, reason: reason)
+        }
         if let failure = session.failure { return notice(.failure(failure)) }
         // An exit code, through the end handler or not (the decision, 2026-11-01).
         if let status, (1...128).contains(status) {
             return notice(.exitStatus(status))
         }
+        // A kill of itself with the runtime's reason shows, though it went through the end handler: the reason comes
+        // only with a signal soon after a refused second process (the runtime's stop-reason contract).
+        if let status, status > 128, reason != nil { return notice(.signal(status - 128)) }
         // Otherwise an end through the end handler is no crash, a kill of itself's 137 too; nor is a restart to the
         // library, which marks the end too.
         if session.endedItself == true { return nil }
@@ -133,16 +142,23 @@ public struct LastSessionStore: Sendable {
     static let recordLineLength = 160
 
     /// The status file's first line, the exit status or 128 + the signal, as the number; the lines after it, which
-    /// the runtime writes at a kill of itself or a crash, as the record, blank ones left out.
-    static func status(_ text: String) -> (Int32?, [String]) {
+    /// the runtime writes at a kill of itself or a crash, as the record, blank ones left out; and the stop reason the
+    /// runtime names on its last line: every "reason: " line leaves the record, and the last one counts.
+    static func status(_ text: String) -> (Int32?, [String], StopReason?) {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard let first = lines.first else { return (nil, []) }
+        guard let first = lines.first else { return (nil, [], nil) }
+        var reason: StopReason?
         let record = lines.dropFirst()
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+            .filter { line in
+                guard line.hasPrefix(StopReason.recordPrefix) else { return true }
+                reason = StopReason(recordLine: line)
+                return false
+            }
             .prefix(recordLines)
             .map { String($0.prefix(recordLineLength)) }
-        return (Int32(first.trimmingCharacters(in: .whitespacesAndNewlines)), Array(record))
+        return (Int32(first.trimmingCharacters(in: .whitespacesAndNewlines)), Array(record), reason)
     }
 
     private func read() -> LastSession? {
@@ -151,5 +167,15 @@ public struct LastSessionStore: Sendable {
 
     private func write(_ session: LastSession) {
         try? JSONEncoder().encode(session).write(to: recordFile, options: .atomic)
+    }
+}
+
+extension StopReason {
+    /// The start of the status file's line that names the reason (the runtime's stop-reason contract, version 1).
+    static let recordPrefix = "reason: "
+
+    /// "reason: <kind>"; nil for a kind this Minato does not know, so that its notice stays the plain one.
+    init?(recordLine line: String) {
+        self.init(rawValue: line.dropFirst(Self.recordPrefix.count).trimmingCharacters(in: .whitespaces))
     }
 }

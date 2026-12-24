@@ -1,3 +1,4 @@
+import APKLibrary
 import Darwin
 import Foundation
 import Testing
@@ -170,6 +171,29 @@ struct LastSessionTests {
         #expect(notice.record.first == "signal: 11 (SIGSEGV)")
         #expect(notice.record[1] == String(long.prefix(160)))
         #expect(notice.record.last == "#9 app library 1+0x9")
+    }
+
+    /// The runtime's stop reason on the status file's last line (its stop-reason contract) goes to the notice, which
+    /// says it instead of the signal, and leaves the record, also behind a full one; an unknown kind leaves only the
+    /// plain notice.
+    @Test func theRuntimesStopReasonGoesFromTheRecordToTheNotice() throws {
+        func notice(_ text: String, endedItself: Bool = false) throws -> LastSessionNotice? {
+            let descriptor = store.begin(Self.session)
+            try #require(descriptor >= 0)
+            Self.report(text, to: descriptor)
+            if endedItself { store.ended() }
+            return store.take()
+        }
+        let frames = (0..<14).map { "#\($0) app library 47+0x\($0)" }.joined(separator: "\n")
+        let crash = try #require(try notice("139\nsignal: 11 (SIGSEGV)\n\(frames)\nreason: second-process\n"))
+        #expect(crash.cause == .signal(11) && crash.reason == .secondProcess)
+        #expect(crash.record.count == 12 && !crash.record.contains { $0.hasPrefix("reason") })
+        // A kill of itself goes through the end handler, which shows nothing without a reason.
+        let kill = try #require(try notice("137\nkilled itself with signal 9 (Killed)\nreason: second-process\n",
+                                           endedItself: true))
+        #expect(kill.cause == .signal(9) && kill.reason == .secondProcess)
+        let unknown = try #require(try notice("134\nsignal: 6 (SIGABRT)\nreason: other-kind\n"))
+        #expect(unknown.cause == .signal(6) && unknown.reason == nil && unknown.record == ["signal: 6 (SIGABRT)"])
     }
 
     /// A record of an older build, without the end, reads as before: a crash is still shown.

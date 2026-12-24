@@ -676,7 +676,10 @@ final class LibraryModel {
         try await library.remove(id: entry.id)
         // Its WebViews' data goes with it, as on Android (ADR-0056 decision 7).
         if !entry.id.hasPrefix("file:") { await removeWebData(of: entry) }
-        if let paths { ClosedItselfStore(folder: paths.applicationSupport).forget(package: entry.id) }
+        if let paths {
+            ClosedItselfStore(folder: paths.applicationSupport).forget(package: entry.id)
+            StopReasonStore(folder: paths.applicationSupport).forget(package: entry.id)
+        }
         // The app's notifications go with it (ADR-0074 decision 4).
         NotificationHost.shared.removeAll(package: entry.id)
     }
@@ -693,13 +696,20 @@ final class LibraryModel {
         paths.flatMap { ClosedItselfStore(folder: $0.applicationSupport).seconds(of: entry.id) }
     }
 
+    /// The reason the app's last session stopped for, as the runtime named it, for Get Info's footer and the report;
+    /// nil when it named none or the app started again since.
+    func stopReason(_ entry: LibraryEntry) -> StopReason? {
+        paths.flatMap { StopReasonStore(folder: $0.applicationSupport).reason(of: entry.id) }
+    }
+
     /// The app's report for Report a Problem (ADR-0070): Get Info's status line and issues, how its last session
     /// ended where the caller knows it with the runtime's record of it, else that it closed itself, and the last
     /// session's kept log.
     /// The platform's public libraries (public.libraries.txt), whose names a report keeps (AppReport).
     @ObservationIgnored private var platformLibraries: Set<String> = []
 
-    func report(of entry: LibraryEntry, ending: AppReport.Ending? = nil, record: [String] = []) -> AppReport {
+    func report(of entry: LibraryEntry, ending: AppReport.Ending? = nil, record: [String] = [],
+                stopReason: StopReason? = nil) -> AppReport {
         let log = paths.flatMap { paths in
             try? String(contentsOf: SessionLog(folder: paths.sessionLogDirectory).keptFile(for: entry.id),
                         encoding: .utf8)
@@ -707,7 +717,8 @@ final class LibraryModel {
         return AppReport(entry: entry, device: .current, status: Texts.statusLine(Texts.status(of: entry)),
                          issues: (entry.report?.compatibility.issues ?? []).map(Texts.issue),
                          ending: ending ?? closedItself(entry).map { .closedItself(seconds: $0) }, log: log,
-                         record: ending == nil ? [] : record, platformLibraries: platformLibraries)
+                         record: ending == nil ? [] : record, platformLibraries: platformLibraries,
+                         stopReason: stopReason ?? self.stopReason(entry))
     }
 
     /// Every installed app's space for Settings › Storage, largest first (Library.storage).
@@ -730,6 +741,7 @@ final class LibraryModel {
         if let paths {
             LastSessionStore(folder: paths.applicationSupport).forget(package: entry.id)
             ClosedItselfStore(folder: paths.applicationSupport).forget(package: entry.id)
+            StopReasonStore(folder: paths.applicationSupport).forget(package: entry.id)
         }
     }
 

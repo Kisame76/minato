@@ -71,6 +71,8 @@ public struct AppReport: Sendable, Equatable, Identifiable {
     /// Every compatibility issue in Get Info's words.
     public var issues: [String]
     public var ending: Ending?
+    /// Why the last session stopped, where the runtime named it (StopReason).
+    public var stopReason: StopReason?
     /// The kept lines of the last session's guest log.
     public var log: String?
     /// The runtime's record of the end: its cause, registers and frames (LastSessionNotice.record).
@@ -84,7 +86,9 @@ public struct AppReport: Sendable, Equatable, Identifiable {
     public var includesLog = false
 
     public init(entry: LibraryEntry, device: Device, status: String, issues: [String], ending: Ending?,
-                log: String?, record: [String] = [], platformLibraries: Set<String> = []) {
+                log: String?, record: [String] = [], platformLibraries: Set<String> = [],
+                stopReason: StopReason? = nil) {
+        self.stopReason = stopReason
         self.platformLibraries = platformLibraries
         self.entry = entry
         self.device = device
@@ -105,7 +109,7 @@ public struct AppReport: Sendable, Equatable, Identifiable {
         switch ending {
         case .signal: return .crashes
         case .startFailed: return .doesNotStart
-        case .endedByIOS, .exitStatus, .closedItself, nil: return nil
+        case .endedByIOS, .exitStatus, .closedItself, nil: return stopReason == nil ? nil : .crashes
         }
     }
 
@@ -193,6 +197,13 @@ public struct AppReport: Sendable, Equatable, Identifiable {
         }
     }
 
+    private var stopReasonLine: String? {
+        switch stopReason {
+        case .secondProcess: "it tried to start a second process, which iOS does not allow"
+        case nil: nil
+        }
+    }
+
     /// Everything but the log, which the sheet shows under its own heading.
     public var summary: String {
         var lines = ["Minato: \(device.minato)", "iPhone: \(device.model), iOS \(device.ios)", ""]
@@ -228,6 +239,7 @@ public struct AppReport: Sendable, Equatable, Identifiable {
             lines.append("Last session: \(cut(endingLine))")
             lines += record.map { "  " + cut($0) }
         }
+        if let stopReasonLine { lines.append("Stop reason: \(stopReasonLine)") }
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -253,7 +265,8 @@ public struct AppReport: Sendable, Equatable, Identifiable {
         if let format { fields.append(("format", format.rawValue)) }
         var named = self
         named.namesApp = false
-        let details = ["Minato shows: \(named.cut(status))", endingLine.map { "Last session: \(named.cut($0))" }]
+        let details = ["Minato shows: \(named.cut(status))", endingLine.map { "Last session: \(named.cut($0))" },
+                       stopReasonLine.map { "Stop reason: \($0)" }]
             .compactMap { $0 }
         fields.append(("details", details.joined(separator: "\n")))
         let query = fields.map { "\(Self.encoded($0.0))=\(Self.encoded($0.1))" }.joined(separator: "&")

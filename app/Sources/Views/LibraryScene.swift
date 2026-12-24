@@ -107,7 +107,8 @@ struct LibraryScene: View {
             return library.report(of: entry)
         case .quitUnexpectedly(let notice):
             guard let entry = library.items.first(where: { $0.id == notice.package })?.entry else { return nil }
-            return library.report(of: entry, ending: AppReport.Ending(notice.cause), record: notice.record)
+            return library.report(of: entry, ending: AppReport.Ending(notice.cause), record: notice.record,
+                                  stopReason: notice.reason)
         }
     }
 

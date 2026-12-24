@@ -28,6 +28,7 @@ enum SessionEndReport {
         let closed = ClosedItselfStore(folder: paths.applicationSupport)
         closed.forget(package: entry.id)
         self.closed = closed
+        StopReasonStore(folder: paths.applicationSupport).forget(package: entry.id)
         package = entry.id
         start = ProcessInfo.processInfo.systemUptime
         apkrt_report_exit_status(descriptor)

@@ -121,6 +121,10 @@ struct MinatoApp: App {
         // An end of game mode that went wrong shows once, at the library's next start without a request.
         if case .library(nil) = mode, let notice = LastSessionStore(folder: paths.applicationSupport).take() {
             mode = .library(.quitUnexpectedly(notice))
+            // Its reason stays in Get Info until the app's next start.
+            if let reason = notice.reason, let package = notice.package {
+                StopReasonStore(folder: paths.applicationSupport).record(package: package, reason: reason)
+            }
         }
         // A session that crashed or that iOS ended left its raw log: its last lines are kept now (ADR-0070).
         try? SessionLog(folder: paths.sessionLogDirectory).keepLeftovers()
