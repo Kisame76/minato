@@ -293,7 +293,8 @@ signatures. A crash names its cause when the app returns to the library.
   dynamic recompilers in emulators) fail unless they have an interpreter of their own. An optional JIT path
   through StikDebug may come later; it will never be required.
 - No Google Play services. They are reported as absent, so push messages, Play Billing, Play Games, Google Sign-In,
-  the Maps SDK and Play Integrity do not work, and an app built around one of them fails or degrades.
+  the Maps SDK and Play Integrity do not work, and an app built around one of them fails or degrades. The Privacy
+  Sandbox (Ad Services) is absent as well, as on phones without Google's modules: its SDK extension version is 0.
 - No bypassing of Play Integrity, license checks (LVL), anti-cheat or DRM. Apps that enforce them refuse to run,
   and protected video (Widevine) does not play.
 

@@ -8,7 +8,9 @@ import java.util.Map;
 /**
  * The versions of the SDK extensions, as Android 15's SdkExtensions answers them: the extension versions the system
  * image carries, read from the build.version.extensions.* properties (13 each when a property is not set, as the
- * emulator image of Android 15 answers), 0 for a number that is no extension.
+ * emulator image of Android 15 answers), 0 for a number that is no extension. Ad Services is the exception, a
+ * deliberate deviation from the emulator image: Minato has no Ad Services module, so its version is 0, as on a
+ * device without it, and libraries that check it first (androidx.privacysandbox.ads) take the absent path.
  */
 public final class SdkExtensions {
     /** The extension of the Android Ad Services module. */
@@ -29,7 +31,7 @@ public final class SdkExtensions {
         map.put(33, SystemProperties.getInt("build.version.extensions.t", CURRENT));
         map.put(34, SystemProperties.getInt("build.version.extensions.u", CURRENT));
         map.put(35, SystemProperties.getInt("build.version.extensions.v", CURRENT));
-        map.put(AD_SERVICES, SystemProperties.getInt("build.version.extensions.ad_services", CURRENT));
+        map.put(AD_SERVICES, 0);
         return Collections.unmodifiableMap(map);
     }
 
