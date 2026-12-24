@@ -24,12 +24,14 @@ runs in a child of this script under sandbox-exec with tools/corpus.sb: it reads
 system, writes only its run's folder and networks only on loopback, and the child refuses to run an APK when it can
 read the user's home folder. An app's run folder goes once its child has ended, unless --keep-work keeps it. --build
 takes ART, bionic, hwui, framework-res, ICU's data and the framework from another build folder than the repo's, such
-as a trial's before its landing. --check-sandbox shows that the profile holds: no home folder, no address beyond the
-host, loopback yes.
+as a trial's before its landing. --gapscan starts a Java app with the gap scanner's switch (MINATO_GAPSCAN=1, as
+GuestStart's extra entry): ActivityThread scans the app's base.apk before its Application, and the JSON keeps the
+scan's gapscan lines under "gapscan" (they are not findings of the run); off by default. --check-sandbox shows
+that the profile holds: no home folder, no address beyond the host, loopback yes.
 Python 3.9.
 
-Usage: corpus-run.py [--seconds <n>] [--native <build dir>] [--build <build folder>] [--graphics] [--keep-work]
-                     <list.json> <out folder>
+Usage: corpus-run.py [--seconds <n>] [--native <build dir>] [--build <build folder>] [--graphics] [--gapscan]
+                     [--keep-work] <list.json> <out folder>
        corpus-run.py --check-sandbox [--without-profile]
 A list: {"apks": [{"apk": <path from the repo>, "package"?, "version"?, "url"?, "sha256"?, "license"?}, ...]}.
 """
@@ -53,6 +55,8 @@ LIFECYCLE = "start,tap:645:1398,swipe:300:1398:1000:1398:200,background,foregrou
 FIRST_POST = "apk-run: the first post of window"
 # ActivityMetricsLogger's line for a launch, which our ActivityThread logs at the window's first draw.
 DISPLAYED = re.compile(r"^I/ActivityTaskManager: Displayed (\S+) for user \d+: (\S+)$")
+# A line of the gap scanner (--gapscan), under its tag gapscan.
+GAPSCAN = re.compile(r"^[VDIWEF]/gapscan\s*: ?(.*)$")
 # apk-run's line once the session's start was answered: every callback of the start returned.
 START_ANSWERED = "apk-run: the start was answered"
 # apk-run's line for each window after a touch step (headless_host.h's Buffers).
@@ -255,7 +259,7 @@ def duration_ms(text):
     return -total if match.group(1) == "-" else total
 
 
-def run_one(entry, out, seconds, native, build, graphics):
+def run_one(entry, out, seconds, native, build, graphics, gapscan=False):
     """In the sandbox: the levels, findings and log of one APK, as JSON in `out`."""
     try:
         os.listdir(HOME)
@@ -348,7 +352,8 @@ def run_one(entry, out, seconds, native, build, graphics):
                     apk_convert, apk_run, os.path.join(work, "run"),
                     os.path.join(build, "framework-native", "app_process64"),
                     os.path.join(build, "framework", "framework.jar"), apk, record["package"], None, mounts=mounts,
-                    configuration=CONFIGURATION, lifecycle=LIFECYCLE)
+                    configuration=CONFIGURATION, lifecycle=LIFECYCLE,
+                    environment=["MINATO_GAPSCAN=1"] if gapscan else ())
         except SystemExit as error:
             log += f"\n{error}"
     if result is not None:
@@ -375,7 +380,14 @@ def run_one(entry, out, seconds, native, build, graphics):
         "lives": bool(result is not None and starts and
                       (record["alive_at_end"] or result.returncode == 0) and result.returncode >= 0),
     })
-    record["findings"], record["first_failure"] = findings_of(log)
+    if gapscan:
+        # The scan's own lines: what the app's dex names that the boot class path lacks, not a failure of the run.
+        scanned = [line for line in lines if GAPSCAN.match(line)]
+        record["gapscan"] = [GAPSCAN.match(line).group(1) for line in scanned]
+        log_for_findings = "\n".join(line for line in lines if not GAPSCAN.match(line))
+    else:
+        log_for_findings = log
+    record["findings"], record["first_failure"] = findings_of(log_for_findings)
     if result is not None and result.returncode < 0:
         record["findings"].setdefault("signal", []).append(f"signal {-result.returncode}")
         record["first_failure"] = record["first_failure"] or {"kind": "signal", "text": f"signal {-result.returncode}"}
@@ -394,14 +406,18 @@ def main():
         return
     if arguments[:1] == ["--one"]:
         entry, out, seconds, native = json.loads(arguments[1]), arguments[2], float(arguments[3]), arguments[4]
-        run_one(entry, out, seconds, native, arguments[5], arguments[6:] == ["--graphics"])
+        run_one(entry, out, seconds, native, arguments[5], "--graphics" in arguments[6:], "--gapscan" in arguments[6:])
         return
     # build/native/macos: Runtime's rollout folder, with apk-run, graphics-run and apk-convert of main's HEAD.
     seconds, native, graphics, keep_work = 120.0, os.path.join("build", "native", "macos"), False, False
+    gapscan = False
     build = os.path.join(REPO, "build")
-    while arguments[:1] in (["--seconds"], ["--native"], ["--build"], ["--graphics"], ["--keep-work"]):
+    while arguments[:1] in (["--seconds"], ["--native"], ["--build"], ["--graphics"], ["--gapscan"], ["--keep-work"]):
         if arguments[0] == "--graphics":
             graphics, arguments = True, arguments[1:]
+            continue
+        if arguments[0] == "--gapscan":
+            gapscan, arguments = True, arguments[1:]
             continue
         if arguments[0] == "--keep-work":
             keep_work, arguments = True, arguments[1:]
@@ -432,7 +448,8 @@ def main():
             os.link(os.path.join(REPO, path), staged)
     for entry in entries:
         command = sandbox_command([sys.executable, os.path.abspath(__file__), "--one", json.dumps(entry), out,
-                                   str(seconds), native, build] + (["--graphics"] if graphics else []), out)
+                                   str(seconds), native, build] + (["--graphics"] if graphics else [])
+                                  + (["--gapscan"] if gapscan else []), out)
         child = subprocess.run(command, env=environment, capture_output=True, text=True)
         name = os.path.splitext(os.path.basename(entry["apk"]))[0]
         if not keep_work:
