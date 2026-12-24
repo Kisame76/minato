@@ -11,8 +11,6 @@ failures=0
 FILES=(README.md CHANGELOG.md THIRD_PARTY.md project.yml docs/COMPATIBILITY.md docs/BENCHMARKS.md
   fixtures/expected/service-inventory-test.logcat fixtures/apps/sdl-audio-test/main.c third_party/sources.json
   tools/renpy-check.sh tools/build-framework-native.sh tools/build-bionic.sh runtime/android/stubgen.py
-  importer/APKKit/Sources/APKSession
-  importer/APKKit/Sources/APKLibrary/HomeScreenGrid.swift framework/java/android/app/LocalAlarmManager.java
   framework/java/android/app/NotificationService.java
   framework/tests/java/com/android/minato/notifications/NotificationTextTest.java)
 fresh() {
@@ -40,12 +38,8 @@ fresh; edit docs/COMPATIBILITY.md "Android 15's 88 public system services" "Andr
 expect "a doctored service count in COMPATIBILITY is WRONG" 1 "WRONG services: COMPATIBILITY, public"
 fresh; edit docs/COMPATIBILITY.md "**17 closed," "**18 closed,"
 expect "a doctored closed count is WRONG" 1 "WRONG gaps: closed in total"
-fresh; edit CHANGELOG.md "closed itself within 10 seconds" "closed itself within 12 seconds"
-expect "a doctored number in the CHANGELOG is WRONG" 1 "WRONG changelog: an app that closed itself"
-fresh; edit importer/APKKit/Sources/APKSession/ClosedItself.swift "window: Double = 10" "window: Double = 12"
-expect "a doctored source constant is WRONG" 1 "WRONG changelog: an app that closed itself"
-fresh; edit CHANGELOG.md "at most once in 60 seconds" "at most once a minute"
-expect "a reworded sentence is WRONG, not silently OK" 1 "WRONG changelog: onLowMemory.*not in the text"
+fresh; edit docs/COMPATIBILITY.md "Android 15's 88 public system services" "the public system services of Android 15"
+expect "a reworded sentence is WRONG, not silently OK" 1 "WRONG services: COMPATIBILITY, public.*not in the text"
 fresh; edit README.md "iOS 26 or later" "iOS 25 or later"
 expect "a doctored platform number in the README is WRONG" 1 "WRONG platform: iOS floor"
 fresh; edit docs/COMPATIBILITY.md "MoltenVK 1.4.2 reports" "MoltenVK 1.4.3 reports"

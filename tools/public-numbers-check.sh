@@ -78,8 +78,11 @@ C = "docs/COMPATIBILITY.md"
 R = "README.md"
 L = "CHANGELOG.md"
 unreleased = flat(read(L)) if os.path.isfile(os.path.join(ROOT, L)) else ""
-if "## Unreleased" in unreleased:  # the current sections only: Unreleased and the newest release, whose notes a
-    rest = unreleased.split("## Unreleased", 1)[1]  # release moves out of Unreleased
+# The current sections only: Unreleased and the newest release, whose notes a release moves out of Unreleased. Older
+# releases' notes describe their release, which the tree may since have outgrown, so they are not checked: a row for a
+# changelog sentence lives while the sentence is in these sections, and goes when the next release moves it out.
+if "## Unreleased" in unreleased:
+    rest = unreleased.split("## Unreleased", 1)[1]
     unreleased = "## Unreleased" + "".join(re.split(r"( ## \d)", rest, 2)[:3])
 
 
@@ -202,61 +205,6 @@ def code_facts():
 guarded("code facts", code_facts)
 
 
-def window_of_closed_itself():
-    value = re.search(r"static let window: Double = (\d+)",
-                      read("importer/APKKit/Sources/APKSession/ClosedItself.swift"))
-    if unreleased:
-        check("changelog: an app that closed itself within N seconds",
-              changelog_claims(r"closed itself within (\d+) seconds"), int(value.group(1)) if value else -1,
-              "ClosedItself.window")
-
-
-guarded("closed itself", window_of_closed_itself)
-
-
-def alarms():
-    value = re.search(r"MIN_FUTURITY = (\d+)_?(\d+)L?;", read("framework/java/android/app/LocalAlarmManager.java"))
-    if unreleased:
-        check("changelog: alarms at N seconds at the earliest", changelog_claims(r"at (\d+) seconds at the earliest"),
-              int(value.group(1) + value.group(2)) / 1000 if value else -1, "LocalAlarmManager.MIN_FUTURITY")
-
-
-guarded("alarms", alarms)
-
-
-def low_memory():
-    value = re.search(r"lowMemoryInterval: Duration = \.seconds\((\d+)\)",
-                      read("importer/APKKit/Sources/APKSession/SessionBridge.swift"))
-    if unreleased:
-        check("changelog: onLowMemory at most once in N seconds", changelog_claims(r"at most once in (\d+) seconds"),
-              int(value.group(1)) if value else -1, "SessionBridge.lowMemoryInterval")
-
-
-guarded("low memory", low_memory)
-
-
-def grid():
-    value = re.search(r"static let columns = (\d+)", read("importer/APKKit/Sources/APKLibrary/HomeScreenGrid.swift"))
-    if unreleased:
-        check("changelog: the library shows N apps side by side", changelog_claims(r"shows (\w+) apps side by side"),
-              int(value.group(1)) if value else -1, "HomeScreenGrid.columns")
-
-
-guarded("grid", grid)
-
-
-def background_trace():
-    value = re.search(r"afterReturn: Duration = \.seconds\((\d+)\)",
-                      read("importer/APKKit/Sources/APKSession/BackgroundTrace.swift"))
-    if unreleased:
-        check("changelog: the memory N seconds after the return",
-              changelog_claims(r"memory before and (\w+) seconds after the return"),
-              int(value.group(1)) if value else -1, "BackgroundTrace.afterReturn")
-
-
-guarded("background trace", background_trace)
-
-
 def notification_limit():
     source = read("framework/java/android/app/NotificationService.java")
     limit = re.search(r"INTENT_BYTES = (\d+);", source)
@@ -276,22 +224,6 @@ def notification_limit():
 
 
 guarded("notifications", notification_limit)
-
-
-def msaa_buffer():
-    # 1290 x 2796 pixels, 4 bytes, 4 samples, in MiB: the arithmetic the sentence rests on.
-    if unreleased:
-        found = re.search(r"saves about (\d+) MiB for (\d+)x at (\d+) x (\d+) pixels", unreleased)
-        if found:
-            mib = int(found.group(3)) * int(found.group(4)) * 4 * int(found.group(2)) / 1048576
-            check("changelog: the multisample buffer in MiB", [int(found.group(1))], round(mib),
-                  "width x height x 4 bytes x samples")
-        else:
-            results.append(("WRONG", "changelog: the multisample buffer in MiB",
-                            "the sentence is not in the text any more"))
-
-
-msaa_buffer()
 
 
 width = max(len(label) for _, label, _ in results) if results else 0
