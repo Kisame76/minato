@@ -25,6 +25,8 @@
 //   media-codec-audio-test] and c2.android.mp3.decoder, c2.android.flac.decoder and c2.android.raw.decoder
 //   [verified: media-codec-decoders-test] and c2.android.opus.decoder [verified: media-codec-opus-test]: software
 //   only, their canonical names, AAC's profiles, and the limits of Android's media_codecs_sw.xml, 32 instances each.
+//   So is the AAC encoder, c2.android.aac.encoder with its alias, as an encoder: its limits there, but two channels
+//   and AAC-LC alone, the encoder's (named limits). An encoder made by name is made as any codec by name.
 // Left out, their natives not registered: secure input, the block model, input surfaces, tunneling, vendor parameters
 // and audio presentations (UnsatisfiedLinkError, as no codec of ours has them).
 #define LOG_TAG "MediaCodec_JNI"
@@ -801,28 +803,35 @@ void put_integer(JNIEnv *env, jobject map, const char *key, jint value) {
     env->DeleteLocalRef(v);
 }
 
-/// An audio decoder's capabilities: AAC's profiles as C2SoftAacDec lists them (LEVEL_UNUSED, 0), none for the
-/// others, no color formats, and the details MediaCodecInfo's AudioCapabilities reads, media_codecs_sw.xml's limits.
+/// An audio codec's capabilities: AAC's profiles as C2SoftAacDec lists them (LEVEL_UNUSED, 0) and the AAC encoder's
+/// LC, none for the others, no color formats, and the details MediaCodecInfo's AudioCapabilities reads,
+/// media_codecs_sw.xml's limits.
 jobject audio_capabilities(JNIEnv *env, const minato_media_codec_info *info) {
     struct Limits {
-        const char *type, *bitrates, *channels, *rates;
+        const char *type;
+        int encoder;
+        const char *bitrates, *channels, *rates;
     };
     static const Limits limits[] = {
-            {"audio/mp4a-latm", "8000-510000", "8", "7350,8000,11025,12000,16000,22050,24000,32000,44100,48000"},
-            {"audio/mpeg", "8000-320000", "2", "8000,11025,12000,16000,22050,24000,32000,44100,48000"},
-            {"audio/flac", "1-21000000", "8", "1-655350"},
-            {"audio/raw", "1-10000000", "12", "8000-192000"},
-            {"audio/opus", "6000-510000", "8", "8000,12000,16000,24000,48000"},
-            {"audio/vorbis", "32000-500000", "8", "8000-96000"},
+            {"audio/mp4a-latm", 0, "8000-510000", "8", "7350,8000,11025,12000,16000,22050,24000,32000,44100,48000"},
+            {"audio/mpeg", 0, "8000-320000", "2", "8000,11025,12000,16000,22050,24000,32000,44100,48000"},
+            {"audio/flac", 0, "1-21000000", "8", "1-655350"},
+            {"audio/raw", 0, "1-10000000", "12", "8000-192000"},
+            {"audio/opus", 0, "6000-510000", "8", "8000,12000,16000,24000,48000"},
+            {"audio/vorbis", 0, "32000-500000", "8", "8000-96000"},
+            // c2.android.aac.encoder: two channels where Android's takes six (a named limit).
+            {"audio/mp4a-latm", 1, "8000-960000", "2", "8000,11025,12000,16000,22050,24000,32000,44100,48000"},
     };
     const Limits *limit = &limits[0];
     for (const Limits &each : limits) {
-        if (strcmp(each.type, info->type) == 0) limit = &each;
+        if (strcmp(each.type, info->type) == 0 && each.encoder == (info->encoder != 0 ? 1 : 0)) limit = &each;
     }
     // CodecProfileLevel's AACObjectLC 2, HE 5, LD 23, ERLC... as C2SoftAacDec lists them: LC, HE, HE_PS 29, LD,
-    // ELD 39, ER_SCALABLE 20, XHE 42.
+    // ELD 39, ER_SCALABLE 20, XHE 42. The encoder's LC alone (a named limit: C2SoftAacEnc's also HE, HE_PS, LD
+    // and ELD).
     const jint aac[] = {2, 5, 29, 23, 39, 20, 42};
-    const jsize count = limit == &limits[0] ? sizeof aac / sizeof *aac : 0;
+    const bool aac_type = strcmp(limit->type, "audio/mp4a-latm") == 0;
+    const jsize count = !aac_type ? 0 : limit->encoder != 0 ? 1 : static_cast<jsize>(sizeof aac / sizeof *aac);
     jobjectArray profiles = env->NewObjectArray(count, gFields.profileLevelClass, nullptr);
     for (jsize n = 0; profiles != nullptr && n < count; n++) {
         jobject level = env->NewObject(gFields.profileLevelClass, gFields.profileLevelConstructor);

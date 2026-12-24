@@ -202,7 +202,8 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   The Preset Reverb and Environmental Reverb add a tail (decay time, high-frequency decay, level) to the streams of
   their session, also as an approximation; the reflections are not played, as in Android's bundle. The Visualizer shows
   the app's whole mix, `MediaPlayer` included, after the effects and the player's volume, also while a player plays at a
-  speed other than 1. Recording to a file (`MediaRecorder`) and the `MediaCodec` encoders are not in.
+  speed other than 1. `MediaCodec` encodes AAC (AAC-LC, mono or stereo); its other encoders and recording to a file
+  (`MediaRecorder`) are not in.
 - Runtimes that need a JIT: the import names the engine and refuses an app whose engine library cannot run, and
   Get Info says when an engine needs a JIT, which iOS does not allow (Mono without AOT images, CoreCLR, a LuaJIT the
   switch cannot reach, emulators' recompilers). Minato switches Mono to its interpreter when the app starts it, so a

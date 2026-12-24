@@ -13,7 +13,9 @@
 // table of contents is not one gives nothing. Opus surround (media-codec-opus-test's opus51.ogg and opus71.ogg, mapping
 // family 1, a sine of its own in each channel): each channel gives its stream's sine in the stream map's order, as
 // libopus's multistream decoder does, also in family 255 and with a channel the map leaves silent; the stream counts
-// are checked.
+// are checked. The AAC encoder (MediaCodec's c2.android.aac.encoder): csd-0 is LC's AudioSpecificConfig
+// for the rate and channels, a second of a 440 Hz sine fed in chunks gives units that the AAC decoder above turns back
+// into the sine, and the encoder's calls are checked.
 
 #include "syscall_frame.h"
 
@@ -228,6 +230,156 @@ TEST(aac_units_give_the_sine) {
     double delay = 0;
     for (std::size_t i = 0; each && i < 2 * 1024; ++i) delay += std::fabs(all[i]);
     CHECK(each && delay / 2048 < 0.01 * expected);
+    CHECK(codec_call(APKRT_AUDIO_CODEC_DESTROY, made.id) == 0);
+}
+
+/// An encoder call with `call`'s address.
+long encoder_call(std::uint64_t op, apkrt_audio_encoder &call) {
+    return codec_call(op, address(&call));
+}
+
+/// `frames` frames of a 440 Hz sine of half amplitude at `rate`, the same in every channel, from frame `from`.
+std::vector<std::int16_t> sine(std::uint32_t rate, std::uint32_t channels, std::size_t from, std::size_t frames) {
+    std::vector<std::int16_t> pcm(frames * channels);
+    for (std::size_t i = 0; i < frames; ++i) {
+        const double value = 0.5 * 32767 * std::sin(2 * M_PI * 440.0 * static_cast<double>(from + i) / rate);
+        const auto sample = static_cast<std::int16_t>(std::lround(value));
+        for (std::uint32_t c = 0; c < channels; ++c) pcm[i * channels + c] = sample;
+    }
+    return pcm;
+}
+
+/// The units of an ENCODE's or ENCODE_END's output: each a uint32_t length, then its bytes.
+void units_of(const std::vector<unsigned char> &out, std::uint64_t produced,
+              std::vector<std::vector<unsigned char>> &units) {
+    for (std::size_t at = 0; at + 4 <= produced;) {
+        std::uint32_t length = 0;
+        std::memcpy(&length, out.data() + at, 4);
+        at += 4;
+        if (length == 0 || at + length > produced) break;
+        units.emplace_back(out.begin() + static_cast<std::ptrdiff_t>(at),
+                           out.begin() + static_cast<std::ptrdiff_t>(at + length));
+        at += length;
+    }
+}
+
+TEST(the_aac_encoder_gives_lc_units_that_decode_to_the_sine) {
+    struct Case {
+        std::uint32_t rate, channels, bitrate;
+        unsigned char config[2];  // LC (2), the rate's index, the channels
+    };
+    const Case cases[] = {{48000, 2, 128000, {0x11, 0x90}}, {44100, 1, 64000, {0x12, 0x08}}};
+    for (const Case &asked : cases) {
+        apkrt_audio_encoder made{};
+        std::vector<unsigned char> config(APKRT_AUDIO_CODEC_MAX_CONFIG);
+        made.rate = asked.rate;
+        made.channels = asked.channels;
+        made.bitrate = asked.bitrate;
+        made.out = address(config.data());
+        made.capacity = config.size();
+        CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODER_CREATE, made) == 0);
+        CHECK(made.id != 0 && made.produced == 2 && config[0] == asked.config[0] && config[1] == asked.config[1]);
+        // One second in chunks of 0.1 s, as a MediaCodec input buffer holds them; each call's whole units come out.
+        std::vector<std::vector<unsigned char>> units;
+        std::vector<unsigned char> out(64 * 1024);
+        bool each = true;
+        const std::size_t chunk = asked.rate / 10;
+        for (std::size_t from = 0; from < asked.rate; from += chunk) {
+            const auto pcm = sine(asked.rate, asked.channels, from, chunk);
+            apkrt_audio_encoder call{};
+            call.id = made.id;
+            call.data = address(pcm.data());
+            call.size = pcm.size() * sizeof pcm[0];
+            call.out = address(out.data());
+            call.capacity = out.size();
+            each = each && encoder_call(APKRT_AUDIO_CODEC_ENCODE, call) == 0;
+            units_of(out, call.produced, units);
+        }
+        apkrt_audio_encoder end{};
+        end.id = made.id;
+        end.out = address(out.data());
+        end.capacity = out.size();
+        CHECK(each && encoder_call(APKRT_AUDIO_CODEC_ENCODE_END, end) == 0);
+        units_of(out, end.produced, units);
+        // A second and the encoder's delay, in units of 1024 frames: no fewer than the second's, a few more.
+        const std::size_t least = (asked.rate + 1023) / 1024;
+        CHECK(units.size() >= least && units.size() <= least + 4);
+        // The decoder of csd-0 gives the sine back: 440 Hz by the rising zero crossings in 0.2 s from 0.4 s.
+        apkrt_audio_codec decoder{};
+        CHECK(create(config.data(), 2, decoder) == 0 && decoder.rate == asked.rate &&
+              decoder.channels == asked.channels);
+        std::vector<std::int16_t> all, frames(2048 * 2);
+        for (const auto &unit : units) {
+            apkrt_audio_codec call{};
+            each = each && decode(decoder.id, unit, frames, call) == 0;
+            all.insert(all.end(), frames.begin(),
+                       frames.begin() + static_cast<std::ptrdiff_t>(asked.channels * call.frames));
+        }
+        const std::size_t first = asked.rate * 4 / 10, last = first + asked.rate / 5;
+        int crossings = 0;
+        for (std::size_t i = first; each && last * asked.channels <= all.size() && i < last; ++i) {
+            if (all[(i - 1) * asked.channels] < 0 && all[i * asked.channels] >= 0) ++crossings;
+        }
+        CHECK(each && crossings >= 86 && crossings <= 90);  // 0.2 s of 440 Hz: 88
+        if (crossings < 86 || crossings > 90) std::printf("  %u Hz: %d crossings\n", asked.rate, crossings);
+        CHECK(codec_call(APKRT_AUDIO_CODEC_DESTROY, decoder.id) == 0);
+        // After the end, no more PCM.
+        const auto more = sine(asked.rate, asked.channels, 0, 1024);
+        apkrt_audio_encoder after{};
+        after.id = made.id;
+        after.data = address(more.data());
+        after.size = more.size() * sizeof more[0];
+        after.out = address(out.data());
+        after.capacity = out.size();
+        CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODE, after) == -einval);
+        CHECK(codec_call(APKRT_AUDIO_CODEC_DESTROY, made.id) == 0);
+    }
+}
+
+TEST(encoder_calls_are_checked) {
+    std::vector<unsigned char> config(APKRT_AUDIO_CODEC_MAX_CONFIG);
+    apkrt_audio_encoder made{};
+    made.rate = 48000;
+    made.channels = 3;  // the encoder takes 1 or 2
+    made.out = address(config.data());
+    made.capacity = config.size();
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODER_CREATE, made) == -einval);
+    made.channels = 2;
+    made.rate = 7000;  // below AAC's rates
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODER_CREATE, made) == -einval);
+    made.rate = 48000;
+    made.reserved = 1;
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODER_CREATE, made) == -einval);
+    made.reserved = 0;
+    made.capacity = 1;  // csd-0 takes 2
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODER_CREATE, made) == -enospc);
+    made.capacity = config.size();
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODER_CREATE, made) == 0);
+    const auto pcm = sine(48000, 2, 0, 4800);
+    std::vector<unsigned char> out(64 * 1024);
+    apkrt_audio_encoder call{};
+    call.id = made.id;
+    call.data = address(pcm.data());
+    call.size = pcm.size() * sizeof pcm[0] - 2;  // not a whole frame
+    call.out = address(out.data());
+    call.capacity = out.size();
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODE, call) == -einval);
+    call.size = pcm.size() * sizeof pcm[0];
+    call.capacity = 8;  // too small for the units it may write: nothing taken, the bytes it needs said
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODE, call) == -enospc && call.produced > 8);
+    call.capacity = out.size();
+    call.id = 999999;
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODE, call) == -ebadf);
+    // An encoder is no decoder, and a decoder no encoder.
+    const Stream stream = tone();
+    apkrt_audio_codec decoder{};
+    CHECK(create(stream.config, 2, decoder) == 0);
+    call.id = decoder.id;
+    CHECK(encoder_call(APKRT_AUDIO_CODEC_ENCODE, call) == -ebadf);
+    std::vector<std::int16_t> frames(2048);
+    apkrt_audio_codec wrong{};
+    CHECK(decode(made.id, stream.units[0], frames, wrong) == -ebadf);
+    CHECK(codec_call(APKRT_AUDIO_CODEC_DESTROY, decoder.id) == 0);
     CHECK(codec_call(APKRT_AUDIO_CODEC_DESTROY, made.id) == 0);
 }
 

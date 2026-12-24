@@ -737,6 +737,11 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       mask=yes limit=180
       ;;
+    # media-codec-encoder-test: a second of a sine encoded twice with MediaCodec's AAC encoder and decoded back.
+    media-codec-encoder-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
+      mask=yes limit=120
+      ;;
     # camera-characteristics-test and its twin camera-characteristics-test-granted (ADR-0073), from the same sources:
     # the twin gets CAMERA before the start and opens each camera; camera-legacy-test and camera-preview-test (step e)
     # get CAMERA too.

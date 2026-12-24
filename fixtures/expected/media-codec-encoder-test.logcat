@@ -1,0 +1,44 @@
+I/media-codec-encoder-test: encoder c2.android.aac.encoder: canonical c2.android.aac.encoder, alias false, software true, hardware false, vendor false
+I/media-codec-encoder-test:   AAC-LC true, 48000 Hz true, 44100 Hz true, stereo true, 128 kbit/s true, encoder capabilities true
+I/media-codec-encoder-test: encoder OMX.google.aac.encoder: canonical c2.android.aac.encoder, alias true, software true, hardware false, vendor false
+I/media-codec-encoder-test: found for 48000 Hz stereo: c2.android.aac.encoder
+I/media-codec-encoder-test: 48000 Hz stereo: encoder c2.android.aac.encoder
+I/media-codec-encoder-test: 48000 Hz stereo: output 0: format mime=audio/mp4a-latm sample-rate=48000 channel-count=2 csd-0=1190
+I/media-codec-encoder-test: 48000 Hz stereo: output 1: config size 2, flags 2, time 0
+I/media-codec-encoder-test: 48000 Hz stereo: output 2: unit size > 0, flags 0, time 0
+I/media-codec-encoder-test: 48000 Hz stereo: output 3: unit size > 0, flags 0, time 21333
+I/media-codec-encoder-test: 48000 Hz stereo: output 4: unit size > 0, flags 0, time 42666
+I/media-codec-encoder-test: 48000 Hz stereo: end: size 0, time 1000000
+I/media-codec-encoder-test: 48000 Hz stereo: ended true, input buffers hold 1024 frames true
+I/media-codec-encoder-test: 48000 Hz stereo: units about a second true, times step by 1024 frames true, empty ones before the end 0
+I/media-codec-encoder-test: 48000 Hz stereo: output format mime=audio/mp4a-latm sample-rate=48000 channel-count=2 csd-0=1190
+I/media-codec-encoder-test: 48000 Hz stereo: decoded: tone near 440 Hz true, level kept true
+I/media-codec-encoder-test: 44100 Hz mono: encoder c2.android.aac.encoder
+I/media-codec-encoder-test: 44100 Hz mono: output 0: format mime=audio/mp4a-latm sample-rate=44100 channel-count=1 csd-0=1208
+I/media-codec-encoder-test: 44100 Hz mono: output 1: config size 2, flags 2, time 0
+I/media-codec-encoder-test: 44100 Hz mono: output 2: unit size > 0, flags 0, time 0
+I/media-codec-encoder-test: 44100 Hz mono: output 3: unit size > 0, flags 0, time 23219
+I/media-codec-encoder-test: 44100 Hz mono: output 4: unit size > 0, flags 0, time 46438
+I/media-codec-encoder-test: 44100 Hz mono: end: size 0, time 1000000
+I/media-codec-encoder-test: 44100 Hz mono: ended true, input buffers hold 1024 frames true
+I/media-codec-encoder-test: 44100 Hz mono: units about a second true, times step by 1024 frames true, empty ones before the end 0
+I/media-codec-encoder-test: 44100 Hz mono: output format mime=audio/mp4a-latm sample-rate=44100 channel-count=1 csd-0=1208
+I/media-codec-encoder-test: 44100 Hz mono: decoded: tone near 440 Hz true, level kept true
+I/media-codec-encoder-test: flush after units: input buffers came true
+I/media-codec-encoder-test: flush after units: then unit size > 0, flags 0, time 5085332
+I/media-codec-encoder-test: flush after units: then unit size > 0, flags 0, time 5106665
+I/media-codec-encoder-test: flush after units: then unit size > 0, flags 0, time 5127998
+I/media-codec-encoder-test: flush after units: then unit size > 0, flags 0, time 5149331
+I/media-codec-encoder-test: flush before any output: input buffers came true
+I/media-codec-encoder-test: flush before any output: then format mime=audio/mp4a-latm sample-rate=48000 channel-count=2 csd-0=1190
+I/media-codec-encoder-test: flush before any output: then unit size > 0, flags 0, time 5085332
+I/media-codec-encoder-test: flush before any output: then unit size > 0, flags 0, time 5106665
+I/media-codec-encoder-test: flush before any output: then unit size > 0, flags 0, time 5127998
+I/media-codec-encoder-test: asynchronous: format mime=audio/mp4a-latm sample-rate=48000 channel-count=2 csd-0=1190
+I/media-codec-encoder-test: asynchronous: config size 2, flags 2, time 0
+I/media-codec-encoder-test: asynchronous: unit size > 0, flags 0, time 0
+I/media-codec-encoder-test: asynchronous: unit size > 0, flags 0, time 21333
+I/media-codec-encoder-test: asynchronous: unit size 0, flags 4, time 981318
+I/media-codec-encoder-test: asynchronous: ended true, units about 46 true
+I/media-codec-encoder-test: 96000 Hz: configured, sample-rate 44100 out, 44100 in
+I/media-codec-encoder-test: done

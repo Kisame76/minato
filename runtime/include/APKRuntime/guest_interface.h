@@ -1178,6 +1178,36 @@ struct apkrt_audio_codec {
 #define APKRT_AUDIO_CODEC_MAX_CONFIG 256
 #define APKRT_AUDIO_CODEC_MAX_UNIT   (1u << 20)
 
+// MediaCodec's AAC encoder (c2.android.aac.encoder) on the same syscall: AAC-LC access units as the
+// encoder hands them to MediaCodec, raw (no ADTS header, no MPEG-4 file), and csd-0's AudioSpecificConfig, which
+// MediaCodec gives first with BUFFER_FLAG_CODEC_CONFIG. Each unit encodes 1024 frames; the guest's codec stamps the
+// presentation times (1024 / rate a unit). The host's encoder has its own delay at the start (AudioToolbox's 2112
+// frames), as Android's has its own; the units carry it, as on Android. DESTROY ends an encoder as it ends a decoder,
+// and encoders count toward APKRT_AUDIO_CODEC_MAX_CODECS.
+#define APKRT_AUDIO_CODEC_ENCODER_CREATE 4  // x1 an apkrt_audio_encoder (rate, channels, bitrate; out and capacity for
+                                            // csd-0); sets id and produced (csd-0's bytes); 0 or -errno
+#define APKRT_AUDIO_CODEC_ENCODE         5  // x1 an apkrt_audio_encoder (id, data and size whole 16-bit PCM frames,
+                                            // out and capacity); takes them and writes the units that are whole to
+                                            // out; sets produced; 0 or -errno
+#define APKRT_AUDIO_CODEC_ENCODE_END     6  // x1 an apkrt_audio_encoder (id, size 0, out and capacity): the rest of the
+                                            // input padded to a unit and the encoder's last units; then no more ENCODE
+
+/// One call of the encoder. `out` holds the units back to back, each a uint32_t length (little endian) then its bytes.
+/// An ENCODE or ENCODE_END whose `capacity` is below what it may write takes nothing and returns -ENOSPC with
+/// `produced` set to the bytes it needs.
+struct apkrt_audio_encoder {
+    uint64_t id;        // ENCODER_CREATE: out, from 1; ENCODE, ENCODE_END: in
+    uint64_t data;      // ENCODE: the PCM, interleaved signed 16-bit frames; else 0
+    uint64_t size;      // ENCODE: its bytes, a whole number of frames, 1 to APKRT_AUDIO_CODEC_MAX_UNIT; else 0
+    uint64_t out;       // where csd-0 (ENCODER_CREATE) or the units (ENCODE, ENCODE_END) go
+    uint64_t capacity;  // its bytes
+    uint64_t produced;  // out: the bytes written to out (or needed, with -ENOSPC)
+    uint32_t rate;      // ENCODER_CREATE: the PCM's and the stream's sample rate, 8000 to 48000
+    uint32_t channels;  // ENCODER_CREATE: 1 or 2
+    uint32_t bitrate;   // ENCODER_CREATE: bits per second (MediaFormat's KEY_BIT_RATE), 0 for the encoder's own
+    uint32_t reserved;  // 0
+};
+
 /// audio_codec: x0 the op, x1 its argument. Returns 0; -EFAULT for a struct the guest cannot read or write, bytes it
 /// cannot read or a buffer it cannot write; -EINVAL for an unknown op or type, a reserved field not 0, a size of 0 or
 /// past its limit, and a configuration the host does not decode; -ENOSPC with frames out for a buffer smaller than a

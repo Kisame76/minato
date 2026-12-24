@@ -2,9 +2,10 @@
 // Minato's codecs are video decoders on the host's (video_decoder in guest_interface.h): c2.apple.avc.decoder and
 // c2.apple.hevc.decoder; and the audio decoders (e2f) under Android's names with their OMX.google aliases, as Android
 // 15 lists them: c2.android.aac.decoder, c2.android.mp3.decoder, c2.android.flac.decoder and c2.android.opus.decoder
-// on the host's (audio_codec), and c2.android.raw.decoder in the guest. Encoders and crypto are not here yet: their
-// calls answer AMEDIA_ERROR_UNSUPPORTED, and an encoder or another type cannot be made (NULL), as on a device without
-// it.
+// on the host's (audio_codec), and c2.android.raw.decoder in the guest; and one encoder, c2.android.aac.encoder
+// with its OMX.google alias, on the host's (audio_codec's encoder ops). Crypto, input surfaces and the other encoders
+// are not here: their calls answer AMEDIA_ERROR_UNSUPPORTED, and another encoder or type cannot be made (NULL), as on
+// a device without it.
 // - States as Android's: made, configured (configure), started (start: the host's decoder), and back to made at
 //   stop; flush keeps it started. A call in the wrong state answers AMEDIA_ERROR_INVALID_OPERATION.
 // - Input: four buffers of max-input-size bytes (the format's, else width x height x 3 / 2, at least 1 MiB); a queued
@@ -84,6 +85,21 @@
 //   packet after a start or a flush gives no frames and so no output buffer. The output format is the stream's rate
 //   and channels, with configure's channel mask. Named limit: stb_vorbis decodes streams of up to 16 channels; where
 //   Android's libvorbis decodes 8, the same channels come out here.
+// - The AAC encoder (c2.android.aac.encoder), as Android 15's C2SoftAacEnc under CCodec: configured with
+//   CONFIGURE_FLAG_ENCODE, 16-bit PCM at one of its rates (8000 to 48000 Hz) in one or two channels (a named limit:
+//   Android encodes up to six), the format's bit rate (64000 without one, kept to 8000 to 960000) and AAC-LC (a named
+//   limit: another profile is encoded as LC, logged once, as C2SoftAacEnc does with one it does not know). The host's
+//   encoder is made at configure. The first input brings csd-0 first, the AudioSpecificConfig, as a buffer with
+//   BUFFER_FLAG_CODEC_CONFIG at the input's time, with the format change that carries it as csd-0 (CCodec's). Then
+//   each unit, raw AAC-LC of 1024 frames, at C2SoftAacEnc's time: the first input's for the first unit, then the
+//   time of the frame where the unit before it ends, counted from the input buffer that holds that frame (an input
+//   time before the end of the input before it counts from that end). The end of the stream drains the host's
+//   encoder, where C2SoftAacEnc drops its last frames: the units after it, the last with END_OF_STREAM when the end
+//   came with bytes, else an empty buffer with it at the end's time. The host's delay (AudioToolbox's 2112 frames) is
+//   in the units, as FDK's is on Android. flush makes the host's encoder anew and begins the times anew, as
+//   C2SoftAacEnc's onFlush_sm; csd-0 does not come again, but its format does where the app does not have it yet
+//   [verified: media-codec-encoder-test].
+//   Input buffers of 8192 bytes, or the format's max-input-size where larger.
 // - After an error has reached the app, stop and flush answer AMEDIA_ERROR_INVALID_OPERATION (Android's error state)
 //   [verified: media-codec-opus-test]; the delete still ends the codec.
 // Bionic's C library and pthreads alone, as the rest of runtime/android: no C++ library.
@@ -174,7 +190,9 @@ constexpr char kFlacType[] = "audio/flac", kFlacDecoder[] = "c2.android.flac.dec
 constexpr char kRawType[] = "audio/raw", kRawDecoder[] = "c2.android.raw.decoder";
 constexpr char kOpusType[] = "audio/opus", kOpusDecoder[] = "c2.android.opus.decoder";
 constexpr char kVorbisType[] = "audio/vorbis", kVorbisDecoder[] = "c2.android.vorbis.decoder";
+constexpr char kAacEncoder[] = "c2.android.aac.encoder";
 
+// Decoders, then encoders, as media_codecs_sw.xml lists them.
 const minato_media_codec_info kCodecs[] = {
     {"c2.apple.avc.decoder", "video/avc", 0, 1, "c2.apple.avc.decoder", 1},
     {"c2.apple.hevc.decoder", "video/hevc", 0, 1, "c2.apple.hevc.decoder", 1},
@@ -190,6 +208,8 @@ const minato_media_codec_info kCodecs[] = {
     {"OMX.google.opus.decoder", kOpusType, 0, 0, kOpusDecoder, 0},
     {kVorbisDecoder, kVorbisType, 0, 0, kVorbisDecoder, 0},
     {"OMX.google.vorbis.decoder", kVorbisType, 0, 0, kVorbisDecoder, 0},
+    {kAacEncoder, kAacType, 1, 0, kAacEncoder, 0},
+    {"OMX.google.aac.encoder", kAacType, 1, 0, kAacEncoder, 0},
 };
 
 /// Raw's type of ours, beside the host's audio codec types: its samples are copied in the guest.
@@ -421,6 +441,21 @@ struct Lock {
     pthread_mutex_t *mutex;
 };
 
+/// An encoder's input buffer as C2SoftAacEnc counts its time: its first PCM byte since the start or a flush, its
+/// bytes, and its time (moved to the end of the input before it where it was earlier).
+struct InputSpan {
+    uint64_t start, bytes;
+    int64_t time_us;
+};
+
+/// An output the encoder has made and not given yet, followed in `records` by its `length` bytes.
+struct EncodedRecord {
+    uint32_t length;
+    uint32_t flags;  // AMEDIACODEC_BUFFER_FLAG_*
+    int64_t time_us;
+};
+
+
 }  // namespace
 
 struct AMediaCodec {
@@ -476,6 +511,21 @@ struct AMediaCodec {
     Bytes vorbis_ident;               // Vorbis: the identification header, kept until the setup header comes
     uint32_t vorbis_configs;          // Vorbis: the configuration units taken since the start, up to 2
     int32_t vorbis_left;              // Vorbis: the frames left on the page of the packet, -1 for none known
+    // The AAC encoder's (configured: its rate and channels; channels; codec_data: csd-0; decoder: the host's ID).
+    bool encoder;                     // the info's: PCM in, AAC units out
+    uint32_t bitrate;                 // the host's bit rate, as configured
+    uint8_t partial[4];               // a frame's first bytes, which the next input completes
+    size_t partial_size;
+    Bytes encoded;                    // ENCODE's out, grown at its -ENOSPC
+    Bytes records;                    // the outputs still to give, from records_at to records_used (EncodedRecord)
+    size_t records_at, records_used, records_last;  // records_last: the last one's
+    bool csd_due;                     // csd-0 still to give, with the first input since the start
+    bool format_due;                  // the format with csd-0 still to give, with the next output
+    InputSpan *spans;                 // the inputs whose frames may still end a unit, in order
+    size_t span_count, span_room;
+    uint64_t fed, units_made;         // PCM bytes taken and units made since the start or a flush
+    bool has_next, has_last_end;      // C2SoftAacEnc's mNextFrameTimestampUs and mLastFrameEndTimestampUs, set
+    int64_t next_us, last_end_us;
     // Asynchronous mode.
     AMediaCodecOnAsyncNotifyCallback callbacks;
     void *userdata;
@@ -1036,8 +1086,212 @@ bool take_format(AMediaCodec *codec) {
     return true;
 }
 
+// The AAC encoder.
+
+/// MediaCodecInfo.CodecProfileLevel's AACObjectLC.
+constexpr int32_t kAacLc = 2;
+
+/// The encoder's output format: configure's, and with `csd` csd-0's too, as CCodec gives it with the first output.
+AMediaFormat *encoder_format(const AMediaCodec *codec, bool csd) {
+    AMediaFormat *format = AMediaFormat_new();
+    if (format == nullptr) return nullptr;
+    AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, kAacType);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, codec->configured.rate);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, codec->configured.channels);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_BIT_RATE, static_cast<int32_t>(codec->bitrate));
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_AAC_PROFILE, kAacLc);
+    if (csd && codec->codec_data.data != nullptr && codec->codec_data.size > 0) {
+        AMediaFormat_setBuffer(format, AMEDIAFORMAT_KEY_CSD_0, codec->codec_data.data, codec->codec_data.size);
+    }
+    return format;
+}
+
+/// Adds an output to give: `length` bytes, its flags and time; false without memory.
+bool add_record(AMediaCodec *codec, const uint8_t *data, uint32_t length, uint32_t flags, int64_t time_us) {
+    const size_t need = codec->records_used + sizeof(EncodedRecord) + length;
+    if (codec->records.data == nullptr || need > codec->records.size) {
+        const size_t doubled = codec->records.size * 2;
+        if (!resize(&codec->records, need > doubled ? need : doubled)) return false;
+    }
+    const EncodedRecord record{length, flags, time_us};
+    memcpy(codec->records.data + codec->records_used, &record, sizeof record);
+    if (length > 0) memcpy(codec->records.data + codec->records_used + sizeof record, data, length);
+    codec->records_last = codec->records_used;
+    codec->records_used = need;
+    return true;
+}
+
+/// Counts an input of `size` PCM bytes at `time_us` as C2SoftAacEnc does: the first one's time is the first unit's,
+/// and one earlier than the end of the input before it starts at that end. False without memory.
+bool add_span(AMediaCodec *codec, uint64_t size, int64_t time_us) {
+    if (!codec->has_next) {
+        codec->next_us = time_us;
+        codec->has_next = true;
+    }
+    if (codec->has_last_end && time_us < codec->last_end_us) time_us = codec->last_end_us;
+    codec->last_end_us =
+            time_us + static_cast<int64_t>(size / 2) * 1000000 / codec->channels / codec->configured.rate;
+    codec->has_last_end = true;
+    if (codec->span_count == codec->span_room) {
+        const size_t room = codec->span_room > 0 ? codec->span_room * 2 : 8;
+        auto *grown = static_cast<InputSpan *>(realloc(codec->spans, room * sizeof *codec->spans));
+        if (grown == nullptr) return false;
+        codec->spans = grown, codec->span_room = room;
+    }
+    codec->spans[codec->span_count++] = InputSpan{codec->fed, size, time_us};
+    codec->fed += size;
+    return true;
+}
+
+/// The time of the PCM byte `at` (since the start or a flush) where a unit ends, as C2SoftAacEnc counts it: the time
+/// of the input that holds the byte before it, plus the frames before it in that input (past the last input, from
+/// the last one). The inputs before that one go.
+int64_t frame_time(AMediaCodec *codec, uint64_t at) {
+    const int32_t rate = codec->configured.rate;
+    size_t gone = 0;
+    while (gone + 1 < codec->span_count && codec->spans[gone].start + codec->spans[gone].bytes < at) gone++;
+    if (gone > 0) {
+        codec->span_count -= gone;
+        memmove(codec->spans, codec->spans + gone, codec->span_count * sizeof *codec->spans);
+    }
+    if (codec->span_count == 0) return codec->next_us + 1024 * 1000000 / rate;  // no input since then
+    const InputSpan &span = codec->spans[0];
+    const int64_t samples = at > span.start ? static_cast<int64_t>((at - span.start) / 2) : 0;
+    return span.time_us + samples * 1000000 / codec->channels / rate;
+}
+
+/// One ENCODE of `size` PCM bytes, or with `end` the ENCODE_END, its out grown at -ENOSPC, its units added to give at
+/// their times. False on the host's error or without memory.
+bool encode(AMediaCodec *codec, const uint8_t *data, size_t size, bool end) {
+    apkrt_audio_encoder call{};
+    for (;;) {
+        call = apkrt_audio_encoder{};
+        call.id = codec->decoder;
+        call.data = end ? 0 : reinterpret_cast<uintptr_t>(data);
+        call.size = end ? 0 : size;
+        call.out = reinterpret_cast<uintptr_t>(codec->encoded.data);
+        call.capacity = codec->encoded.data != nullptr ? codec->encoded.size : 0;
+        const long result = audio_call(end ? APKRT_AUDIO_CODEC_ENCODE_END : APKRT_AUDIO_CODEC_ENCODE,
+                                       reinterpret_cast<uintptr_t>(&call));
+        if (result == -ENOSPC && call.produced > call.capacity && call.produced <= (64u << 20)) {
+            if (!resize(&codec->encoded, static_cast<size_t>(call.produced))) return false;
+            continue;  // the call took nothing
+        }
+        if (result != 0 || call.produced > call.capacity) return false;
+        break;
+    }
+    const uint64_t unit_bytes = 1024ull * 2 * codec->channels;
+    for (uint64_t at = 0; at < call.produced;) {
+        uint32_t length = 0;
+        if (call.produced - at < sizeof length) return false;
+        memcpy(&length, codec->encoded.data + at, sizeof length);
+        at += sizeof length;
+        if (length > call.produced - at) return false;
+        const int64_t time_us = codec->has_next ? codec->next_us : 0;
+        codec->units_made++;
+        codec->next_us = frame_time(codec, codec->units_made * unit_bytes);
+        if (!add_record(codec, codec->encoded.data + at, length, 0, time_us)) return false;
+        at += length;
+    }
+    return true;
+}
+
+/// The next waiting input into the host's encoder: csd-0 first with the first input since the start, then its PCM in
+/// whole frames (a frame's first bytes wait for the next input), and with the end of the stream the host's last units
+/// and the end. False on the host's error or without memory.
+bool take_input(AMediaCodec *codec, const Unit &unit) {
+    const auto config = static_cast<uint32_t>(AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
+    const auto end = static_cast<uint32_t>(AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+    if (codec->csd_due) {
+        const auto size = static_cast<uint32_t>(codec->codec_data.size);
+        if (!add_record(codec, codec->codec_data.data, size, config, unit.time_us)) return false;
+        codec->csd_due = false;
+    }
+    const size_t first = codec->records_used;
+    // A unit queued with BUFFER_FLAG_CODEC_CONFIG is PCM as any other, as C2SoftAacEnc takes it.
+    const size_t frame = 2u * codec->channels;
+    const uint8_t *data = unit.bytes.data;
+    size_t size = unit.bytes.size;
+    if (size > 0 && !add_span(codec, size, unit.time_us)) return false;
+    if (size > 0 && codec->partial_size > 0) {
+        const size_t taken = frame - codec->partial_size < size ? frame - codec->partial_size : size;
+        memcpy(codec->partial + codec->partial_size, data, taken);
+        codec->partial_size += taken, data += taken, size -= taken;
+        if (codec->partial_size == frame) {
+            codec->partial_size = 0;
+            if (!encode(codec, codec->partial, frame, false)) return false;
+        }
+    }
+    const size_t most = APKRT_AUDIO_CODEC_MAX_UNIT / frame * frame;
+    while (size >= frame) {
+        const size_t whole = size / frame * frame;
+        const size_t chunk = whole < most ? whole : most;
+        if (!encode(codec, data, chunk, false)) return false;
+        data += chunk, size -= chunk;
+    }
+    if (size > 0) {
+        memcpy(codec->partial, data, size);
+        codec->partial_size = size;
+    }
+    if ((unit.flags & APKRT_VIDEO_DECODER_END_OF_STREAM) == 0) return true;
+    // The end: a frame's first bytes go, as C2SoftAacEnc's remainder at the end; the host's last units come out.
+    codec->partial_size = 0;
+    if (!encode(codec, nullptr, 0, true)) return false;
+    if (unit.bytes.size > 0 && codec->records_used > first) {
+        EncodedRecord last;
+        memcpy(&last, codec->records.data + codec->records_last, sizeof last);
+        last.flags |= end;
+        memcpy(codec->records.data + codec->records_last, &last, sizeof last);
+        return true;
+    }
+    return add_record(codec, nullptr, 0, end, unit.time_us);
+}
+
+/// The encoder's work, with the codec's lock held: the outputs made so far into free output buffers in order, and
+/// the next waiting input once all of them are given (an app that takes no output stops the input, as Android's
+/// codec does), until no output buffer is free or no input waits.
+void push_encoder(AMediaCodec *codec) {
+    while (codec->error == AMEDIA_OK) {
+        while (codec->records_at < codec->records_used) {
+            const int index = free_output(codec);
+            if (index < 0) return;
+            EncodedRecord record;
+            memcpy(&record, codec->records.data + codec->records_at, sizeof record);
+            Output &output = codec->outputs[index];
+            if (!resize(&output.bytes, record.length)) {
+                codec->error = AMEDIA_ERROR_UNKNOWN;
+                return;
+            }
+            const uint8_t *bytes = codec->records.data + codec->records_at + sizeof record;
+            if (record.length > 0) memcpy(output.bytes.data, bytes, record.length);
+            if (codec->format_due) {
+                output.format = encoder_format(codec, true);
+                output.decoded = true;
+                codec->format_due = false;
+            }
+            const uint32_t flags = record.flags;
+            output.info = AMediaCodecBufferInfo{0, static_cast<int32_t>(record.length), record.time_us, flags};
+            make_ready(codec, index);
+            if ((flags & static_cast<uint32_t>(AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)) != 0) codec->ended = true;
+            codec->records_at += sizeof record + record.length;
+        }
+        codec->records_at = codec->records_used = 0;
+        if (codec->ended || codec->waiting_count == 0) return;
+        if (!take_input(codec, codec->waiting[codec->waiting_head])) {
+            codec->error = AMEDIA_ERROR_UNKNOWN;
+            return;
+        }
+        codec->waiting_head = (codec->waiting_head + 1) % kInputs;
+        codec->waiting_count--;
+    }
+}
+
 void pump(AMediaCodec *codec) {
     if (codec->state != AMediaCodec::kStarted) return;
+    if (codec->encoder) {
+        push_encoder(codec);
+        return;
+    }
     if (codec->audio) {
         push_audio(codec);
         return;
@@ -1300,6 +1554,113 @@ void *run_callbacks(void *argument) {
     return nullptr;
 }
 
+/// C2SoftAacEnc's sample rates, which it takes strictly.
+bool encoder_rate(int32_t rate) {
+    const int32_t rates[] = {8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000};
+    for (const int32_t each : rates) {
+        if (each == rate) return true;
+    }
+    return false;
+}
+
+/// The host's encoder of the configured rate, channels and bit rate into the codec's decoder ID, csd-0 into its
+/// codec_data; false where it refuses them.
+bool make_encoder(AMediaCodec *codec) {
+    if (!resize(&codec->codec_data, APKRT_AUDIO_CODEC_MAX_CONFIG)) return false;
+    apkrt_audio_encoder call{};
+    call.rate = static_cast<uint32_t>(codec->configured.rate);
+    call.channels = codec->channels;
+    call.bitrate = codec->bitrate;
+    call.out = reinterpret_cast<uintptr_t>(codec->codec_data.data);
+    call.capacity = codec->codec_data.size;
+    if (audio_call(APKRT_AUDIO_CODEC_ENCODER_CREATE, reinterpret_cast<uintptr_t>(&call)) != 0) return false;
+    if (call.produced == 0 || call.produced > codec->codec_data.size) {
+        audio_call(APKRT_AUDIO_CODEC_DESTROY, call.id);
+        return false;
+    }
+    codec->codec_data.size = static_cast<size_t>(call.produced);
+    codec->decoder = call.id;
+    return true;
+}
+
+/// configure for the AAC encoder, with the codec's lock held: the host's encoder made, as C2SoftAacEnc's params
+/// take the format.
+media_status_t configure_encoder(AMediaCodec *codec, AMediaFormat *asked) {
+    const char *mime = nullptr;
+    int32_t rate = 0, channels = 0;
+    // CCodec refuses an audio format without its rate or channels.
+    if (!AMediaFormat_getString(asked, AMEDIAFORMAT_KEY_MIME, &mime) || audio_type(mime) != codec->type ||
+        !AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_SAMPLE_RATE, &rate) ||
+        !AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &channels)) {
+        return AMEDIA_ERROR_INVALID_PARAMETER;
+    }
+    // A rate it does not take is none: configure answers OK and the encoder keeps its default, 44100 Hz, as CCodec logs
+    // a refused parameter and goes on [verified: media-codec-encoder-test]. Its channels are 1 to 6, ours 1 and 2 (a
+    // named limit).
+    if (!encoder_rate(rate)) {
+        __android_log_print(ANDROID_LOG_WARN, "AMediaCodec", "no AAC encoder at %d Hz: 44100 Hz", rate);
+        rate = 44100;
+    }
+    if (channels < 1 || channels > 2) return AMEDIA_ERROR_UNSUPPORTED;
+    // Its bit rate is not strict: kept to 8000 to 960000, 64000 without one.
+    int32_t bitrate = 0;
+    if (!AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_BIT_RATE, &bitrate)) bitrate = 64000;
+    bitrate = bitrate < 8000 ? 8000 : bitrate > 960000 ? 960000 : bitrate;
+    // AAC-LC only (a named limit): HE, HE v2, LD and ELD, which C2SoftAacEnc encodes, are encoded as LC here.
+    int32_t profile = kAacLc;
+    if ((AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_AAC_PROFILE, &profile) && profile != kAacLc) ||
+        (AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_PROFILE, &profile) && profile != kAacLc)) {
+        __android_log_print(ANDROID_LOG_WARN, "AMediaCodec", "AAC profile %d is encoded as AAC-LC", profile);
+    }
+    int32_t max_input = 0;
+    size_t capacity = AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, &max_input) && max_input > 8192
+                              ? static_cast<size_t>(max_input)
+                              : 8192;
+    if (capacity > APKRT_AUDIO_CODEC_MAX_UNIT) capacity = APKRT_AUDIO_CODEC_MAX_UNIT;
+    for (auto &input : codec->inputs) {
+        if (!resize(&input, capacity)) return AMEDIA_ERROR_UNKNOWN;
+    }
+    if (codec->input_format == nullptr) codec->input_format = AMediaFormat_new();
+    if (codec->input_format == nullptr) return AMEDIA_ERROR_UNKNOWN;
+    AMediaFormat_copy(codec->input_format, asked);
+    AMediaFormat_setInt32(codec->input_format, AMEDIAFORMAT_KEY_SAMPLE_RATE, rate);
+    codec->configured = AudioShape{rate, channels, channel_mask(static_cast<uint32_t>(channels))};
+    codec->channels = static_cast<uint32_t>(channels);
+    codec->bitrate = static_cast<uint32_t>(bitrate);
+    if (!make_encoder(codec)) return AMEDIA_ERROR_UNKNOWN;
+    AMediaFormat_delete(codec->output_format);
+    codec->output_format = encoder_format(codec, false);
+    codec->told_decoded = false;
+    codec->state = AMediaCodec::kConfigured;
+    return AMEDIA_OK;
+}
+
+/// start for the AAC encoder, with the codec's lock held: nothing taken and nothing to give, csd-0 due with the first
+/// input, and the times anew, as C2SoftAacEnc's onStop resets them.
+media_status_t start_encoder(AMediaCodec *codec) {
+    codec->partial_size = 0;
+    codec->records_at = codec->records_used = codec->records_last = 0;
+    codec->span_count = 0;
+    codec->fed = codec->units_made = 0;
+    codec->csd_due = codec->format_due = true;
+    codec->has_next = codec->has_last_end = false;
+    return AMEDIA_OK;
+}
+
+/// flush for the AAC encoder, with the codec's lock held: the host's encoder made anew and all else as at the start,
+/// as C2SoftAacEnc's onFlush_sm sets FDK's AACENC_INIT_ALL and resets its times. csd-0 that was given or dropped does
+/// not come again, as CCodec passes on a changed one alone; its format does, where the app does not have it yet.
+media_status_t flush_encoder(AMediaCodec *codec) {
+    const bool csd_due = codec->csd_due;
+    if (codec->decoder != 0) audio_call(APKRT_AUDIO_CODEC_DESTROY, codec->decoder);
+    codec->decoder = 0;
+    drop_buffers(codec);
+    start_encoder(codec);
+    codec->csd_due = csd_due;
+    codec->format_due = !codec->told_decoded;
+    return make_encoder(codec) ? AMEDIA_OK : AMEDIA_ERROR_UNKNOWN;
+}
+
 /// configure for an audio codec, with the codec's lock held.
 media_status_t configure_audio(AMediaCodec *codec, AMediaFormat *asked) {
     const char *mime = nullptr;
@@ -1480,13 +1841,14 @@ media_status_t start_running(AMediaCodec *codec) {
 }
 
 AMediaCodec *make_codec(const minato_media_codec_info *info) {
-    if (info == nullptr || info->encoder) return nullptr;
+    if (info == nullptr) return nullptr;
     auto *codec = static_cast<AMediaCodec *>(calloc(1, sizeof(AMediaCodec)));
     if (codec == nullptr) return nullptr;
     pthread_mutex_init(&codec->mutex, nullptr);
     codec->info = info;
     codec->audio = audio_type(info->type) != 0;
     codec->type = codec->audio ? audio_type(info->type) : decoder_type(info->type);
+    codec->encoder = info->encoder != 0;
     codec->state = AMediaCodec::kMade;
     codec->error = AMEDIA_OK;
     return codec;
@@ -1520,8 +1882,12 @@ AMediaCodec *AMediaCodec_createDecoderByType(const char *mime_type) {
     return nullptr;
 }
 
-AMediaCodec *AMediaCodec_createEncoderByType(const char *) {
-    return nullptr;  // no encoder yet
+AMediaCodec *AMediaCodec_createEncoderByType(const char *mime_type) {
+    if (mime_type == nullptr) return nullptr;
+    for (const auto &info : kCodecs) {
+        if (info.encoder && strcasecmp(info.type, mime_type) == 0) return make_codec(&info);
+    }
+    return nullptr;
 }
 
 media_status_t AMediaCodec_delete(AMediaCodec *codec) {
@@ -1543,6 +1909,9 @@ media_status_t AMediaCodec_delete(AMediaCodec *codec) {
     for (auto &input : codec->inputs) free(input.data);
     for (auto &unit : codec->waiting) free(unit.bytes.data);
     for (auto &output : codec->outputs) free(output.bytes.data);
+    free(codec->encoded.data);
+    free(codec->records.data);
+    free(codec->spans);
     pthread_mutex_destroy(&codec->mutex);
     free(codec);
     return AMEDIA_OK;
@@ -1564,13 +1933,15 @@ media_status_t AMediaCodec_configure(AMediaCodec *codec, const AMediaFormat *for
     Lock hold(&codec->mutex);
     if (codec->state != AMediaCodec::kMade) return AMEDIA_ERROR_INVALID_OPERATION;
     uint64_t host = 0;
-    if ((surface != nullptr && !is_surface(surface, &host)) || crypto != nullptr ||
-        (flags & AMEDIACODEC_CONFIGURE_FLAG_ENCODE) != 0) {
-        return AMEDIA_ERROR_UNSUPPORTED;  // no crypto, no encoder
+    const bool encode = (flags & AMEDIACODEC_CONFIGURE_FLAG_ENCODE) != 0;
+    if ((surface != nullptr && (codec->encoder || !is_surface(surface, &host))) || crypto != nullptr ||
+        encode != codec->encoder) {
+        return AMEDIA_ERROR_UNSUPPORTED;  // no crypto; an encoder with the flag, a decoder without it
     }
     auto *asked = const_cast<AMediaFormat *>(format);
     const char *mime = nullptr;
     int32_t width = 0, height = 0, max_input = 0;
+    if (codec->encoder) return configure_encoder(codec, asked);
     if (codec->audio) return configure_audio(codec, asked);
     if (!AMediaFormat_getString(asked, AMEDIAFORMAT_KEY_MIME, &mime) || decoder_type(mime) != codec->type ||
         !AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_WIDTH, &width) ||
@@ -1632,7 +2003,7 @@ media_status_t AMediaCodec_start(AMediaCodec *codec) {
     join_thread(codec);  // one stopped from its own callback
     if (codec->state != AMediaCodec::kConfigured) return AMEDIA_ERROR_INVALID_OPERATION;
     if (codec->audio) {
-        const media_status_t started = start_audio(codec);
+        const media_status_t started = codec->encoder ? start_encoder(codec) : start_audio(codec);
         if (started != AMEDIA_OK) return started;
         return start_running(codec);
     }
@@ -1672,6 +2043,7 @@ media_status_t AMediaCodec_flush(AMediaCodec *codec) {
     if (codec->state != AMediaCodec::kStarted || codec->failed || codec->error != AMEDIA_OK) {
         return AMEDIA_ERROR_INVALID_OPERATION;
     }
+    if (codec->encoder) return flush_encoder(codec);
     if (codec->audio) return flush_audio(codec);
     if (video_call(APKRT_VIDEO_DECODER_FLUSH, codec->decoder) != 0) return AMEDIA_ERROR_UNKNOWN;
     drop_buffers(codec);

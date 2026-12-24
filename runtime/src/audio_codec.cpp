@@ -22,6 +22,11 @@
 // unit the converter cannot decode gives no frames, and the codec goes on with the next. The guest's struct is read
 // once and the unit copied into host memory before AudioToolbox sees it. AudioToolbox is opened by its path, not
 // linked, as audio_decode.cpp opens it.
+// An encoder (MediaCodec's AAC encoder) is a codec of its own kind in the same registry: a converter
+// from 16-bit PCM to AAC-LC, whose magic cookie (an ES descriptor) holds csd-0's AudioSpecificConfig. An ENCODE adds
+// its PCM to what the codec holds and takes every whole unit the converter gives; the converter's input says "no more
+// for now" when the held PCM is used up, so it keeps the rest of a unit for the next call. ENCODE_END pads the rest
+// and drains the converter. The held PCM is at most one call's and one unit's.
 #include "audio_codec.h"
 
 #include "APKRuntime/guest_interface.h"
@@ -57,6 +62,8 @@ struct Toolbox {
     decltype(&AudioConverterFillComplexBuffer) fill = nullptr;
     decltype(&AudioConverterReset) reset = nullptr;
     decltype(&AudioConverterDispose) dispose = nullptr;
+    decltype(&AudioConverterGetProperty) get = nullptr;           // an encoder's only
+    decltype(&AudioConverterGetPropertyInfo) get_size = nullptr;  // an encoder's only
     bool found() const { return format && format_size && make && set && fill && reset && dispose; }
 };
 
@@ -74,6 +81,8 @@ const Toolbox &toolbox() {
         FIND(fill, AudioConverterFillComplexBuffer);
         FIND(reset, AudioConverterReset);
         FIND(dispose, AudioConverterDispose);
+        FIND(get, AudioConverterGetProperty);
+        FIND(get_size, AudioConverterGetPropertyInfo);
 #undef FIND
     });
     return found;
@@ -91,6 +100,13 @@ struct Codec {
     std::vector<unsigned char> cookie;  // Opus beyond family 0: every new converter's magic cookie
     std::uint32_t packet = 0;
     bool fresh = false;
+    // An encoder: the PCM it holds (whole frames), how much of it the converter took this call, the largest unit, and
+    // whether ENCODE_END came.
+    bool encoder = false;
+    std::vector<std::int16_t> held;
+    std::size_t taken = 0;
+    std::uint32_t most_unit = 0;
+    bool ending = false;
     std::mutex mutex;          // around each converter call, and for `gone`
     bool gone = false;         // destroyed: no more calls
 };
@@ -404,7 +420,7 @@ OSStatus feed(AudioConverterRef, UInt32 *packets, AudioBufferList *data, AudioSt
 
 long decode(std::uint64_t argument, apkrt_audio_codec &asked) {
     const auto codec = find(asked.id);
-    if (codec == nullptr) return -linux_errno::ebadf;
+    if (codec == nullptr || codec->encoder) return -linux_errno::ebadf;
     if (asked.size == 0 || asked.size > APKRT_AUDIO_CODEC_MAX_UNIT) return -linux_errno::einval;
     const std::uint64_t frame_bytes = std::uint64_t{codec->sample} * codec->channels;
     if (asked.capacity < codec->frames * frame_bytes) {
@@ -466,9 +482,245 @@ long decode(std::uint64_t argument, apkrt_audio_codec &asked) {
     return 0;
 }
 
+// --- The AAC encoder --------------------------------------------------------------------------------------------
+
+constexpr std::uint32_t unit_frames = 1024;  // AAC-LC's frames a unit
+
+/// An MPEG-4 descriptor's size at `at` (one to four bytes, seven bits each); false past the end.
+bool descriptor_size(const std::vector<unsigned char> &bytes, std::size_t &at, std::size_t &size) {
+    size = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (at >= bytes.size()) return false;
+        const unsigned char byte = bytes[at++];
+        size = size << 7 | (byte & 0x7fu);
+        if ((byte & 0x80u) == 0) return true;
+    }
+    return true;
+}
+
+/// csd-0's AudioSpecificConfig from an encoder's magic cookie: the DecoderSpecificInfo (tag 5) inside the
+/// DecoderConfigDescriptor (tag 4) inside the ES descriptor (tag 3); the cookie may start with an esds box's version
+/// and flags. Empty when it holds none.
+std::vector<unsigned char> audio_specific_config(const std::vector<unsigned char> &cookie) {
+    std::size_t at = !cookie.empty() && cookie[0] != 0x03 ? 4 : 0;
+    std::size_t size = 0;
+    if (at >= cookie.size() || cookie[at++] != 0x03 || !descriptor_size(cookie, at, size)) return {};
+    if (at + 3 > cookie.size()) return {};
+    const unsigned char flags = cookie[at + 2];
+    at += 3;                                // ES_ID and the flags
+    if ((flags & 0x80u) != 0) at += 2;      // dependsOn_ES_ID
+    if ((flags & 0x40u) != 0) {             // a URL: its length, then it
+        if (at >= cookie.size()) return {};
+        at += 1u + cookie[at];
+    }
+    if ((flags & 0x20u) != 0) at += 2;      // OCR_ES_ID
+    if (at >= cookie.size() || cookie[at++] != 0x04 || !descriptor_size(cookie, at, size)) return {};
+    at += 13;                               // object type, stream type, buffer size, max and average bit rate
+    if (at >= cookie.size() || cookie[at++] != 0x05 || !descriptor_size(cookie, at, size)) return {};
+    if (size == 0 || at + size > cookie.size()) return {};
+    return {cookie.begin() + static_cast<std::ptrdiff_t>(at), cookie.begin() + static_cast<std::ptrdiff_t>(at + size)};
+}
+
+long encoder_create(std::uint64_t argument, apkrt_audio_encoder &asked) {
+    if (asked.channels < 1 || asked.channels > 2 || asked.rate < 8000 || asked.rate > 48000 || asked.data != 0 ||
+        asked.size != 0) {
+        return -linux_errno::einval;
+    }
+    const Toolbox &calls = toolbox();
+    if (!calls.found() || calls.get == nullptr || calls.get_size == nullptr) return -linux_errno::enosys;
+    AudioStreamBasicDescription pcm{};
+    pcm.mSampleRate = asked.rate;
+    pcm.mFormatID = kAudioFormatLinearPCM;
+    pcm.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+    pcm.mBytesPerPacket = pcm.mBytesPerFrame = 2 * asked.channels;
+    pcm.mFramesPerPacket = 1;
+    pcm.mChannelsPerFrame = asked.channels;
+    pcm.mBitsPerChannel = 16;
+    AudioStreamBasicDescription aac{};
+    aac.mSampleRate = asked.rate;
+    aac.mFormatID = kAudioFormatMPEG4AAC;
+    aac.mFormatFlags = kMPEG4Object_AAC_LC;
+    aac.mFramesPerPacket = unit_frames;
+    aac.mChannelsPerFrame = asked.channels;
+    auto codec = std::make_shared<Codec>();
+    if (calls.make(&pcm, &aac, &codec->converter) != noErr) return -linux_errno::einval;  // a rate it refuses
+    // A bit rate the encoder does not take leaves its own, as Android's encoder clamps one it does not take.
+    if (asked.bitrate != 0) {
+        const UInt32 bitrate = asked.bitrate;
+        static_cast<void>(calls.set(codec->converter, kAudioConverterEncodeBitRate, sizeof bitrate, &bitrate));
+    }
+    UInt32 cookie_size = 0;
+    UInt32 most = 0, most_size = sizeof most;
+    std::vector<unsigned char> cookie, config;
+    try {
+        if (calls.get_size(codec->converter, kAudioConverterCompressionMagicCookie, &cookie_size, nullptr) == noErr &&
+            cookie_size > 0) {
+            cookie.resize(cookie_size);
+            if (calls.get(codec->converter, kAudioConverterCompressionMagicCookie, &cookie_size, cookie.data()) !=
+                noErr) {
+                cookie.clear();
+            }
+        }
+        config = audio_specific_config(cookie);
+    } catch (const std::bad_alloc &) {
+        calls.dispose(codec->converter);
+        return -linux_errno::enomem;
+    }
+    if (calls.get(codec->converter, kAudioConverterPropertyMaximumOutputPacketSize, &most_size, &most) != noErr ||
+        most == 0) {
+        most = 768 * asked.channels;  // AAC's most bits a channel's frame, 6144
+    }
+    if (config.empty() || config.size() > APKRT_AUDIO_CODEC_MAX_CONFIG) {
+        calls.dispose(codec->converter);
+        return -linux_errno::einval;
+    }
+    if (asked.capacity < config.size()) {
+        calls.dispose(codec->converter);
+        asked.produced = config.size();
+        static_cast<void>(sys::memory::copy_checked(argument, reinterpret_cast<std::uint64_t>(&asked), sizeof asked));
+        return -linux_errno::enospc;
+    }
+    if (!sys::memory::copy_checked(asked.out, reinterpret_cast<std::uint64_t>(config.data()), config.size())) {
+        calls.dispose(codec->converter);
+        return -linux_errno::efault;
+    }
+    codec->encoder = true;
+    codec->type = APKRT_AUDIO_CODEC_AAC;
+    codec->channels = asked.channels;
+    codec->frames = unit_frames;
+    codec->most_unit = most;
+    {
+        auto &all = registry();
+        const std::lock_guard hold(all.mutex);
+        if (all.codecs.size() >= APKRT_AUDIO_CODEC_MAX_CODECS) {
+            calls.dispose(codec->converter);
+            return -linux_errno::ebusy;
+        }
+        asked.id = all.next_id++;
+        all.codecs.emplace(asked.id, codec);
+    }
+    asked.produced = config.size();
+    if (!sys::memory::copy_checked(argument, reinterpret_cast<std::uint64_t>(&asked), sizeof asked)) {
+        destroy(asked.id);
+        return -linux_errno::efault;
+    }
+    return 0;
+}
+
+/// The converter's input for an encoder: the PCM the codec holds, then "no more for now" (status 1, which the
+/// converter hands back with the units it made), or the end of the stream once ENCODE_END came.
+OSStatus encoder_feed(AudioConverterRef, UInt32 *packets, AudioBufferList *data, AudioStreamPacketDescription **,
+                      void *client) {
+    auto &codec = *static_cast<Codec *>(client);
+    const std::size_t left = codec.held.size() / codec.channels - codec.taken;
+    if (left == 0) {
+        *packets = 0;
+        data->mBuffers[0].mData = nullptr;
+        data->mBuffers[0].mDataByteSize = 0;
+        return codec.ending ? noErr : 1;
+    }
+    const std::size_t given = std::min<std::size_t>(left, *packets);
+    data->mBuffers[0].mData = codec.held.data() + codec.taken * codec.channels;
+    data->mBuffers[0].mDataByteSize = static_cast<UInt32>(given * codec.channels * sizeof(std::int16_t));
+    data->mBuffers[0].mNumberChannels = codec.channels;
+    *packets = static_cast<UInt32>(given);
+    codec.taken += given;
+    return noErr;
+}
+
+long encode(std::uint64_t argument, apkrt_audio_encoder &asked, bool end) {
+    const auto codec = find(asked.id);
+    if (codec == nullptr || !codec->encoder) return -linux_errno::ebadf;
+    const std::uint64_t frame_bytes = 2ull * codec->channels;
+    if (end ? (asked.size != 0 || asked.data != 0)
+            : (asked.size == 0 || asked.size > APKRT_AUDIO_CODEC_MAX_UNIT || asked.size % frame_bytes != 0)) {
+        return -linux_errno::einval;
+    }
+    std::vector<unsigned char> pcm, out, unit;
+    const std::lock_guard hold(codec->mutex);
+    if (codec->gone) return -linux_errno::ebadf;
+    if (codec->ending) return -linux_errno::einval;  // no more PCM after the end
+    // What it may write: every whole unit of what it holds and is given, and the units of the encoder's own delay it
+    // still holds (AudioToolbox's 2112 frames, under three units), with the padded rest at the end; each with its
+    // length. A unit is never dropped: a call that might write more takes nothing.
+    const std::uint64_t frames = codec->held.size() / codec->channels + asked.size / frame_bytes;
+    const std::uint64_t most = (frames / unit_frames + (end ? 6 : 4)) * (4 + codec->most_unit);
+    if (asked.capacity < most) {
+        asked.produced = most;
+        if (!sys::memory::copy_checked(argument, reinterpret_cast<std::uint64_t>(&asked), sizeof asked)) {
+            return -linux_errno::efault;
+        }
+        return -linux_errno::enospc;
+    }
+    try {
+        if (!end) {
+            if (!take(asked.data, asked.size, pcm)) return -linux_errno::efault;
+            const std::size_t before = codec->held.size();
+            codec->held.resize(before + asked.size / sizeof(std::int16_t));
+            std::memcpy(codec->held.data() + before, pcm.data(), asked.size);
+        }
+        out.reserve(static_cast<std::size_t>(most));
+        unit.resize(codec->most_unit);
+    } catch (const std::bad_alloc &) {
+        return -linux_errno::enomem;
+    }
+    codec->ending = end;
+    codec->taken = 0;
+    // An error of AudioToolbox's, or more units than `most` counts: the PCM held goes, and the guest hears of it.
+    const auto failed = [&codec] {
+        codec->held.clear();
+        codec->taken = 0;
+        return -linux_errno::eio;
+    };
+    while (true) {
+        AudioBufferList list{};
+        list.mNumberBuffers = 1;
+        list.mBuffers[0].mNumberChannels = codec->channels;
+        list.mBuffers[0].mDataByteSize = codec->most_unit;
+        list.mBuffers[0].mData = unit.data();
+        AudioStreamPacketDescription described{};
+        UInt32 packets = 1;
+        const OSStatus status =
+                toolbox().fill(codec->converter, encoder_feed, codec.get(), &packets, &list, &described);
+        if (status != noErr && status != 1) return failed();
+        if (packets == 0) break;
+        const auto length = static_cast<std::uint32_t>(list.mBuffers[0].mDataByteSize);
+        if (length == 0) break;
+        if (length > unit.size() || out.size() + 4 + length > most) return failed();
+        const auto *bytes = reinterpret_cast<const unsigned char *>(&length);
+        out.insert(out.end(), bytes, bytes + 4);
+        out.insert(out.end(), unit.begin(), unit.begin() + length);
+        if (status == 1) break;  // the held PCM is used up
+    }
+    // The frames the converter took are gone; the rest of a unit waits for the next call.
+    codec->held.erase(codec->held.begin(),
+                      codec->held.begin() + static_cast<std::ptrdiff_t>(codec->taken * codec->channels));
+    codec->taken = 0;
+    if (!out.empty() &&
+        !sys::memory::copy_checked(asked.out, reinterpret_cast<std::uint64_t>(out.data()), out.size())) {
+        return -linux_errno::efault;
+    }
+    asked.produced = out.size();
+    if (!sys::memory::copy_checked(argument, reinterpret_cast<std::uint64_t>(&asked), sizeof asked)) {
+        return -linux_errno::efault;
+    }
+    return 0;
+}
+
+long encoder_call(std::uint64_t op, std::uint64_t argument) {
+    apkrt_audio_encoder asked{};
+    if (argument == 0 ||
+        !sys::memory::copy_checked(reinterpret_cast<std::uint64_t>(&asked), argument, sizeof asked)) {
+        return -linux_errno::efault;
+    }
+    if (asked.reserved != 0) return -linux_errno::einval;
+    if (op == APKRT_AUDIO_CODEC_ENCODER_CREATE) return encoder_create(argument, asked);
+    return encode(argument, asked, op == APKRT_AUDIO_CODEC_ENCODE_END);
+}
+
 long flush(std::uint64_t id) {
     const auto codec = find(id);
-    if (codec == nullptr) return -linux_errno::ebadf;
+    if (codec == nullptr || codec->encoder) return -linux_errno::ebadf;
     const std::lock_guard hold(codec->mutex);
     if (codec->gone) return -linux_errno::ebadf;
     toolbox().reset(codec->converter);
@@ -480,6 +732,10 @@ long flush(std::uint64_t id) {
 long call(std::uint64_t op, std::uint64_t argument) {
     if (op == APKRT_AUDIO_CODEC_FLUSH) return flush(argument);
     if (op == APKRT_AUDIO_CODEC_DESTROY) return destroy(argument);
+    if (op == APKRT_AUDIO_CODEC_ENCODER_CREATE || op == APKRT_AUDIO_CODEC_ENCODE ||
+        op == APKRT_AUDIO_CODEC_ENCODE_END) {
+        return encoder_call(op, argument);
+    }
     if (op != APKRT_AUDIO_CODEC_CREATE && op != APKRT_AUDIO_CODEC_DECODE) return -linux_errno::einval;
     apkrt_audio_codec asked{};
     if (argument == 0 ||
