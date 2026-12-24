@@ -187,9 +187,10 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
 **Partly closed:**
 
 - Text input, keys and controllers: the keyboard, its text bar, the Return key, hardware keys and the
-  keyboard's inset work. Game controllers reach apps as Android 15's standard pad; rumble, a PlayStation pad's touchpad
-  and its extra keys are not passed on. A mouse or trackpad reaches apps where iOS gives a pointer; on the iPhone iOS
-  offers a mouse only through AssistiveTouch, which turns it into taps, so apps see touches there.
+  keyboard's inset work. Game controllers reach apps as Android 15's standard pad; rumble is not passed on. A
+  PlayStation pad's touchpad moves a pointer and clicks, without two-finger gestures; this was not tested on a real
+  controller. A mouse or trackpad reaches apps where iOS gives a pointer; on the iPhone iOS offers a mouse only through
+  AssistiveTouch, which turns it into taps, so apps see touches there.
 - Java media and video: `AudioTrack`, `SoundPool` (WAV, Ogg Vorbis, MP3, AAC and FLAC), `MediaPlayer` (also Ogg
   Vorbis and Opus), `MediaExtractor` (also Ogg Opus and Ogg Vorbis) and `MediaCodec` for H.264, HEVC, AAC, MP3, FLAC,
   Vorbis and Opus (up to 8 channels) are in. The Equalizer, Bass Boost, Virtualizer and Loudness Enhancer change the

@@ -106,7 +106,9 @@ final class GameSession {
     @ObservationIgnored private var mouse = Mouse(scale: 1)
     @ObservationIgnored private var mouseObserver: (any NSObjectProtocol)?
     /// The game controllers (ADR-0068 decision 5), and where their records go.
-    @ObservationIgnored private(set) lazy var controllers = ControllerHost { [weak self] in self?.post($0) }
+    @ObservationIgnored private(set) lazy var controllers = ControllerHost(
+        post: { [weak self] in self?.post($0) },
+        window: { [weak self] in self?.bridge.windowSize ?? PixelSize(width: 0, height: 0) })
     @ObservationIgnored private let padSink = PadChannelSink()
     /// The guest's input method on UIKit's keyboard (ADR-0068 step 2c): its editor, the view that has the keyboard, and
     /// where the typed text goes.
@@ -855,6 +857,7 @@ final class GameSession {
         #if DEBUG
         SessionCheck.event("menu opened")
         #endif
+        controllers.cancelTouches()
         deliver(.menuOpened)
     }
 
