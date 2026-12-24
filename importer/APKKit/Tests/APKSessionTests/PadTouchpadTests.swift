@@ -42,7 +42,7 @@ import Testing
     private static let ms: Int64 = 1_000_000
 
     /// The touchpad element's touch state, when the profile has one, says when the finger is down and lifts; a
-    /// finger at the exact centre is a finger.
+    /// finger at the exact centre is a finger, and a flick farther than a quarter of the pad in one report moves.
     @Test func theTouchStateSaysWhenTheFingerIsDown() {
         var finger = TouchpadFinger()
         func sample(_ x: Float, _ y: Float, _ state: Bool, at ms: Int64) -> TouchpadFinger.Step {
@@ -53,6 +53,7 @@ import Testing
         #expect(sample(0, 0, true, at: 20) == .moved(dx: -0.375, dy: -0.25))
         #expect(sample(0, 0, false, at: 30) == .up)
         #expect(sample(0, 0, true, at: 40) == .down)
+        #expect(sample(0.75, 0, true, at: 50) == .moved(dx: 0.75, dy: 0))
     }
 
     /// A touched state that follows the finger: the finger moves while touched; a lift changes nothing, and a touch

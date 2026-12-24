@@ -127,12 +127,15 @@ public struct Gamepad: Sendable {
         return events
     }
 
-    /// The pad went: the ups of the buttons held, then its removal.
+    /// The pad went: the ups of the buttons held, with FLAG_CANCELED as KeyboardInputMapper::cancelAllDownKeys gives
+    /// them at the device's reset, then its removal.
     public mutating func disconnect(time: Int64) -> [PadEvent] {
         var events: [PadEvent] = []
         for button in GamepadButton.allCases {
             if let downTime = downTimes.removeValue(forKey: button) {
-                events.append(.key(key(button, action: 1, down: downTime, time: time)))
+                var up = key(button, action: 1, down: downTime, time: time)
+                up.flags = KeyFocus.flagCanceled
+                events.append(.key(up))
             }
         }
         lastAxes = []

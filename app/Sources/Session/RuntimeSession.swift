@@ -695,6 +695,7 @@ final class KeyChannelSink: KeyPoster {
         record.down_time = key.downTime
         record.event_time = key.eventTime
         record.device_id = key.deviceID
+        record.flags = key.flags
         record.source = key.source
         return apkrt_input_post_key(channel, &record) == 1
     }

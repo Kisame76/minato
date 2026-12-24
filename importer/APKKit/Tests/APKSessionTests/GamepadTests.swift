@@ -157,6 +157,7 @@ import Testing
         _ = gamepad.update(state, time: 1)
         let events = gamepad.disconnect(time: 9)
         #expect(keys(events) == ["96/1 src 501 dev 1010 down 1 at 9", "97/1 src 501 dev 1010 down 1 at 9"])
+        #expect(events.allSatisfy { if case .key(let key) = $0 { key.flags == 0x20 } else { true } })
         guard case .deviceRemoved(let device) = events.last else { Issue.record("\(events)"); return }
         #expect(device.id == 1010)
         #expect(axes(events).isEmpty)

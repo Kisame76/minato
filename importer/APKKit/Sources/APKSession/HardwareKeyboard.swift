@@ -12,6 +12,8 @@ public struct KeyRecord: Sendable, Equatable {
     public var deviceID: Int32
     /// AINPUT_SOURCE_KEYBOARD.
     public var source: Int32
+    /// AKEY_EVENT_FLAG_*: FLAG_CANCELED on an up that ends a key without its release (KeyFocus, a reset).
+    public var flags: Int32 = 0
 }
 
 /// The device the guest's input service lists for the keyboard (`struct apkrt_device_event`).
@@ -95,13 +97,16 @@ public struct HardwareKeyboard: Sendable {
     }
 
     /// Ends every held key, oldest first, when the keyboard goes away or the session loses the keys (a fresh start of
-    /// the state: no modifier stays held).
+    /// the state: no modifier stays held). Each up has FLAG_CANCELED, as KeyboardInputMapper::cancelAllDownKeys gives
+    /// at a reset: the key was not released.
     public mutating func releaseAll(time: Int64) -> [KeyboardEvent] {
         var events: [KeyboardEvent] = []
         while !held.isEmpty {
             let key = held.removeFirst()
             guard let code = Self.androidKeyCode(forHIDUsage: key.usage) else { continue }
-            events.append(.key(record(code, action: 1, held: key, time: time)))
+            var up = record(code, action: 1, held: key, time: time)
+            up.flags = KeyFocus.flagCanceled
+            events.append(.key(up))
         }
         return events
     }

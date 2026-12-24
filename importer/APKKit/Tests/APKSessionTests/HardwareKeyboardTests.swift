@@ -136,7 +136,7 @@ struct HardwareKeyboardTests {
         let released = keys(keyboard.releaseAll(time: 9))
 
         #expect(released.map(\.keyCode) == [59, 29])
-        #expect(released.allSatisfy { $0.action == 1 && $0.eventTime == 9 })
+        #expect(released.allSatisfy { $0.action == 1 && $0.eventTime == 9 && $0.flags == 0x20 })
         #expect(keyboard.releaseAll(time: 10).isEmpty)
         #expect(keys(keyboard.press(usage: Self.a, down: true, time: 11))[0].metaState == 0)
     }

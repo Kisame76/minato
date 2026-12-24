@@ -102,6 +102,10 @@ final class GameSession {
     /// The hardware keyboard's keys (ADR-0068 step 7c2), and where they go.
     @ObservationIgnored private var keyboard = HardwareKeyboard()
     @ObservationIgnored private let keySink = KeyChannelSink()
+    /// The keyboard's and the pads' keys and the pads' motion reach the guest only while its window has the focus, as
+    /// Android routes them; the focus's loss ends the keys held with a cancelled up (KeyFocus).
+    @ObservationIgnored private var keyFocus = KeyFocus()
+    @ObservationIgnored private var padFocus = KeyFocus()
     /// The mouse or trackpad (ADR-0068 decision 5, the mouse step), whose reports go with the pads'.
     @ObservationIgnored private var mouse = Mouse(scale: 1)
     @ObservationIgnored private var mouseObserver: (any NSObjectProtocol)?
@@ -992,15 +996,42 @@ final class GameSession {
         case .cancelled:
             events = keyboard.releaseAll(time: HardwareKeyboard.nanoseconds(presses.last?.timestamp ?? 0))
         }
-        guard !events.isEmpty else { return }
+        let passed = events.compactMap { event -> KeyboardEvent? in
+            guard case .key(let key) = event else { return event }
+            return keyFocus.pass(key).map(KeyboardEvent.key)
+        }
+        guard !passed.isEmpty else { return }
         keySink.channel = bridge.inputChannel ?? 0
-        keySink.post(events)
+        keySink.post(passed)
     }
 
     /// The game controllers' records, on the main thread.
     private func post(_ events: [PadEvent]) {
+        let passed = events.compactMap { event -> PadEvent? in
+            switch event {
+            case .key(let key): padFocus.pass(key).map(PadEvent.key)
+            case .axes(let axes): padFocus.passes(axes) ? event : nil
+            case .deviceAdded, .deviceRemoved: event
+            }
+        }
         padSink.channel = bridge.inputChannel ?? 0
-        padSink.post(events)
+        padSink.post(passed)
+    }
+
+    /// The guest's window gained or lost the focus: on a loss, the keys it holds end with a cancelled up, as Android's
+    /// InputDispatcher gives them (onFocusChangedLocked), after the focus's callback here.
+    private func focusKeys(_ focused: Bool) {
+        let time = Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+        let keys = keyFocus.focus(focused, time: time)
+        if !keys.isEmpty {
+            keySink.channel = bridge.inputChannel ?? 0
+            keySink.post(keys.map(KeyboardEvent.key))
+        }
+        let pads = padFocus.focus(focused, time: time)
+        if !pads.isEmpty {
+            padSink.channel = bridge.inputChannel ?? 0
+            padSink.post(pads.map(PadEvent.key))
+        }
     }
 
     private func post(_ events: [MotionEvent]) {
@@ -1301,6 +1332,7 @@ final class GameSession {
         if handled.callbacks.contains(.onWindowFocusChanged(false)) {
             post(touches.focusLost(at: Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9))
         }
+        for case .onWindowFocusChanged(let focused) in handled.callbacks { focusKeys(focused) }
         if let wait = handled.wait { waitForGuest(wait) }
         if bridge.isBroken {
             log.error("\(self.entry.id, privacy: .private(mask: .hash)): the session's channel broke")

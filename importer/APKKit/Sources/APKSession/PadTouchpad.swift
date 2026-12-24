@@ -117,8 +117,9 @@ public struct PadTouchpad: Sendable {
 /// - Else a touched button: a finger is there, a place of (0, 0) included.
 /// - Else a place that changed since the last report: a lifted finger changes nothing. A change to exactly (0, 0) is
 ///   the axes snapping back, not a move; the next place goes on from the last only when it is near it.
-/// A jump of more than a quarter of the pad's width in one report, or a change more than 150 ms after the last one,
-/// is a new touch: it moves nothing and starts anew, so that a lift no report shows never throws the pointer.
+/// Without the touch state, a jump of more than a quarter of the pad's width in one report, or a change more than
+/// 150 ms after the last one, is a new touch: it moves nothing and starts anew, so that a lift no report shows never
+/// throws the pointer. With it, a lift shows, and a fast flick moves as far as it went.
 public struct TouchpadFinger: Sendable {
     public enum Step: Sendable, Equatable {
         case none
@@ -152,14 +153,14 @@ public struct TouchpadFinger: Sendable {
         seen = (x, y)
         if let touchState {
             guard touchState else { return lift() }
-            return finger == nil || changed ? place(x, y, time, paused: false) : .none
+            return finger == nil || changed ? place(x, y, time, paused: false, jumps: false) : .none
         }
         guard changed else { return .none }
         if !touched, x == 0, y == 0 {
             if finger != nil { snapped = true }
             return .none
         }
-        return place(x, y, time, paused: time - changedAt > Self.pause)
+        return place(x, y, time, paused: time - changedAt > Self.pause, jumps: true)
     }
 
     /// The finger is forgotten (the menu, the background, a disconnection): its next change is a new touch.
@@ -168,7 +169,7 @@ public struct TouchpadFinger: Sendable {
         snapped = false
     }
 
-    private mutating func place(_ x: Float, _ y: Float, _ time: Int64, paused: Bool) -> Step {
+    private mutating func place(_ x: Float, _ y: Float, _ time: Int64, paused: Bool, jumps: Bool) -> Step {
         let limit = snapped ? Self.near : Self.jump
         snapped = false
         defer {
@@ -177,7 +178,7 @@ public struct TouchpadFinger: Sendable {
         }
         guard let last = finger, !paused else { return .down }
         let dx = x - last.x, dy = y - last.y
-        if abs(dx) > limit || abs(dy) > limit { return .down }
+        if jumps, abs(dx) > limit || abs(dy) > limit { return .down }
         return dx == 0 && dy == 0 ? .none : .moved(dx: dx, dy: dy)
     }
 
