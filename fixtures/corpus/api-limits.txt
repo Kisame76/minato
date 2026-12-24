@@ -16,6 +16,7 @@
 # reason usb-host: the USB host API (MTP over USB): no iOS API, and COMPATIBILITY.md says there is no USB host
 # reason vpn-role: a VPN app's profile: no system roles, so no VPN tunnel (COMPATIBILITY.md, No system roles)
 # reason wifi-hardware: Wi-Fi Aware, RTT, Passpoint, Wi-Fi Direct discovery, Easy Connect, Wi-Fi setup: no iOS API
+# reason window-host: SurfaceControlViewHost shows views that another process draws: every app runs in one process
 
 org.apache.http.conn.ConnectTimeoutException not fetched apache-http
 org.apache.http.conn.scheme.HostNameResolver not fetched apache-http
@@ -193,3 +194,4 @@ android.net.wifi.rtt.RangingResultCallback module api wifi-hardware
 android.net.wifi.rtt.ResponderConfig module api wifi-hardware
 android.net.wifi.rtt.ResponderLocation module api wifi-hardware
 android.net.wifi.rtt.WifiRttManager module api wifi-hardware
+android.view.SurfaceControlViewHost module window-host
