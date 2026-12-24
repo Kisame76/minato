@@ -763,6 +763,12 @@ run_app() {
       activity_class=io.github.kisame76.minato.test.permreq.PermissionRequestActivity
       mask=yes
       ;;
+    # device-features-test and its twins -denied and -camera2 (the microphone, the camera and the location; Android's
+    # dialogs are answered by taps, all but -denied go to the Home screen and back).
+    device-features-test | device-features-test-denied | device-features-test-camera2)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done
+      activity_class=io.github.kisame76.minato.test.devicefeatures.FeaturesActivity limit=240
+      ;;
     # audiofx-response-test (the real audio effects): sine tones through the effects, read at the Visualizer.
     audiofx-response-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
@@ -1579,6 +1585,11 @@ run_app() {
     esac
     device emu geo fix 13.405 52.52 40 >/dev/null
   fi
+  if [[ "$app" == device-features-test* ]]; then
+    # Nothing is granted before the start: Android's dialogs are answered by taps after it, as the user's. The
+    # emulator's GNSS gets a position, whose fixes the app counts (it logs no position).
+    device emu geo fix 13.405 52.52 40 >/dev/null
+  fi
   if [[ "$app" == f4d-cells-test-fine ]]; then
     # ADR-0063 decision 9: the fine location permission it requests is granted before the start, so that
     # getAllCellInfo answers its list where f4d-cells-test gets a SecurityException.
@@ -2146,6 +2157,58 @@ PY
     wait_for "$app" APP_CMD_SAVE_STATE || return 1
     sleep 1
     run am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
+  fi
+  if [[ "$app" == device-features-test* ]]; then
+    # Each of Android's permission dialogs is answered as the user does: "While using the app" (or Allow) for
+    # device-features-test and -camera2, "Don't allow" for the twin -denied. The location dialog grows a
+    # Precise/Approximate choice once shown and scrolls, its "Don't allow" below the screen's edge: a round that finds
+    # no button to answer swipes the scrolling dialog up instead. Then the first two go to the Home screen for 8 s and
+    # come back, as tools/java-start-check.sh's round sends Minato to Settings and back.
+    local round action step answer=allow
+    [[ "$app" != *-denied ]] || answer=deny
+    for round in $(seq 1 30); do
+      sleep 2
+      # The emulator's GNSS reports the position it was given; given again each round, its fixes keep coming.
+      device emu geo fix 13.405 52.52 40 >/dev/null
+      ! app_lines "$app" | grep -q -E ": (ready for background|done)$" || break
+      run uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || true
+      run cat /sdcard/u.xml > "$RESULTS/$app-ui.xml" 2>/dev/null || true
+      action=$(python3 - "$RESULTS/$app-ui.xml" "$answer" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+ids = {"allow": ["permission_allow_foreground_only_button", "permission_allow_button"],
+       "deny": ["permission_deny_and_dont_ask_again_button", "permission_deny_button"]}[sys.argv[2]]
+box = r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"'
+for name in ids:
+    m = re.search(r'resource-id="com.android.permissioncontroller:id/%s"[^>]*' % name + box, s)
+    if m:
+        print("tap", (int(m[1]) + int(m[3])) // 2, (int(m[2]) + int(m[4])) // 2)
+        break
+else:
+    m = re.search(r'package="com.android.permissioncontroller"[^>]*scrollable="true"[^>]*' + box, s)
+    if m:
+        x = (int(m[1]) + int(m[3])) // 2
+        print("swipe", x, int(m[4]) - 60, x, int(m[2]) + 60, 300)
+PY
+)
+      read -r -a step <<< "$action"
+      if [[ "${step[0]-}" == tap || "${step[0]-}" == swipe ]]; then
+        run input "${step[@]}"
+      fi
+    done
+    rm -f "$RESULTS/$app-ui.xml"
+    if [[ "$app" != *-denied ]]; then
+      wait_for "$app" "ready for background" 60 || return 1
+      sleep 2
+      run input keyevent KEYCODE_HOME
+      sleep 8
+      run am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
+      for round in $(seq 1 40); do
+        device emu geo fix 13.405 52.52 40 >/dev/null
+        ! app_lines "$app" | grep -q -E ": done$" || break
+        sleep 1
+      done
+    fi
   fi
   if [[ "$app" == window-formats-test ]]; then
     # ADR-0043 b5, step f: HOME a second after RGB_565 shows, and the return a second after its window goes, as

@@ -24,7 +24,10 @@ MARKERS=(MINATO_CHECK_REQUESTS MINATO_CHECK_CONSOLE "minato-check-event " "minat
   # must be absent there too. MINATO_FAKE_NETWORK (session.cpp, the Mac fake path monitor) and MINATO_SCUDO_REGIONS
   # (dl.cpp, the scudo-region choice forced for the checks).
   MINATO_FAKE_NETWORK
-  MINATO_SCUDO_REGIONS)
+  MINATO_SCUDO_REGIONS
+  # The permission alert's check events of iOS's own prompt (PermissionPresenter, Debug only); the request
+  # permission-deny itself is shorter than 16 bytes.
+  "permission ios asked " "permission ios answered ")
 # Literals of the Mac's tests only, in no app build. The framework reads MINATO_GAPSCAN and MINATO_TEST_GRANTS from the
 # guest's environment in every build (framework.jar is one build), so no app binary may name them: a Release host then
 # has no way to set them (its guest environment is the bars and MINATO_START_INTENT, GameSession). MINATO_GAPSCAN is

@@ -75,7 +75,9 @@
 # engine's start past those lookups (contexts from ES 3.2 down, a shared context, frame
 # timestamps, a frame pacer's fence wait and display timing; the Mac's tools/engine-start-check.sh).
 # media-codec-test and media-window-test (ADR-0060 e2c) run on the iPhone only too, against Android 15's lines, and
-# media-bench-test, Minato's measurement at 1080p and 4K (its lines shown, Home twice).
+# media-bench-test, Minato's measurement at 1080p and 4K (its lines shown, Home twice). device-features-test and its
+# twin -denied run on the iPhone (in the Simulator with DEVICE_FEATURES=yes): its microphone, camera and location
+# (run_device_features); CAMERA2=yes adds the twin -camera2.
 # Usage: tools/java-start-check.sh [--device] [simulator or iPhone name or identifier]
 # Optional environment:
 #   APP        a built Minato.app (Debug) to install in place of tools/sim.sh's or, with --device, tools/deploy.sh's
@@ -322,6 +324,14 @@ APPS+=("graphics-classes-test io.github.kisame76.minato.test.graphicsclasses")
 # ADR-0060 e2c's decoder apps on the iPhone only, on its hardware VideoToolbox (the Mac has checks of their own).
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-codec-test io.github.kisame76.minato.test.mediacodec")
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-bench-test io.github.kisame76.minato.test.mediabench")
+# The microphone, camera and location (run_device_features): on the iPhone, its own sensors; in the Simulator only
+# with DEVICE_FEATURES=yes (no camera there). CAMERA2=yes adds the twin that takes Camera2.
+if [[ "$ON_DEVICE" == yes || "${DEVICE_FEATURES:-}" == yes ]]; then
+  APPS+=("device-features-test io.github.kisame76.minato.test.devicefeatures"
+         "device-features-test-denied io.github.kisame76.minato.test.devicefeaturesdenied")
+  [[ "${CAMERA2:-}" != yes ]] ||
+    APPS+=("device-features-test-camera2 io.github.kisame76.minato.test.devicefeaturescamera2")
+fi
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-window-test io.github.kisame76.minato.test.mediawindow")
 # ADR-0043's test 1 on the iPhone only: its views' bounds are the iPhone 15 Pro Max's screen's, as the AVD's are.
 [[ "$ON_DEVICE" == no ]] || APPS+=("views-test io.github.kisame76.minato.test.views")
@@ -712,9 +722,9 @@ REQUESTS="way tap quit confirm orientation unanswered forget-hint crash start-fa
 REQUESTS+=" notification-tap notification-cold-tap notification-foreground-tap notification-response-save"
 REQUESTS+=" notification-repost"
 # Written at the start for some apps (begin_start): the session's live line, gamepad-test's pad only and rumble, and
-# the permission alert's Allow (tools/tests/check_requests_sent_test.py: every file written into $CHECK must be
-# listed here).
-REQUESTS+=" live-counts pad-only pad-rumble permission-allow"
+# the permission alert's Allow and Don't Allow (tools/tests/check_requests_sent_test.py: every file written into
+# $CHECK must be listed here).
+REQUESTS+=" live-counts pad-only pad-rumble permission-allow permission-deny"
 # On the iPhone: the requests as the script has them go into the app's folder. A request the script does not have goes
 # as an empty file, which the app takes for none: devicectl cannot delete a file. The events go only after the script
 # emptied them for a new start (reset_events): sent at any other time, the copy the script holds would replace the
@@ -1160,6 +1170,9 @@ begin_start() {
   case "$app" in
     permission-request-test-fine | permission-request-test-camera | permission-request-test-notifications)
       echo yes > "$CHECK/permission-allow" ;;
+    device-features-test | device-features-test-camera2) echo yes > "$CHECK/permission-allow" ;;
+    # Don't Allow by itself, as the user's tap does.
+    device-features-test-denied) echo yes > "$CHECK/permission-deny" ;;
   esac
   # The pixel round (PIXELS): window.m's CRC lines in the guest log and the footprint, with PIXELS_DRAWABLES by the
   # drawables' pass, with PIXELS_CONTENTS by contents in the Simulator.
@@ -1383,6 +1396,211 @@ run_media_bench() {
      grep -q -E "^I/media-bench-test: background .*images in the last 3 s no" "$WORK/media-bench-test-1.log"; then
     failures=$((failures + 1))
   fi
+}
+
+# The microphone, camera and location: device-features-test, its twin -denied and, with CAMERA2=yes, its twin
+# -camera2 (Camera2's preview and one JPEG still). Minato's alerts answer by themselves, Allow for the first and the
+# third, Don't Allow for -denied, as the user's taps do; iOS's own prompt, which comes only the first time Minato asks
+# for a group, is the user's to answer on the iPhone (the Simulator's answers are granted beforehand). Each app's
+# lines must be Android 15's; its device lines (counts and ranges, never a position, a pixel or a sample) are judged
+# here: frames whose content changes, samples not all zero, a fresh fix with an accuracy, before and after Settings
+# is in front for 8 s, and Minato's alert once per group (Allow) or twice (Don't Allow, the third ask answered at
+# once). A group iOS had said No to before the run (answered no without Minato's alert), one the user refuses in
+# iOS's prompt, and location without Precise Location are not checked: the round names them and where in Settings
+# to turn them on, and leaves the other groups' checks as they are. In the Simulator the camera and the microphone are
+# the Mac's, so by default iOS answers No for both (simctl privacy revoke): the Mac's camera and microphone stay off, and
+# the round names the two groups as kept from the check. Only SIM_CAMERA_MIC=yes, set after the user said yes to it,
+# grants them; then neither's yes or no is compared, and the round notes what they gave.
+compare_features() {
+  local expected="fixtures/expected/$1.logcat" log="$WORK/$1-1.log"
+  if [[ "$ON_DEVICE" == no && "$1" != *-denied ]]; then
+    # The camera and the microphone are the Mac's, which macOS may hold back until someone answers its prompt (the
+    # judge says so): their yes or no is not compared here.
+    local mac='s/camera frames arrived (true|false)/camera frames arrived (the Mac'"'"'s)/; '
+    mac+='s/microphone read data (true|false)/microphone read data (the Mac'"'"'s)/'
+    sed -E "$mac" "$expected" > "$WORK/$1-expected.logcat"
+    sed -E "$mac" "$log" > "$WORK/$1-1-compared.log"
+    expected="$WORK/$1-expected.logcat" log="$WORK/$1-1-compared.log"
+  fi
+  python3 - "$1" "$log" "$expected" <<'EOF' || failures=$((failures + 1))
+import subprocess
+import sys
+sys.path.insert(0, "framework/tests")
+from java_app_run import compare_log
+
+app, log, expected = sys.argv[1:]
+compare_log(app, subprocess.CompletedProcess([], 0, "", open(log, encoding="utf-8", errors="replace").read()), expected,
+            {})
+EOF
+}
+# The groups iOS keeps from the check, one "<group> <why>" per line, from the start's events: "before" (iOS had said
+# No: the first answer of the group came without Minato's alert), "refused" (the user said No in iOS's prompt),
+# "precise" (location granted coarse only: Precise Location is off).
+ios_held_groups() {
+  python3 - "$1" <<'EOF'
+import re
+import sys
+
+names = {"1": "location", "2": "microphone", "3": "camera"}
+first, alert, asked = {}, False, None
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    if " permission alert " in line:
+        alert = True
+    found = re.search(r" permission ios asked (\w+)$", line)
+    if found:
+        asked = found[1]
+    if asked and re.search(r" permission ios answered denied$", line):
+        print(asked, "refused")
+        asked = None
+    found = re.search(r" permission ([0-9]+) group ([0-9]+) outcome ([0-9]+)$", line)
+    if found and found[1] != "0":
+        group, outcome = names.get(found[2]), found[3]
+        if group and group not in first:
+            first[group] = outcome
+            if outcome == "0" and not alert:
+                print(group, "before")
+            if group == "location" and outcome == "2":
+                print(group, "precise")
+        alert = False
+EOF
+}
+judge_device_features() {
+  python3 - "$1" "$WORK/$1-1.log" "$WORK/$1-1.events" "$ON_DEVICE" "$2" <<'EOF' || failures=$((failures + 1))
+import re
+import sys
+
+app, log, events, on_device, held_text = sys.argv[1:]
+denied = app.endswith("-denied")
+held = {}
+for line in held_text.splitlines():
+    if line.strip():
+        group, why = line.split()
+        held.setdefault(group, why)
+where = {"location": "Location", "microphone": "Microphone", "camera": "Camera"}
+for group, why in held.items():
+    text = {"before": "iOS had said No to Minato before this run",
+            "refused": "the No in iOS's prompt",
+            "precise": "Precise Location is off"}[why]
+    place = "Location > Precise Location" if why == "precise" else where[group]
+    print(f"note  {app}: {group} not checked: {text}; turn it on in Settings > Apps > Minato > {place}")
+lines = [line.split(f"/{app}-device: ", 1)[1].rstrip("\n")
+         for line in open(log, encoding="utf-8", errors="replace") if f"/{app}-device: " in line]
+try:
+    happened = open(events, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    happened = []
+problems = []
+asked_before = [g for g, why in held.items() if why == "before"]
+alerts = sum(" permission alert " in line for line in happened)
+wanted = (2 if denied else 1) * (3 - len(asked_before))
+print(f"note  {app}: Minato's alert came {alerts} times")
+if alerts != wanted:
+    problems.append(f"Minato's alert came {alerts} times, not {wanted}")
+for line in happened:
+    found = re.search(r" permission ios (asked|answered) (.*)$", line)
+    if found:
+        print(f"note  {app}: iOS {found[1]} {found[2]}")
+if not denied:
+    for phase in ("before", "after"):
+        def one(kind):
+            for line in lines:
+                if line.startswith(f"{phase}: {kind}"):
+                    return line
+            problems.append(f"{phase}: no {kind} line")
+            return ""
+        camera, microphone, location = one("camera"), one("microphone"), one("location")
+        if "camera" in held:
+            pass
+        elif on_device == "no":
+            frames = re.search(r"frames in 3 s (\d+)", camera)
+            got = (f"the Mac's camera, {frames[1]} frames in 3 s" if frames and int(frames[1])
+                   else "no camera in the Simulator (the Mac's gave no frames)")
+            print(f"note  {app}: {phase}: {got}")
+        else:
+            frames = re.search(r"frames in 3 s (\d+)", camera)
+            if not frames or int(frames[1]) < 30:
+                problems.append(f"{phase}: fewer than 30 camera frames in 3 s")
+            if "content changed true" not in camera:
+                problems.append(f"{phase}: the camera's frames did not change")
+            if not re.search(r"sensor orientation (0|90|180|270),", camera):
+                problems.append(f"{phase}: no sensor orientation")
+        if "microphone" not in held:
+            samples = re.search(r"samples (\d+)", microphone)
+            if (not samples or int(samples[1]) < 48000) and on_device == "no":
+                # The Mac's input: macOS may be asking whether the Simulator may use it. Nobody answers that here.
+                print(f"note  {app}: {phase}: microphone needs user (no samples from the Mac's input: macOS may be "
+                      "asking for the Simulator's microphone; not answered by the check)")
+            elif not samples or int(samples[1]) < 48000:
+                problems.append(f"{phase}: less than 1 s of microphone samples")
+            if on_device == "yes" and "not all zero true" not in microphone:
+                problems.append(f"{phase}: the microphone's samples were all zero")
+        if "location" not in held and not re.search(r"accuracy <=\d+ m, age <=(2|10) s", location):
+            problems.append(f"{phase}: no fresh fix with an accuracy")
+    if app.endswith("-camera2") and "camera" not in held and on_device == "yes":
+        still = [line for line in lines if line.startswith("before: still ")]
+        if not still or "starts as a JPEG true" not in still[0]:
+            problems.append("before: no JPEG still")
+    for line in lines:
+        print(f"note  {app}: {line}")
+for problem in problems:
+    print(f"FAIL    {app}: {problem}")
+if problems:
+    sys.exit(1)
+print(f"ok      {app}: the device's lines and Minato's alerts are as they should be")
+EOF
+}
+run_device_features() {
+  local app package held
+  local apps=(device-features-test device-features-test-denied)
+  # In the Simulator the app that uses the Mac's microphone goes last, so that a prompt of macOS stops nothing else.
+  [[ "$ON_DEVICE" == yes ]] || apps=(device-features-test-denied device-features-test)
+  [[ "${CAMERA2:-}" != yes ]] || apps+=(device-features-test-camera2)
+  if [[ "$ON_DEVICE" == no ]]; then
+    # The Simulator's answers, given beforehand, and a position that walks a 30 m square at 1 m/s for about 6
+    # minutes (one update a second), so that fresh fixes keep coming; the position is the AVD's, 52.52 N, 13.405 E.
+    # Location is granted. The camera and the microphone would be the Mac's: refused unless SIM_CAMERA_MIC=yes.
+    local service answer=revoke
+    [[ "${SIM_CAMERA_MIC:-}" != yes ]] || answer=grant
+    xcrun simctl privacy "$SIM_UDID" grant location "$BUNDLE_ID"
+    for service in microphone camera; do xcrun simctl privacy "$SIM_UDID" $answer $service "$BUNDLE_ID"; done
+    [[ $answer == grant ]] || echo "note  the Mac's camera and microphone stay off (SIM_CAMERA_MIC=yes: user's yes only)"
+    local corner="52.52,13.405 52.5203,13.405 52.5203,13.4054 52.52,13.4054"
+    # shellcheck disable=SC2086
+    xcrun simctl location "$SIM_UDID" start --speed=1 $corner $corner $corner 52.52,13.405 >/dev/null 2>&1 ||
+      xcrun simctl location "$SIM_UDID" set 52.52,13.405
+  fi
+  for app in "${apps[@]}"; do
+    wanted "$app" || continue
+    package=io.github.kisame76.minato.test.devicefeatures${app#device-features-test}
+    package=${package//-/}
+    if begin_start "$app" "$package" 1; then
+      if [[ "$app" != *-denied ]]; then
+        [[ "$ON_DEVICE" == no ]] ||
+          echo "note  answer iOS's prompts with Allow (they come only the first time Minato asks)"
+        if await_line guest-log "^I/$app: ready for background$" 180; then
+          sleep 2
+          launch "$AWAY"
+          sleep 8
+          launch
+          ok "  Settings in front for 8 s and the return"
+        else
+          failed_line "no ready for background" "$app-1"
+        fi
+      fi
+      await_line guest-log "^I/$app: done$" 120 || failed_line "no done" "$app-1"
+    fi
+    end_start "$app" 1
+    fetch_events || true
+    cp "$EVENTS" "$WORK/$app-1.events" 2>/dev/null || : > "$WORK/$app-1.events"
+    held=$(ios_held_groups "$WORK/$app-1.events")
+    if [[ -n "$held" && "$app" != *-denied ]]; then
+      echo "note  $app: compared with Android's lines skipped, iOS keeps a group from the check"
+    else
+      compare_features "$app"
+    fi
+    judge_device_features "$app" "$held"
+  done
+  [[ "$ON_DEVICE" == yes ]] || xcrun simctl location "$SIM_UDID" clear >/dev/null 2>&1 || true
 }
 
 # A request of SessionCheck while the app runs: $1 is the file's name, on the iPhone sent into the container.
@@ -3830,6 +4048,7 @@ EOF
 fi
 [[ "$ON_DEVICE" == no ]] || run_one media-codec-test io.github.kisame76.minato.test.mediacodec
 [[ "$ON_DEVICE" == no ]] || ! wanted media-bench-test || run_media_bench
+run_device_features
 [[ "$ON_DEVICE" == no ]] || run_one media-window-test io.github.kisame76.minato.test.mediawindow
 # The keyboard post round, only with ONLY=keyboard-post-test: keyboard-post-test's ordinary views keep changing, one of
 # them from an own thread, while the keyboard is up, and Minato goes to the background KEYBOARD_POST_TRIPS times (4)

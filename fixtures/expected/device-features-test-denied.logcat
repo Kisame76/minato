@@ -1,0 +1,26 @@
+I/device-features-test-denied: before: android.permission.ACCESS_FINE_LOCATION false
+I/device-features-test-denied: before: android.permission.ACCESS_COARSE_LOCATION false
+I/device-features-test-denied: before: android.permission.RECORD_AUDIO false
+I/device-features-test-denied: before: android.permission.CAMERA false
+I/device-features-test-denied: ask 1
+I/device-features-test-denied: result 1: android.permission.ACCESS_FINE_LOCATION denied, android.permission.ACCESS_COARSE_LOCATION denied, android.permission.RECORD_AUDIO denied, android.permission.CAMERA denied
+I/device-features-test-denied: after 1: android.permission.ACCESS_FINE_LOCATION false
+I/device-features-test-denied: after 1: android.permission.ACCESS_COARSE_LOCATION false
+I/device-features-test-denied: after 1: android.permission.RECORD_AUDIO false
+I/device-features-test-denied: after 1: android.permission.CAMERA false
+I/device-features-test-denied: ask 2
+I/device-features-test-denied: result 2: android.permission.ACCESS_FINE_LOCATION denied, android.permission.ACCESS_COARSE_LOCATION denied, android.permission.RECORD_AUDIO denied, android.permission.CAMERA denied
+I/device-features-test-denied: after 2: android.permission.ACCESS_FINE_LOCATION false
+I/device-features-test-denied: after 2: android.permission.ACCESS_COARSE_LOCATION false
+I/device-features-test-denied: after 2: android.permission.RECORD_AUDIO false
+I/device-features-test-denied: after 2: android.permission.CAMERA false
+I/device-features-test-denied: ask 3
+I/device-features-test-denied: result 3: android.permission.ACCESS_FINE_LOCATION denied, android.permission.ACCESS_COARSE_LOCATION denied, android.permission.RECORD_AUDIO denied, android.permission.CAMERA denied
+I/device-features-test-denied: after 3: android.permission.ACCESS_FINE_LOCATION false
+I/device-features-test-denied: after 3: android.permission.ACCESS_COARSE_LOCATION false
+I/device-features-test-denied: after 3: android.permission.RECORD_AUDIO false
+I/device-features-test-denied: after 3: android.permission.CAMERA false
+I/device-features-test-denied: camera refused true
+I/device-features-test-denied: microphone refused true
+I/device-features-test-denied: location refused true
+I/device-features-test-denied: done

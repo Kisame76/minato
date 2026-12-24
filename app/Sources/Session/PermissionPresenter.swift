@@ -72,6 +72,9 @@ final class PermissionPresenter {
 
     private func run(_ steps: [PermissionDesk.Step]) {
         for step in steps {
+            #if DEBUG
+            if case .askIOS(_, let group) = step { SessionCheck.event("permission ios asked \(group)") }
+            #endif
             switch step {
             case .answer(let id, let group, let outcome):
                 log.info("permission \(id) group \(group): \(outcome == 0 ? "denied" : "granted", privacy: .public)")
@@ -105,6 +108,9 @@ final class PermissionPresenter {
     }
 
     private func iosAnswered(_ id: UInt64, _ state: PermissionDesk.IOSState) {
+        #if DEBUG
+        SessionCheck.event("permission ios answered \(state)")
+        #endif
         run(desk.iosAnswered(id: id, state: state, ios: Self.ios))
     }
 
@@ -145,6 +151,13 @@ final class PermissionPresenter {
                 SessionCheck.event("permission allowed")
                 alert.presentingViewController?.dismiss(animated: true)
                 self.ended(id, allowed: true)
+            }
+        } else if SessionCheck.deniesPermissions {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak alert] in
+                guard let self, let alert, self.shownID == id else { return }
+                SessionCheck.event("permission denied")
+                alert.presentingViewController?.dismiss(animated: true)
+                self.ended(id, allowed: false)
             }
         }
         #endif

@@ -1,0 +1,21 @@
+I/device-features-test: before: android.permission.ACCESS_FINE_LOCATION false
+I/device-features-test: before: android.permission.ACCESS_COARSE_LOCATION false
+I/device-features-test: before: android.permission.RECORD_AUDIO false
+I/device-features-test: before: android.permission.CAMERA false
+I/device-features-test: ask 1
+I/device-features-test: result 1: android.permission.ACCESS_FINE_LOCATION granted, android.permission.ACCESS_COARSE_LOCATION granted, android.permission.RECORD_AUDIO granted, android.permission.CAMERA granted
+I/device-features-test: after 1: android.permission.ACCESS_FINE_LOCATION true
+I/device-features-test: after 1: android.permission.ACCESS_COARSE_LOCATION true
+I/device-features-test: after 1: android.permission.RECORD_AUDIO true
+I/device-features-test: after 1: android.permission.CAMERA true
+I/device-features-test: ask 2
+I/device-features-test: result 2: android.permission.ACCESS_FINE_LOCATION granted, android.permission.ACCESS_COARSE_LOCATION granted, android.permission.RECORD_AUDIO granted, android.permission.CAMERA granted
+I/device-features-test: after 2: android.permission.ACCESS_FINE_LOCATION true
+I/device-features-test: after 2: android.permission.ACCESS_COARSE_LOCATION true
+I/device-features-test: after 2: android.permission.RECORD_AUDIO true
+I/device-features-test: after 2: android.permission.CAMERA true
+I/device-features-test: before: camera frames arrived true, microphone read data true, location fix arrived true
+I/device-features-test: ready for background
+I/device-features-test: back
+I/device-features-test: after: camera frames arrived true, microphone read data true, location fix arrived true
+I/device-features-test: done

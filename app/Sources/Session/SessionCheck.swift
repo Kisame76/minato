@@ -127,6 +127,7 @@ import UIKit
 ///            there before (the Simulator lists one of its own).
 ///   permission-allow  Minato's alert for a permission request (ADR-0063 decision 2) chooses Allow by itself 1 s
 ///            after it is up, as the user's tap does, and logs "permission allowed"; the file stays for every alert.
+///   permission-deny  the same alert chooses Don't Allow by itself, and logs "permission denied".
 ///   end      a package: the library removes that app, then the whole folder, which ends the check. On the
 ///            iPhone the script cannot delete files in the app's container itself.
 /// A request's file says "yes" when it names nothing; an empty file is none.
@@ -190,6 +191,9 @@ enum SessionCheck {
 
     /// Whether Minato's permission alert answers Allow by itself (ADR-0063 decision 2).
     static var allowsPermissions: Bool { requested("permission-allow") }
+
+    /// Whether it answers Don't Allow by itself (the user's refusal).
+    static var deniesPermissions: Bool { requested("permission-deny") }
 
     /// Whether a save's or a folder's alert answers by itself (ADR-0057 step d).
     static var allowsPicks: Bool { requested("pick-allow") }
