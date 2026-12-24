@@ -3,18 +3,25 @@
  * service gives, and what Window.setWindowManager wraps per window with createLocalWindowManager. As AOSP's, it hands
  * windows to WindowManagerGlobal with the context's display and the parent window, which gives a sub-window its
  * token. The window metrics (API 30) are the display's size without insets (ADR-0041 a)'s insets step brings them);
- * the window manager's other calls are WindowManager's defaults.
+ * cross-window blur is off, as on an Android device without it, and the screen recording callbacks hear of no
+ * recording (NOT_VISIBLE): the state of a capture of the iPhone's screen does not reach them yet. The window manager's
+ * other calls are WindowManager's defaults.
  */
 package android.view;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 public final class WindowManagerImpl implements WindowManager {
     private final WindowManagerGlobal mGlobal = WindowManagerGlobal.getInstance();
@@ -122,5 +129,80 @@ public final class WindowManagerImpl implements WindowManager {
     @Override
     public Region getCurrentImeTouchRegion() {
         return null;
+    }
+
+    // The process' blur listeners and screen recording callbacks, as CrossWindowBlurListeners' and
+    // ScreenRecordingCallbacks' instances keep them.
+    private static final Object sLock = new Object();
+    private static final android.util.ArrayMap<Consumer<Boolean>, Executor> sBlurListeners =
+            new android.util.ArrayMap<>();
+    private static final android.util.ArrayMap<Consumer<Integer>, Executor> sRecordingCallbacks =
+            new android.util.ArrayMap<>();
+
+    /** As CrossWindowBlurListeners' for a device without cross-window blur: off. */
+    @Override
+    public boolean isCrossWindowBlurEnabled() {
+        return false;
+    }
+
+    @Override
+    public void addCrossWindowBlurEnabledListener(Consumer<Boolean> listener) {
+        addCrossWindowBlurEnabledListener(mContext.getMainExecutor(), listener);
+    }
+
+    /** As CrossWindowBlurListeners.addListener: the listener hears the state at once on its executor, off here. */
+    @Override
+    public void addCrossWindowBlurEnabledListener(Executor executor, Consumer<Boolean> listener) {
+        Objects.requireNonNull(listener, "listener cannot be null");
+        Objects.requireNonNull(executor, "executor cannot be null");
+        synchronized (sLock) {
+            sBlurListeners.put(listener, executor);
+            executor.execute(() -> listener.accept(false));
+        }
+    }
+
+    @Override
+    public void removeCrossWindowBlurEnabledListener(Consumer<Boolean> listener) {
+        Objects.requireNonNull(listener, "listener cannot be null");
+        synchronized (sLock) {
+            sBlurListeners.remove(listener);
+        }
+    }
+
+    /**
+     * As ScreenRecordingCallbacks.addCallback with WindowManagerService's DETECT_SCREEN_RECORDING check on the first
+     * callback: the state, NOT_VISIBLE, as no recording of the app reaches Minato yet.
+     */
+    @Override
+    public int addScreenRecordingCallback(Executor executor, Consumer<Integer> callback) {
+        Objects.requireNonNull(executor, "executor must not be null");
+        Objects.requireNonNull(callback, "callback must not be null");
+        synchronized (sLock) {
+            if (sRecordingCallbacks.isEmpty()) {
+                enforceDetectScreenRecording();
+            }
+            sRecordingCallbacks.put(callback, executor);
+            return SCREEN_RECORDING_STATE_NOT_VISIBLE;
+        }
+    }
+
+    /** As ScreenRecordingCallbacks.removeCallback: the check again when the last callback goes. */
+    @Override
+    public void removeScreenRecordingCallback(Consumer<Integer> callback) {
+        Objects.requireNonNull(callback, "callback must not be null");
+        synchronized (sLock) {
+            sRecordingCallbacks.remove(callback);
+            if (sRecordingCallbacks.isEmpty()) {
+                enforceDetectScreenRecording();
+            }
+        }
+    }
+
+    /** As the generated enforcement of @EnforcePermission(DETECT_SCREEN_RECORDING). */
+    private void enforceDetectScreenRecording() {
+        if (mContext.checkSelfPermission(Manifest.permission.DETECT_SCREEN_RECORDING)
+                != PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException("Access denied, requires: android.permission.DETECT_SCREEN_RECORDING");
+        }
     }
 }

@@ -1,0 +1,47 @@
+I/context-menu-test: registered, long clickable true true
+I/context-menu-test: ready: long press at 645,956
+I/context-menu-test: create for the list, position 2, id 102, the item's view true, items 3
+I/context-menu-test: ready: press back
+I/context-menu-test: closed, items 3
+I/context-menu-test: window focus true
+I/context-menu-test: create for the view, no info, items 3
+I/context-menu-test: shown at a point true
+I/context-menu-test: window focus false
+I/context-menu-test: selected More (3), info false
+I/context-menu-test: open More: true
+I/context-menu-test: window focus false
+I/context-menu-test: selected Share (4), info false
+I/context-menu-test: closed, items 3
+I/context-menu-test: closed, items 1
+I/context-menu-test: select Share in More: true
+I/context-menu-test: window focus true
+I/context-menu-test: create for the view, no info, items 3
+I/context-menu-test: dialog opened
+I/context-menu-test: window focus false
+I/context-menu-test: selected Copy (1), info false
+I/context-menu-test: closed, items 3
+I/context-menu-test: select Copy: true
+I/context-menu-test: closed, items 3
+I/context-menu-test: window focus true
+I/context-menu-test: create for the view, no info, items 3
+I/context-menu-test: dialog opened again
+I/context-menu-test: window focus false
+I/context-menu-test: closed, items 3
+I/context-menu-test: closed by the activity
+I/context-menu-test: closed, items 3
+I/context-menu-test: window focus true
+I/context-menu-test: select after close: false
+I/context-menu-test: bind a true
+I/context-menu-test: bind b true
+I/context-menu-test: bind a again true
+I/context-menu-test: connected .IsolatedService
+I/context-menu-test: connected .IsolatedService
+I/context-menu-test: connected .IsolatedService
+I/context-menu-test: binders: a and a again the same true, a and b the same false
+I/context-menu-test: window focus true
+I/context-menu-test: blur enabled true
+I/context-menu-test: blur listener added
+I/context-menu-test: screen recording state 0
+I/context-menu-test: blur listener true
+I/context-menu-test: window focus true
+I/context-menu-test: done

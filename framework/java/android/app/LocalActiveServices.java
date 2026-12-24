@@ -56,7 +56,10 @@ final class LocalActiveServices {
     private static final long STOCK_PM_FLAGS = PackageManager.GET_SHARED_LIBRARY_FILES;
 
     private final Object mLock = new Object();
-    /** The services by component, as ServiceMap's mServicesByInstanceName; under mLock, as the map below. */
+    /**
+     * The services by component, or by "class:instance" for an isolated service's instance, as ServiceMap's
+     * mServicesByInstanceName; under mLock, as the map below.
+     */
     private final ArrayMap<ComponentName, ServiceRecord> mByName = new ArrayMap<>();
     /** The services by the filter of the intent that made each, as ServiceMap's mServicesByIntent. */
     private final ArrayMap<Intent.FilterComparison, ServiceRecord> mByIntent = new ArrayMap<>();
@@ -65,6 +68,8 @@ final class LocalActiveServices {
     /** A service, as ServiceRecord, which is also the token its Service holds. */
     static final class ServiceRecord extends Binder {
         final ComponentName name;
+        /** Its key in mByName: the component, or "class:instance" for an isolated service's instance. */
+        final ComponentName instanceName;
         final ServiceInfo serviceInfo;
         final Intent.FilterComparison intent;
         /** Whether a start asked for the service and no stop ended it. */
@@ -88,8 +93,10 @@ final class LocalActiveServices {
         /** Its connections by their IServiceConnection's binder, as ServiceRecord's connections. */
         final ArrayMap<IBinder, ArrayList<ConnectionRecord>> connections = new ArrayMap<>();
 
-        ServiceRecord(ComponentName name, ServiceInfo serviceInfo, Intent.FilterComparison intent) {
+        ServiceRecord(ComponentName name, ComponentName instanceName, ServiceInfo serviceInfo,
+                Intent.FilterComparison intent) {
             this.name = name;
+            this.instanceName = instanceName;
             this.serviceInfo = serviceInfo;
             this.intent = intent;
         }
@@ -171,14 +178,30 @@ final class LocalActiveServices {
         }
     }
 
+    private ServiceRecord retrieveLocked(Intent service, String resolvedType, boolean create) {
+        return retrieveLocked(service, null, resolvedType, create);
+    }
+
     /**
      * As retrieveServiceLocked for the app's own services: the record of the intent's component, else of its filter,
      * else of the service the package manager resolves, which is a new one only when {@code create}; null for none.
+     * An instance name (bindIsolatedService) names a record of its own, "class:instance", which only an isolated
+     * service has; each instance runs in this process, as every isolated service does in Minato.
      */
-    private ServiceRecord retrieveLocked(Intent service, String resolvedType, boolean create) {
-        ComponentName comp = service.getComponent();
+    private ServiceRecord retrieveLocked(Intent service, String instanceName, String resolvedType, boolean create) {
+        final ComponentName comp;
+        if (instanceName == null) {
+            comp = service.getComponent();
+        } else {
+            final ComponentName realComp = service.getComponent();
+            if (realComp == null) {
+                throw new IllegalArgumentException("Can't use custom instance name '" + instanceName
+                        + "' without expicit component in Intent");
+            }
+            comp = new ComponentName(realComp.getPackageName(), realComp.getClassName() + ":" + instanceName);
+        }
         ServiceRecord r = comp != null ? mByName.get(comp) : null;
-        if (r == null) {
+        if (r == null && instanceName == null) {
             r = mByIntent.get(new Intent.FilterComparison(service));
         }
         if (r != null) {
@@ -196,11 +219,16 @@ final class LocalActiveServices {
             Slog.w(TAG, "Unable to start service " + service + " U=" + UserHandle.myUserId() + ": not found");
             return null;
         }
-        ComponentName name = new ComponentName(info.applicationInfo.packageName, info.name);
+        if (instanceName != null && (info.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) == 0) {
+            throw new IllegalArgumentException("Can't use instance name '" + instanceName
+                    + "' with non-isolated non-sdk sandbox service '" + info.name + "'");
+        }
+        ComponentName className = new ComponentName(info.applicationInfo.packageName, info.name);
+        ComponentName name = comp != null ? comp : className;
         r = mByName.get(name);
         if (r == null && create) {
             Intent.FilterComparison filter = new Intent.FilterComparison(service.cloneFilter());
-            r = new ServiceRecord(name, info, filter);
+            r = new ServiceRecord(className, name, info, filter);
             mByName.put(name, r);
             mByIntent.put(filter, r);
         }
@@ -359,7 +387,7 @@ final class LocalActiveServices {
             handler().post(() -> serviceForegroundCrash(record, className));
         }
         r.destroying = true;
-        mByName.remove(r.name);
+        mByName.remove(r.instanceName);
         mByIntent.remove(r.intent);
         cancelForegroundNotificationLocked(r);
         r.isForeground = false;
@@ -537,13 +565,8 @@ final class LocalActiveServices {
      */
     int bindService(IBinder token, Intent service, String resolvedType, IServiceConnection connection, long flags,
             String instanceName) {
-        if (instanceName != null) {
-            // bindIsolatedService's, for an isolated process, which Minato has none of.
-            throw new IllegalArgumentException("Can't use instance name '" + instanceName
-                    + "' with non-isolated non-sdk sandbox service '" + service.getComponent() + "'");
-        }
         synchronized (mLock) {
-            ServiceRecord r = retrieveLocked(service, resolvedType, true);
+            ServiceRecord r = retrieveLocked(service, instanceName, resolvedType, true);
             if (r == null) {
                 return 0;
             }

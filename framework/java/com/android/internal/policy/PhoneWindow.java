@@ -62,7 +62,10 @@ import android.view.MenuItem;
 import android.view.ViewConfiguration;
 import android.view.ViewManager;
 import android.view.ViewParent;
+import com.android.internal.view.menu.ContextMenuBuilder;
 import com.android.internal.view.menu.MenuBuilder;
+import com.android.internal.view.menu.MenuDialogHelper;
+import com.android.internal.view.menu.MenuHelper;
 import com.android.internal.view.menu.MenuPresenter;
 import com.android.internal.widget.DecorContentParent;
 import java.util.List;
@@ -137,6 +140,10 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
     /** What NativeActivity takes, which ADR-0041 a)'s surfaces and input hand over. */
     SurfaceHolder.Callback2 mTakeSurfaceCallback;
     InputQueue.Callback mTakeInputQueueCallback;
+    /** As AOSP's: the context menu DecorView shows, its popup or dialog, and the callback both report through. */
+    final PhoneWindowMenuCallback mContextMenuCallback = new PhoneWindowMenuCallback(this);
+    ContextMenuBuilder mContextMenu;
+    MenuHelper mContextMenuHelper;
 
     public PhoneWindow(Context context) {
         this(context, null, null);
@@ -1448,7 +1455,22 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
         return false;
     }
 
-    private void closeContextMenu() {
+    /** As AOSP's: closes the context menu, which tells the menu's callback, and dismisses its popup or dialog. */
+    private synchronized void closeContextMenu() {
+        if (mContextMenu != null) {
+            mContextMenu.close();
+            dismissContextMenu();
+        }
+    }
+
+    /** As AOSP's: dismisses only the context menu's popup or dialog; closeContextMenu also closes the menu. */
+    private synchronized void dismissContextMenu() {
+        mContextMenu = null;
+
+        if (mContextMenuHelper != null) {
+            mContextMenuHelper.dismiss();
+            mContextMenuHelper = null;
+        }
     }
 
     /**
@@ -1519,7 +1541,7 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
 
     @Override
     public boolean performContextMenuIdentifierAction(int id, int flags) {
-        return false;
+        return (mContextMenu != null) ? mContextMenu.performIdentifierAction(id, flags) : false;
     }
 
     @Override
@@ -1577,5 +1599,88 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
 
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode) {
+    }
+
+    /**
+     * As AOSP's: the context menu's callback, which hands a selection to the window callback
+     * (Activity.onContextItemSelected), reports the menu's close (onContextMenuClosed) and shows a dialog's submenu as a
+     * dialog of its own.
+     */
+    public static final class PhoneWindowMenuCallback implements MenuBuilder.Callback, MenuPresenter.Callback {
+        private static final int FEATURE_ID = FEATURE_CONTEXT_MENU;
+
+        private final PhoneWindow mWindow;
+
+        private MenuDialogHelper mSubMenuHelper;
+
+        private boolean mShowDialogForSubmenu;
+
+        public PhoneWindowMenuCallback(PhoneWindow window) {
+            mWindow = window;
+        }
+
+        @Override
+        public void onCloseMenu(MenuBuilder menu, boolean allMenusAreClosing) {
+            if (menu.getRootMenu() != menu) {
+                onCloseSubMenu(menu);
+            }
+
+            if (allMenusAreClosing) {
+                final Callback callback = mWindow.getCallback();
+                if (callback != null && !mWindow.isDestroyed()) {
+                    callback.onPanelClosed(FEATURE_ID, menu);
+                }
+
+                if (menu == mWindow.mContextMenu) {
+                    mWindow.dismissContextMenu();
+                }
+
+                // The submenu's dialog, if one shows.
+                if (mSubMenuHelper != null) {
+                    mSubMenuHelper.dismiss();
+                    mSubMenuHelper = null;
+                }
+            }
+        }
+
+        private void onCloseSubMenu(MenuBuilder menu) {
+            final Callback callback = mWindow.getCallback();
+            if (callback != null && !mWindow.isDestroyed()) {
+                callback.onPanelClosed(FEATURE_ID, menu.getRootMenu());
+            }
+        }
+
+        @Override
+        public boolean onMenuItemSelected(MenuBuilder menu, MenuItem item) {
+            final Callback callback = mWindow.getCallback();
+            return callback != null && !mWindow.isDestroyed() && callback.onMenuItemSelected(FEATURE_ID, item);
+        }
+
+        @Override
+        public void onMenuModeChange(MenuBuilder menu) {
+        }
+
+        @Override
+        public boolean onOpenSubMenu(MenuBuilder subMenu) {
+            if (subMenu == null) {
+                return false;
+            }
+
+            // The submenu reports through this callback too.
+            subMenu.setCallback(this);
+
+            if (mShowDialogForSubmenu) {
+                // The window manager gives the dialog its token.
+                mSubMenuHelper = new MenuDialogHelper(subMenu);
+                mSubMenuHelper.show(null);
+                return true;
+            }
+
+            return false;
+        }
+
+        public void setShowDialogForSubmenu(boolean enabled) {
+            mShowDialogForSubmenu = enabled;
+        }
     }
 }

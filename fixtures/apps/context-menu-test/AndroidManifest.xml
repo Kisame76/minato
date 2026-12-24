@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test of context menus (context-menu-test): a long press of a view registered for a context menu shows the
+     menu as a popup at the touch, its submenu opens and an item of it is selected; without a point the menu shows as a
+     dialog list, whose item is selected, and the activity closes it once more. The activity sets a theme without an
+     action bar, so the view fills the screen on Android and in Minato alike. Then the window manager's and the
+     services' answers that came with the menus: binds of an isolated service's instances, the cross-window blur
+     listener and a screen recording callback. Its res/ makes the host aapt2 compile the manifest. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.contextmenu" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING"/>
+  <application android:label="context-menu-test">
+    <activity android:name="io.github.kisame76.minato.test.contextmenu.MenuActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <service android:name="io.github.kisame76.minato.test.contextmenu.IsolatedService" android:exported="false"
+        android:isolatedProcess="true"/>
+  </application>
+</manifest>

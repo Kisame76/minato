@@ -225,7 +225,8 @@ fi
 # texture-view-test (ADR-0058 d)) runs there too: its two TextureViews' bounds in the window are Minato's there, and so
 # does second-windows-test (ADR-0041), whose dialogs' and popups' sizes in px are Minato's at that density,
 # and toast-test, whose toast's size and place are, windows-return-test, whose dialog's
-# size is, and title-test, whose dialogs' sizes are.
+# size is, and title-test, whose dialogs' sizes are, and context-menu-test, whose long press lands at the place
+# the app names and whose menu's popup and dialog are Minato's at that density.
 if [[ "$app" == activity-start-test || "$app" == start-stops-test || "$app" == java-test ||
   "$app" == views-test* || "$app" == text-test || "$app" == surface-test || "$app" == touch-test ||
   "$app" == activity-flow-test || "$app" == key-test || "$app" == gesture-flow-test ||
@@ -236,7 +237,7 @@ if [[ "$app" == activity-start-test || "$app" == start-stops-test || "$app" == j
   "$app" == action-bar-test || "$app" == action-bar-test-34 || "$app" == action-bar-menu-test ||
   "$app" == action-mode-standalone-test || "$app" == trim-memory-test || "$app" == selection-mode-test ||
   "$app" == insertion-mode-test || "$app" == menu-pause-test || "$app" == turn-test ||
-  "$app" == orientation-request-test ||
+  "$app" == orientation-request-test || "$app" == context-menu-test ||
   "$app" == ime-fallback-test || "$app" == enter-test || "$app" == enter-test-15 || "$app" == ime-extract-test ||
   "$app" == native-ime-test || "$app" == native-jni-ime-test || "$app" == back-test ||
   "$app" == back-test-callback || "$app" == edge-back-test* ]]; then
@@ -1429,6 +1430,12 @@ run_app() {
     insertion-mode-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.InsertActivity
       ;;
+    # context-menu-test (context menus): a long press on a view registered for a context menu, at the place the app
+    # names, shows the menu as a popup at the touch; the app then opens its submenu and selects in it, shows the menu
+    # without a point (a dialog) and selects, shows it once more and closes it; ends with "done".
+    context-menu-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.MenuActivity
+      ;;
     # action-bar-test (the platform action bar): a default-theme activity that uses
     # getActionBar(), an options menu with an overflow, hide and show, and an action mode; ends with "done".
     action-bar-test | action-bar-test-34)
@@ -2131,11 +2138,17 @@ PY
     sleep 1.5
     run input swipe $tap $tap 1000
   fi
-  if [[ "$app" == selection-mode-test ]]; then
+  if [[ "$app" == selection-mode-test || "$app" == context-menu-test ]]; then
     wait_for "$app" "ready: long press at " || return 1
     point=$(app_lines "$app" | sed -n "s/.*ready: long press at \([0-9]*\),\([0-9]*\)\$/\1 \2/p" | tail -n 1)
     sleep 1
     run input swipe $point $point 1000
+  fi
+  if [[ "$app" == context-menu-test ]]; then
+    # The popup the long press showed closes on BACK.
+    wait_for "$app" "ready: press back" || return 1
+    sleep 1.5
+    run input keyevent KEYCODE_BACK
   fi
   if [[ "$app" == trim-memory-test ]]; then
     # The system refuses a background level for a foreground process, so the running levels go first, then HOME,

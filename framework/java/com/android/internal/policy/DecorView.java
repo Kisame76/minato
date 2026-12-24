@@ -41,6 +41,8 @@ import android.widget.FrameLayout;
 import com.android.internal.widget.ActionBarContextView;
 import com.android.internal.view.FloatingActionMode;
 import com.android.internal.view.StandaloneActionMode;
+import com.android.internal.view.menu.ContextMenuBuilder;
+import com.android.internal.view.menu.MenuHelper;
 import com.android.internal.widget.floatingtoolbar.FloatingToolbar;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.ViewStub;
@@ -457,6 +459,55 @@ public class DecorView extends FrameLayout {
     private ViewTreeObserver.OnPreDrawListener mFloatingToolbarPreDrawListener;
     private View mFloatingActionModeOriginatingView;
     private FloatingToolbar mFloatingToolbar;
+
+    @Override
+    public boolean showContextMenuForChild(View originalView) {
+        return showContextMenuForChildInternal(originalView, Float.NaN, Float.NaN);
+    }
+
+    @Override
+    public boolean showContextMenuForChild(View originalView, float x, float y) {
+        return showContextMenuForChildInternal(originalView, x, y);
+    }
+
+    /**
+     * As AOSP's: the window's one context menu, filled by the view and its parents' listeners (an activity's
+     * onCreateContextMenu); a popup at the point of a touch's long press, a dialog list without a point.
+     */
+    private boolean showContextMenuForChildInternal(View originalView, float x, float y) {
+        // Only one context menu at a time.
+        if (mWindow.mContextMenuHelper != null) {
+            mWindow.mContextMenuHelper.dismiss();
+            mWindow.mContextMenuHelper = null;
+        }
+
+        // The context menu builder is reused.
+        final PhoneWindow.PhoneWindowMenuCallback callback = mWindow.mContextMenuCallback;
+        if (mWindow.mContextMenu == null) {
+            mWindow.mContextMenu = new ContextMenuBuilder(getContext());
+            mWindow.mContextMenu.setCallback(callback);
+        } else {
+            mWindow.mContextMenu.clearAll();
+        }
+
+        final MenuHelper helper;
+        final boolean isPopup = !Float.isNaN(x) && !Float.isNaN(y);
+        if (isPopup) {
+            helper = mWindow.mContextMenu.showPopup(originalView.getContext(), originalView, x, y);
+        } else {
+            helper = mWindow.mContextMenu.showDialog(originalView, originalView.getWindowToken());
+        }
+
+        if (helper != null) {
+            // A dialog's callback shows submenus as dialogs too; either way the callback carries a selection to
+            // the window callback (Activity.onContextItemSelected).
+            callback.setShowDialogForSubmenu(!isPopup);
+            helper.setPresenterCallback(callback);
+        }
+
+        mWindow.mContextMenuHelper = helper;
+        return helper != null;
+    }
 
     @Override
     public ActionMode startActionModeForChild(View originalView, ActionMode.Callback callback) {
