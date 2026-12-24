@@ -1,6 +1,6 @@
 # Compatibility
 
-What runs in Minato today, what is missing, and what will never work. Status as of 2026-11-12. Numbers in
+What runs in Minato today, what is missing, and what will never work. Status as of 2026-12-23. Numbers in
 parentheses refer to the records indexed in [DESIGN.md](DESIGN.md).
 
 The goal is that every app whose purpose fits the limits at the end of this page works after its import, without
@@ -96,11 +96,13 @@ Only what the project has evidence for is stated as working; "untested" means th
   (ADR-0020); the native path, ES 3.1 and Vulkan are in place. Importing the whole APK is partly closed: a smaller
   engine library of it has no symbols and holds words that use `x18` in forms the importer could not run. The importer
   now keeps the words of an Armv9.6 extension that no current CPU executes, keeps a word that no proven code reaches and
-  that steps the stack pointer by `x18` through a vector store (a form no compiler writes), and renames `x18` inside the
-  unwind entry of a stripped library's function. A word of that form that proven code reaches, and every other form of
+  that uses `x18` in a form no compiler for Android writes (a vector store that steps the stack pointer by it, a load or
+  store below the stack pointer, an EL2 or EL3 system instruction), and renames `x18` inside the unwind entry of a
+  stripped library's function. A word of that form that proven code reaches, and every other form of
   `x18` it cannot run, still refuses the library. Our tests show these cases on small libraries. A Unity game that
-  imports can still crash right after it starts; this is not solved yet. A large Unity game can still run out of memory
-  on the iPhone sooner than on Android: depth buffers and multisampled framebuffers take more graphics memory under
+  imports can still crash right after it starts; the one cause known so far is a copy protection that needs a second
+  process, which iOS does not allow. A large Unity game can still run out of memory on the iPhone sooner than on
+  Android: depth buffers and multisampled framebuffers take more graphics memory under
   Metal. A multisampled window's samples take none of their own, and textures that were idle are kept as compressed
   copies when memory gets short.
 - **Unity with the Mono backend:** not expected to work. Mono needs a JIT, and Unity's Mono games bring no
@@ -223,7 +225,8 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
 - Native code the importer cannot run: every `svc` is a Linux system call whatever its immediate, as on Android; a
   word of FEAT_LSUI (Armv9.6), which raises SIGILL on a CPU without the feature, is kept as it is and counted in the
   import report ("kept, undefined on this CPU"); `x18` in a library without symbols is renamed within the bounds of the
-  unwind entry that holds it. A word that uses `x18` in any other form no island or rename can take still refuses the
+  unwind entry that holds it; a word that no proven code reaches and that uses `x18` in a form no compiler for Android
+  writes is kept as data. A word that uses `x18` in any other form no island or rename can take still refuses the
   library, and the refusal says where each refused word lies, what stands around it and which address the library's own
   code forms just below it.
 
@@ -235,12 +238,15 @@ In plain terms, as a user meets it:
   reads it through a literal load or through a table with a bound it can prove, and leaves it as it is. A library
   whose code reads that data through an index it cannot bound, through a base address kept in memory, or from a
   function that only a stored function pointer reaches, is refused at import when the data decodes as an instruction
-  Minato cannot rewrite, and the refusal counts what it could not classify. Data the import cannot prove is converted
+  Minato cannot rewrite, unless no proven code reaches it and it is a form no compiler writes, and the refusal counts
+  what it could not classify. Data the import cannot prove is converted
   as if it were code, as before: a word of it that looks like a system call or a thread-pointer read is rewritten.
   A library with Android's packed relocations is still refused at import. Large engine libraries can hit this.
 - Voice input: there is no speech recognition; an app that offers it gets the answers of a phone without a recognition
   service.
-- Unity games built with IL2CPP: a game that imports can still crash right after it starts.
+- Bluetooth: the adapter reports itself as off, so an app finds no Bluetooth LE devices either.
+- Unity games built with IL2CPP: a game that imports can still crash right after it starts, for one when its copy
+  protection needs a second process.
 - Camera2 and CameraX: the camera works only through Android's older Camera API so far.
 - Recording audio or video to a file with `MediaRecorder`.
 - The microphone, the camera and location are new and not yet checked on the iPhone.
@@ -269,6 +275,9 @@ After an import each app shows one status:
 - **Needs Split APKs:** import the missing splits with the base, or as a set.
 - **Incompatible: <reason>:** it cannot run, and Get Info lists every reason the import found.
 - **Invalid APK: <reason>:** the file is damaged or not an APK.
+- **Not Installed: <reason>:** a set of split APKs that Android would not install either, with Android's reason.
+
+While Minato works on an app it shows **New**, **Installing…**, **Updating…** or **Optimizing…**.
 
 Get Info shows the full report: the libraries and their findings, the engine, SDK levels, graphics requirements and
 signatures. A crash names its cause when the app returns to the library.
@@ -302,7 +311,8 @@ signatures. A crash names its cause when the app returns to the library.
 - A WebView page under `http://` on a public host is refused by iOS, also for an app that allows cleartext traffic on
   Android.
 - Memory: an app gets a limited share of the phone's memory; Minato asks for the `increased-memory-limit` entitlement,
-  which a free account through SideStore does not receive (Get Info shows whether it is there).
+  which a free account through SideStore does not receive (Settings > Signing > Diagnostics shows whether it is
+  there).
 - In landscape the first swipe up from the bottom edge goes Home: iOS does not hold it back for any app. The app
   gets the touch and then a cancel, as on Android when the system takes a gesture; back in Minato, its menu
   waits over the app.
