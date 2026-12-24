@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Everything the library and later the runtime need to know about one APK.
 public struct APKReport: Sendable, Equatable, Codable {
@@ -71,12 +72,33 @@ public struct APKReport: Sendable, Equatable, Codable {
 }
 
 extension APKReport {
-    /// Whether the app starts through app_process on the Java path: a Java app, and a NativeActivity app with its own
-    /// Java code (ADR-0069 step 4a), whose JNI calls on activity-host would all answer that there is no Java. A
-    /// NativeActivity app without code stays on activity-host until the parity rerun (ADR-0069 decision 3).
-    public var startsOnJavaPath: Bool {
+    /// ADR-0069's flip before the iPhone's numbers: a NativeActivity app without code starts on the Java path too. Off
+    /// by default; the Debug app's check request "java-path" and apk-inspect's --java-path set it once at the
+    /// process's start (ADR-0069 decision 3: the flip itself waits for the parity rerun).
+    public static var nativeActivityOnJavaPath: Bool {
+        get { javaPathSwitch.load(ordering: .relaxed) }
+        set { javaPathSwitch.store(newValue, ordering: .relaxed) }
+    }
+    private static let javaPathSwitch = Atomic<Bool>(false)
+
+    /// Whether the app has Java code that ART runs and dex2oat compiles: a Java app, and a NativeActivity app with code
+    /// of its own (ADR-0069 step 4a).
+    public var hasJavaCode: Bool {
         if case .art = runtime { return true }
         return javaCode == true
+    }
+
+    /// Whether the app starts through app_process on the Java path: an app with Java code, whose JNI calls on
+    /// activity-host would all answer that there is no Java; a NativeActivity app without code stays on activity-host
+    /// until the parity rerun (ADR-0069 decision 3), unless nativeActivityOnJavaPath is set.
+    public var startsOnJavaPath: Bool {
+        startsOnJavaPath(nativeActivityOnJavaPath: Self.nativeActivityOnJavaPath)
+    }
+
+    public func startsOnJavaPath(nativeActivityOnJavaPath: Bool) -> Bool {
+        if hasJavaCode { return true }
+        guard nativeActivityOnJavaPath, case .nativeActivity = runtime else { return false }
+        return true
     }
 }
 

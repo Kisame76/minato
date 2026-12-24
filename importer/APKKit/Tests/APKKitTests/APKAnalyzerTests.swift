@@ -169,9 +169,15 @@ struct APKAnalyzerTests {
         #expect(withDex.runtime == .nativeActivity(library: "main"))
         #expect(withDex.javaCode == true)
         #expect(withDex.startsOnJavaPath)
-        #expect(try !report(hasCode: nil, dex: false).startsOnJavaPath)
+        #expect(withDex.hasJavaCode)
+        let withoutDex = try report(hasCode: nil, dex: false)
+        #expect(!withoutDex.startsOnJavaPath)
         #expect(try !report(hasCode: false, dex: true).startsOnJavaPath)
         #expect(try report(hasCode: false, dex: true).javaCode == false)
+        // ADR-0069's flip behind its Debug switch: a NativeActivity app without code starts on the Java path, and
+        // still has no code to compile.
+        #expect(withoutDex.startsOnJavaPath(nativeActivityOnJavaPath: true))
+        #expect(!withoutDex.hasJavaCode)
     }
 
     /// A Java app starts on the Java path whatever its record says; a report from before javaCode keeps a
@@ -192,6 +198,7 @@ struct APKAnalyzerTests {
         let older = try JSONDecoder().decode(APKReport.self, from: JSONSerialization.data(withJSONObject: stored))
         #expect(older.javaCode == nil)
         #expect(!older.startsOnJavaPath)
+        #expect(older.startsOnJavaPath(nativeActivityOnJavaPath: true))
     }
 
     @Test func aReportFromBeforeTheFunctionNameHasNone() throws {

@@ -123,6 +123,9 @@ import UIKit
 ///            300 ms at amplitude 255, then the waveform 100, 100, 100 ms at 255, 0, 128 repeating from its second
 ///            step, cancelled after 650 ms, as an app's InputDevice vibrator would ask. It logs "virtual pad
 ///            vibrators <ids>" first. The file stays.
+///   java-path  a NativeActivity app without code starts on the Java path, through app_process, and the library
+///            says so (APKReport.nativeActivityOnJavaPath, ADR-0069's flip before the iPhone's numbers). The file
+///            stays: every process of the check reads it at its start.
 ///   pad-only  game mode hands the guest only the controllers that connect during a pad request, none that were
 ///            there before (the Simulator lists one of its own).
 ///   permission-allow  Minato's alert for a permission request (ADR-0063 decision 2) chooses Allow by itself 1 s
@@ -188,6 +191,9 @@ enum SessionCheck {
 
     /// Whether game mode's sessions ask for no compile mode.
     static var withoutCompile: Bool { requested("no-compile") }
+
+    /// Whether a NativeActivity app without code starts on the Java path (ADR-0069's flip; the request "java-path").
+    static var nativeActivityOnJavaPath: Bool { requested("java-path") }
 
     /// Whether Minato's permission alert answers Allow by itself (ADR-0063 decision 2).
     static var allowsPermissions: Bool { requested("permission-allow") }

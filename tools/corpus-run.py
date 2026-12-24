@@ -17,21 +17,24 @@ The levels, as the plan's section 3 defines them:
   lives      the process still running at the end of its time, after a background and foreground round, or ended
              with status 0.
 Apps run on apk-run's headless host for now; --graphics runs them on graphics-run, the Mac's ANGLE with the App's
-session layers, as tools/surface-check.sh does, where GLES works but no first post is logged yet. A Java app starts
-through app_process; an app whose launcher activity is android.app.NativeActivity starts on activity-host without
-Java, as the App starts it (GuestStart, ADR-0028), with its manifest's android.app.lib_name and func_name. Each app
-runs in a child of this script under sandbox-exec with tools/corpus.sb: it reads the repo, the toolchain and the
-system, writes only its run's folder and networks only on loopback, and the child refuses to run an APK when it can
-read the user's home folder. An app's run folder goes once its child has ended, unless --keep-work keeps it. --build
-takes ART, bionic, hwui, framework-res, ICU's data and the framework from another build folder than the repo's, such
-as a trial's before its landing. --gapscan starts a Java app with the gap scanner's switch (MINATO_GAPSCAN=1, as
-GuestStart's extra entry): ActivityThread scans the app's base.apk before its Application, and the JSON keeps the
-scan's gapscan lines under "gapscan" (they are not findings of the run); off by default. --check-sandbox shows
-that the profile holds: no home folder, no address beyond the host, loopback yes.
+session layers, as tools/surface-check.sh does, where GLES works but no first post is logged yet. An app starts
+where the App starts it (APKReport.startsOnJavaPath): a Java app, and a NativeActivity app with its own Java code
+(ADR-0069 step 4a), through app_process; an app whose launcher activity is android.app.NativeActivity and that has
+no code on activity-host without Java (GuestStart, ADR-0028), with its manifest's android.app.lib_name and
+func_name. --java-path starts those through app_process too, as the App's check request "java-path" does (ADR-0069's
+flip before the iPhone's numbers). Each app runs in a child of this script under sandbox-exec with tools/corpus.sb:
+it reads the repo, the toolchain and the system, writes only its run's folder and networks only on loopback, and the
+child refuses to run an APK when it can read the user's home folder. An app's run folder goes once its child has
+ended, unless --keep-work keeps it. --build takes ART, bionic, hwui, framework-res, ICU's data and the framework
+from another build folder than the repo's, such as a trial's before its landing. --gapscan starts a Java app with
+the gap scanner's switch (MINATO_GAPSCAN=1, as GuestStart's extra entry): ActivityThread scans the app's base.apk
+before its Application, and the JSON keeps the scan's gapscan lines under "gapscan" (they are not findings of the
+run); off by default. --check-sandbox shows that the profile holds: no home folder, no address beyond the host,
+loopback yes.
 Python 3.9.
 
 Usage: corpus-run.py [--seconds <n>] [--native <build dir>] [--build <build folder>] [--graphics] [--gapscan]
-                     [--keep-work] <list.json> <out folder>
+                     [--java-path] [--keep-work] <list.json> <out folder>
        corpus-run.py --check-sandbox [--without-profile]
 A list: {"apks": [{"apk": <path from the repo>, "package"?, "version"?, "url"?, "sha256"?, "license"?}, ...]}.
 """
@@ -197,6 +200,21 @@ def native_activity(apk):
             values.get("android.app.func_name") or "ANativeActivity_onCreate")
 
 
+def java_code(apk):
+    """Whether the APK has Java code, as APKAnalyzer's javaCode decides it: a classes.dex, classes2.dex, ... at its
+    top, and a manifest that does not turn its code off (android:hasCode, true by default)."""
+    with zipfile.ZipFile(apk) as archive:
+        dex = any(re.fullmatch(r"classes\d*\.dex", name) for name in archive.namelist())
+    if not dex:
+        return False
+    has_code = "true"
+    for manifest in manifest_tree(apk)["children"]:
+        for node in manifest["children"]:
+            if node["tag"] == "application":
+                has_code = node["attributes"].get("hasCode", "true").lower()
+    return has_code not in ("false", "0x0", "(type 0x12)0x0")
+
+
 def start_native_activity(app_process_run, apk, package, apk_convert, apk_run, build, work, run_app):
     """The APK's NativeActivity on activity-host in a session, as GuestStart starts it in the App (ADR-0028, decision
     14): base.apk at its code path, the app's data, external and OBB folders, /system from bionic's, the system's
@@ -259,7 +277,7 @@ def duration_ms(text):
     return -total if match.group(1) == "-" else total
 
 
-def run_one(entry, out, seconds, native, build, graphics, gapscan=False):
+def run_one(entry, out, seconds, native, build, graphics, gapscan=False, java_path=False):
     """In the sandbox: the levels, findings and log of one APK, as JSON in `out`."""
     try:
         os.listdir(HOME)
@@ -339,7 +357,7 @@ def run_one(entry, out, seconds, native, build, graphics, gapscan=False):
         apk_run = os.path.join(REPO, native, *(("graphics", "tests", "graphics-run") if graphics
                                                else ("runtime", "apk-run")))
         try:
-            if record["activity"] == "android.app.NativeActivity":
+            if record["activity"] == "android.app.NativeActivity" and not java_path and not java_code(apk):
                 record["host"] = "activity-host"
                 result = start_native_activity(app_process_run, apk, record["package"], apk_convert, apk_run, build,
                                                os.path.join(work, "run"), run_app)
@@ -406,15 +424,21 @@ def main():
         return
     if arguments[:1] == ["--one"]:
         entry, out, seconds, native = json.loads(arguments[1]), arguments[2], float(arguments[3]), arguments[4]
-        run_one(entry, out, seconds, native, arguments[5], "--graphics" in arguments[6:], "--gapscan" in arguments[6:])
+        flags = arguments[6:]
+        run_one(entry, out, seconds, native, arguments[5], "--graphics" in flags, "--gapscan" in flags,
+                "--java-path" in flags)
         return
     # build/native/macos: Runtime's rollout folder, with apk-run, graphics-run and apk-convert of main's HEAD.
     seconds, native, graphics, keep_work = 120.0, os.path.join("build", "native", "macos"), False, False
-    gapscan = False
+    gapscan, java_path = False, False
     build = os.path.join(REPO, "build")
-    while arguments[:1] in (["--seconds"], ["--native"], ["--build"], ["--graphics"], ["--gapscan"], ["--keep-work"]):
+    while arguments[:1] in (["--seconds"], ["--native"], ["--build"], ["--graphics"], ["--gapscan"], ["--java-path"],
+                            ["--keep-work"]):
         if arguments[0] == "--graphics":
             graphics, arguments = True, arguments[1:]
+            continue
+        if arguments[0] == "--java-path":
+            java_path, arguments = True, arguments[1:]
             continue
         if arguments[0] == "--gapscan":
             gapscan, arguments = True, arguments[1:]
@@ -449,7 +473,7 @@ def main():
     for entry in entries:
         command = sandbox_command([sys.executable, os.path.abspath(__file__), "--one", json.dumps(entry), out,
                                    str(seconds), native, build] + (["--graphics"] if graphics else [])
-                                  + (["--gapscan"] if gapscan else []), out)
+                                  + (["--gapscan"] if gapscan else []) + (["--java-path"] if java_path else []), out)
         child = subprocess.run(command, env=environment, capture_output=True, text=True)
         name = os.path.splitext(os.path.basename(entry["apk"]))[0]
         if not keep_work:

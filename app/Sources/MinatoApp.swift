@@ -1,3 +1,4 @@
+import APKKit
 import APKLibrary
 import APKRuntime
 import APKSession
@@ -38,6 +39,8 @@ struct MinatoApp: App {
         }
         // The check's requests from the launch's environment (CheckRequests), as files before anything reads them.
         SessionCheck.takeLaunchRequests()
+        // ADR-0069's flip before the iPhone's numbers, in the library and in game mode alike.
+        APKReport.nativeActivityOnJavaPath = SessionCheck.nativeActivityOnJavaPath
         #endif
         mode = Self.chooseMode()
         // Copies an earlier session left for Photos (ADR-0057 step e), before this one makes any.

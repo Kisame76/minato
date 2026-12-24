@@ -108,6 +108,9 @@
 #   DERIVED_DATA  with SKIP_BUILD: the DerivedData folder whose Debug Minato.app is installed (default
 #               build/DerivedData)
 #   WAY         with AUDIO_LIVE: the restart's only way, "url" or "workspace" (the default order when unset)
+#   JAVA_PATH   every round with the request "java-path": a NativeActivity app without code starts on the Java
+#               path, through app_process (ADR-0069's flip before the iPhone's numbers); the frame clock's round and
+#               test 7 check that path's rules
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -185,8 +188,8 @@ guest_packages() { printf '%s' "$GUEST_APPS" | awk '{ print $1 }'; }
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-# The test app: a NativeActivity APK around a fixture library (ADR-0031). Game mode does not run its
-# code yet (ADR-0032 step c), so any ready NativeActivity app does.
+# The test app: a NativeActivity APK around a fixture library (ADR-0031), activity-test's, whose
+# ANativeActivity_onCreate both paths can start (JAVA_PATH). Its rounds run game mode without a guest.
 cat > "$WORK/AndroidManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -194,7 +197,7 @@ cat > "$WORK/AndroidManifest.xml" <<EOF
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
   <application android:label="Session Check" android:hasCode="false">
     <activity android:name="android.app.NativeActivity" android:exported="true">
-      <meta-data android:name="android.app.lib_name" android:value="raw-dyn"/>
+      <meta-data android:name="android.app.lib_name" android:value="activity-test"/>
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
@@ -203,8 +206,8 @@ cat > "$WORK/AndroidManifest.xml" <<EOF
   </application>
 </manifest>
 EOF
-[[ -f build/fixtures/bin/libraw-dyn.so ]] || tools/build-fixtures.sh >/dev/null
-tools/make-apk.sh --manifest "$WORK/AndroidManifest.xml" --lib build/fixtures/bin/libraw-dyn.so \
+[[ -f build/fixtures/bin/libactivity-test.so ]] || tools/build-fixtures.sh >/dev/null
+tools/make-apk.sh --manifest "$WORK/AndroidManifest.xml" --lib build/fixtures/bin/libactivity-test.so \
   --out "$WORK/session-check.apk" >/dev/null
 # activity-test's library under a package of its own, started at its translucent entry (ADR-0030 V5).
 if [[ -n "${TRANSLUCENT:-}" ]]; then
@@ -285,7 +288,7 @@ terminate() {
   fi
 }
 # Every request of app/Sources/Session/SessionCheck.swift, and the events.
-REQUESTS="way tap quit confirm orientation unanswered forget-hint crash self-kill start-failed tone fps no-guest guest-log extra-session turn-library turn-session audio-disconnect status-bar no-compile menu continue end events"
+REQUESTS="way tap quit confirm orientation unanswered forget-hint crash self-kill start-failed tone fps no-guest guest-log extra-session turn-library turn-session audio-disconnect status-bar no-compile menu continue java-path end events"
 # On the iPhone: the requests as the script has them, events included, go into the app's folder. A request
 # the script does not have goes as an empty file, which the app takes for none: devicectl cannot delete a
 # file, and its --remove-existing-content empties the app's whole container, not just the folder.
@@ -456,6 +459,13 @@ MENU="onPause onWindowFocusChanged(false)"
 QUIT="onNativeWindowDestroyed onStop onDestroy"
 # An app that ends itself with the focus: onPause before the focus goes, Android 15's order (App's c6 host fixes).
 FINISH="onPause onWindowFocusChanged(false) onNativeWindowDestroyed onStop onDestroy"
+# The program a NativeActivity app without code starts on: activity-host, or app_process with JAVA_PATH.
+HOST=activity-host
+[[ -z "${JAVA_PATH:-}" ]] || HOST=app_process
+# JAVA_PATH's request, which every process of the check reads at its start (SessionCheck.nativeActivityOnJavaPath).
+put_java_path() {
+  [[ -z "${JAVA_PATH:-}" ]] || echo yes > "$CHECK/java-path"
+}
 
 # Game mode from its start to Quit, in process $2 for way $1; $3 is "shown" when the hint is due, $4 the
 # orientation it holds.
@@ -519,10 +529,11 @@ begin_round() {
   fetch_requests || mkdir -p "$CHECK"
   : > "$EVENTS"
   seen=0
-  # Only test 7 runs a guest: the test app's library is no NativeActivity.
+  # The test app's rounds run game mode without a guest; a guest's round removes the request.
   echo yes > "$CHECK/no-guest"
   # A guest app's session asks for no compile mode, which would start in place of the next round's library.
   echo yes > "$CHECK/no-compile"
+  put_java_path
   # The menu that waits over the app at a return chooses Continue after 1 s, as the user would.
   echo yes > "$CHECK/continue"
 }
@@ -808,7 +819,9 @@ run_touch() {
   print_edge_pans
 }
 
-# The frame clock ticks while the gate is open, off the main thread, and pauses when the menu takes the focus.
+# The frame clock ticks while the gate is open, off the main thread, and pauses when the menu takes the focus. On the
+# Java path (JAVA_PATH) it runs from the start to the end while the scene is in the foreground, under the menu too
+# (ADR-0041 decision 2, the c6 host fixes), and pauses at the end.
 run_frames() {
   local summaries
   begin_round "the frame clock" || return 0
@@ -823,8 +836,15 @@ run_frames() {
   echo "$summaries" | sed 's/^/      /'
   [[ -n "$summaries" ]] && ok "  the ticks reached the sink" || fail "  no ticks reached the sink"
   echo "$summaries" | grep -q "main true" && fail "  a tick came on the main thread" || ok "  no tick came on the main thread"
-  await_event "frame clock paused" && ok "  the clock pauses with the menu" || fail "  the clock did not pause"
-  await_event "quit" && ok "  Quit" || fail "  no Quit"
+  if [[ -n "${JAVA_PATH:-}" ]]; then
+    await_event "quit" && ok "  Quit" || fail "  no Quit"
+    head -n "$seen" "$EVENTS" | grep -q " frame clock paused" && fail "  the clock paused under the menu" \
+      || ok "  the clock runs under the menu"
+    await_event "frame clock paused" && ok "  the clock pauses at the end" || fail "  the clock did not pause"
+  else
+    await_event "frame clock paused" && ok "  the clock pauses with the menu" || fail "  the clock did not pause"
+    await_event "quit" && ok "  Quit" || fail "  no Quit"
+  fi
   tail -n +$((seen + 1)) "$EVENTS" | grep -q " frames " && fail "  ticks after the pause" || ok "  no ticks after the pause"
 }
 
@@ -1102,9 +1122,10 @@ run_guest_env() {
   put_guest_environment "$WORK/guest-environment"
 }
 
-# Test 7: activity-test on activity-host, from the tap through Home and back to the end it asks for itself.
+# Test 7: activity-test on activity-host, or with JAVA_PATH on app_process, from the tap through Home and back to the
+# end it asks for itself.
 run_activity() {
-  begin_round "test 7: activity-test on activity-host" || return 0
+  begin_round "test 7: activity-test on $HOST" || return 0
   rm -f "$CHECK/no-guest"
   echo "$ACTIVITY_PKG" > "$CHECK/tap"
   echo yes > "$CHECK/guest-log"
@@ -1124,8 +1145,8 @@ run_activity() {
   sleep 1
   launch
   await_event "request finish" 20 && ok "  activity-test finishes itself after its return" || fail "  no FINISH"
-  await_event "program ended .*" 10 && expect "  activity-host ends with status 0" "program ended 0" "$(event_of "$EVENT")" \
-    || fail "  activity-host did not end"
+  await_event "program ended .*" 10 && expect "  $HOST ends with status 0" "program ended 0" "$(event_of "$EVENT")" \
+    || fail "  $HOST did not end"
   await_event "process library.*" 30 && expect "  back in the library, without a notice" "process library" "$(event_of "$EVENT")" \
     || fail "  no library after the end"
   # The return waits stopped under Minato's menu; Continue starts it again (ADR-0032 decision 7, the menu's pause).
@@ -1610,6 +1631,7 @@ fi
 rm -rf "$CHECK"
 mkdir -p "$CHECK"
 echo yes > "$CHECK/forget-hint"
+put_java_path
 : > "$EVENTS"
 send_requests
 if [[ "$ON_DEVICE" == yes ]]; then
@@ -1723,7 +1745,8 @@ else
   expect "signed ad hoc at the first tap" "ad hoc" "$(field signedWith)"
 fi
 folder=$(field folder)
-has "$SUPPORT_REL/apps/$PKG/$folder/lib/libraw-dyn.so.dylib" && ok "its container is in lib/" || fail "no container in lib/"
+has "$SUPPORT_REL/apps/$PKG/$folder/lib/libactivity-test.so.dylib" && ok "its container is in lib/" \
+  || fail "no container in lib/"
 run_way workspace "not shown" landscape
 run_portrait
 run_fallback

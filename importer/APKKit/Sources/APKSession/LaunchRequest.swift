@@ -126,8 +126,8 @@ public enum LaunchMode: Equatable, Sendable {
         case .run:
             self = .gameMode(entry)
         case .compile:
-            // A NativeActivity app on activity-host has no Java code that ART would run compiled.
-            self = entry.report?.startsOnJavaPath == true ? .compileMode(entry) : .library(nil)
+            // A NativeActivity app without code has no Java code that ART would run compiled, on either path.
+            self = entry.report?.hasJavaCode == true ? .compileMode(entry) : .library(nil)
         }
     }
 }

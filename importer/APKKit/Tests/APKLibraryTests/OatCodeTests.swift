@@ -156,6 +156,8 @@ struct OatCodeTests {
         let entry = try await Self.installed(sandbox, library)
 
         #expect(!sandbox.paths.needsCompiling(entry, bootClassPath: "bcp-1"))
+        // ADR-0069's flip starts it on the Java path too, with no more code to compile: the gate is the code's.
+        #expect(entry.report?.startsOnJavaPath(nativeActivityOnJavaPath: true) == true)
         // One with its own Java code runs on the Java path (ADR-0069 step 4a): its code is compiled.
         var withCode = entry
         withCode.report?.javaCode = true
