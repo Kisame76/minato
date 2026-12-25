@@ -10,13 +10,18 @@ import android.os.Process;
 import android.os.health.HealthStats;
 import android.os.health.SystemHealthManager;
 import android.util.Log;
+import android.view.textservice.SpellCheckerInfo;
 import android.view.textservice.TextServicesManager;
+
+import java.util.List;
 
 /**
  * Services bundle A of the system services gap: what an app reads from PerformanceHintManager, SystemHealthManager,
  * HardwarePropertiesManager, NetworkStatsManager, StatusBarManager and TextServicesManager on a phone without the
  * hardware or the permissions they need. Each section logs its lines on its own, so that one that fails does not
- * hide the others; a Throwable shows as its class name.
+ * hide the others; a Throwable shows as its class name. The enabled spell checkers are walked as Flutter's FlutterView
+ * walks them when it attaches (Android 12 and later), without a null check; how many there are and whether the
+ * spell checker is on differ by device, so they go to services-f-test-device.
  */
 public class ServicesFApplication extends Application {
     private static final String TAG = "services-f-test";
@@ -111,6 +116,16 @@ public class ServicesFApplication extends Application {
         try {
             final TextServicesManager manager = getSystemService(TextServicesManager.class);
             Log.i(TAG, "text services manager: " + (manager != null));
+            final List<SpellCheckerInfo> infos = manager.getEnabledSpellCheckerInfos();
+            Log.i(TAG, "text services enabled spell checkers: " + (infos != null ? "not null" : "null"));
+            int count = 0;
+            for (SpellCheckerInfo info : infos) {
+                count++;
+            }
+            Log.i(TAG + "-device", "text services enabled spell checkers: " + count);
+            final boolean enabled = manager.isSpellCheckerEnabled();
+            Log.i(TAG, "text services spell checker enabled: answered");
+            Log.i(TAG + "-device", "text services spell checker enabled: " + enabled);
         } catch (Throwable t) {
             failed("text services", t);
         }

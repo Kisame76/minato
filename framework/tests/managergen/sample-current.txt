@@ -16,6 +16,11 @@ package com.android.minato.sample {
     method @NonNull public int[] ids();
     method @NonNull public java.util.List<com.android.minato.sample.SampleDevice> getDevices(@IntRange(from=1, to=3) int);
     method @Nullable public <T extends java.lang.Number> T first(@NonNull java.util.List<T>);
+    method @NonNull public java.util.Set<java.lang.String> names();
+    method @NonNull public java.util.Map<java.lang.String,java.lang.Integer> counts();
+    method @NonNull public java.util.Collection<com.android.minato.sample.SampleDevice> all();
+    method @Nullable public java.util.List<java.lang.String> maybeNames();
+    method @NonNull public <T> T[] typed(@NonNull T[]);
     method public void register(@NonNull com.android.minato.sample.SampleManager.OnChangeListener, @Nullable java.lang.Object...);
     method @Deprecated public int requestFocus(com.android.minato.sample.SampleManager.OnChangeListener, int, int);
     method public int requestFocus(@NonNull com.android.minato.sample.SampleFormat);
@@ -42,7 +47,10 @@ package com.android.minato.sample {
 
   public static final class SampleManager.Settings {
     ctor public SampleManager.Settings(int);
+    method @NonNull public static com.android.minato.sample.SampleManager.Settings of(int);
     method public int value();
+    method @NonNull public com.android.minato.sample.SampleManager.Settings withValue(int);
+    method @NonNull public com.android.minato.sample.SampleManager.Settings getParent();
     field public final int initial;
   }
 

@@ -8,8 +8,9 @@ import java.util.List;
 
 /**
  * The managers' generator's output for framework/tests/managergen (ADR-0045 decision 3), compiled and run on the
- * host's JVM by tools/framework-host-check.sh: an unwritten method logs once and returns its type's default, the
- * hand file's bodies answer, constants keep their values, and nested types, enums, varargs and abstract classes
+ * host's JVM by tools/framework-host-check.sh: an unwritten method logs once and returns its type's default (a new
+ * empty collection or an empty array, or itself for a setter, where the API marks the return @NonNull), the hand
+ * file's bodies answer, constants keep their values, and nested types, enums, varargs and abstract classes
  * work as the API declares them.
  */
 public final class GeneratedSampleTest {
@@ -68,13 +69,21 @@ public final class GeneratedSampleTest {
         check(manager.letter() == '\0', "letter");
         check(manager.level() == 0, "level");
         check(manager.small() == 0, "small");
-        check(manager.ids() == null, "ids");
-        check(manager.getDevices(1) == null, "getDevices");
+        check(manager.ids().length == 0, "ids");
+        List<SampleDevice> devices = manager.getDevices(1);
+        check(devices.isEmpty() && devices != manager.getDevices(1), "getDevices: a new empty list each time");
+        devices.add(new SampleDevice());
+        check(manager.names().isEmpty() && manager.counts().isEmpty() && manager.all().isEmpty(),
+                "set, map, collection");
+        check(manager.maybeNames() == null, "a @Nullable list");
+        check(manager.typed(new String[] {"a"}) == null, "a type variable's array");
         check(manager.<Integer>first(List.of(1)) == null, "first");
         check(!SampleManager.isSupported(SampleFormat.PCM_16BIT), "isSupported");
         manager.register(change -> { });
         check(lines.contains("Unwritten: com.android.minato.sample.SampleManager.letter() is not implemented,"
                 + " returns '\\0'"), "char's default in the log: " + lines);
+        check(lines.contains("Unwritten: com.android.minato.sample.SampleManager.getDevices(int) is not implemented,"
+                + " returns an empty list"), "an empty answer in the log: " + lines);
     }
 
     public void testHandBodies() {
@@ -113,6 +122,8 @@ public final class GeneratedSampleTest {
         manager();
         SampleManager.Settings settings = new SampleManager.Settings(3);
         check(settings.value() == 0 && settings.initial == 0, "Settings");
+        check(settings.withValue(4) == settings && SampleManager.Settings.of(4) == null
+                && settings.getParent() == null, "a setter, a static one, a getter");
         SampleManager.OnChangeListener listener = change -> { };
         check(!listener.wants(1), "default method");
         check(SampleFormat.values().length == 2 && SampleFormat.valueOf("PCM_FLOAT") == SampleFormat.PCM_FLOAT,

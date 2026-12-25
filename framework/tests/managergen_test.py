@@ -6,7 +6,10 @@
   quoted parentheses), varargs and throws, fields with their constant values (strings with "//" and ";" in them),
   and enum constants.
 - The writer puts each nested type into its outer class, writes every method's body as one log line and its
-  type's default, keeps abstract and interface methods without a body, leaves equals, hashCode and toString to
+  type's default (for a return the API marks @NonNull: a new empty collection, an empty array, or this for a
+  setter, an instance method that returns its own class; a static one, a getter of its own class, another object
+  and a type variable's array stay null),
+  keeps abstract and interface methods without a body, leaves equals, hashCode and toString to
   Object, and gives a class without a ctor a package-private one.
 - The hand file's members replace the generated ones by name and erased parameter types; members marked @hide
   and private ones are added; any other member the API lacks is an error, as are unknown classes and lines the
@@ -67,7 +70,7 @@ class ParserTest(unittest.TestCase):
 
     def test_methods(self):
         methods = self.api.types[f"{PACKAGE}.SampleManager"].methods
-        self.assertEqual(len(methods), 21)
+        self.assertEqual(len(methods), 26)
         by_name = {m.name: m for m in methods}
         self.assertEqual(by_name["adjustVolume"].parameters, ["int", "int"])
         self.assertEqual(by_name["getDevices"].returns, f"java.util.List<{PACKAGE}.SampleDevice>")
@@ -78,6 +81,9 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(by_name["load"].throws, "java.io.IOException")
         self.assertIn("static", by_name["isSupported"].modifiers)
         self.assertEqual([m.annotations for m in methods if m.name == "requestFocus"], [["@Deprecated"], []])
+        # The return's @NonNull, from the annotations before the modifiers, not a parameter's.
+        self.assertEqual([m.name for m in methods if m.nonnull],
+                         ["ids", "getDevices", "names", "counts", "all", "typed", "toString"])
 
     def test_fields(self):
         fields = {f.name: f for f in self.api.types[f"{PACKAGE}.SampleManager"].fields}
@@ -128,8 +134,8 @@ class WriterTest(unittest.TestCase):
             "    }\n", self.manager)
         self.assertIn(
             "    public java.util.List<com.android.minato.sample.SampleDevice> getDevices(int p0) {\n"
-            f"        Unwritten.log(\"{PACKAGE}.SampleManager.getDevices(int)\", \"null\");\n"
-            "        return null;\n"
+            f"        Unwritten.log(\"{PACKAGE}.SampleManager.getDevices(int)\", \"an empty list\");\n"
+            "        return new java.util.ArrayList<>();\n"
             "    }\n", self.manager)
         self.assertIn("public <T extends java.lang.Number> T first(java.util.List<T> p0) {", self.manager)
         self.assertIn(f"Unwritten.log(\"{PACKAGE}.SampleManager.first(java.util.List)\", \"null\");", self.manager)
@@ -137,6 +143,29 @@ class WriterTest(unittest.TestCase):
         self.assertIn("    @Deprecated\n    public boolean isMusicActive() {", self.manager)
         self.assertNotIn("@NonNull", self.manager)
         self.assertNotIn("@RequiresPermission", self.manager)
+
+    def test_nonnull_answers(self):
+        # A @NonNull return never answers null where an empty or own answer exists; the log line still names it.
+        def body(signature, logged, shown, value, text=None, indent="    "):
+            self.assertIn(f"{indent}{signature} {{\n{indent}    Unwritten.log(\"{PACKAGE}.{logged}\", \"{shown}\");\n"
+                          f"{indent}    return {value};\n{indent}}}\n", text or self.manager)
+        body("public int[] ids()", "SampleManager.ids()", "an empty array", "new int[0]")
+        body("public java.util.Set<java.lang.String> names()", "SampleManager.names()", "an empty set",
+             "new java.util.HashSet<>()")
+        body("public java.util.Map<java.lang.String,java.lang.Integer> counts()", "SampleManager.counts()",
+             "an empty map", "new java.util.HashMap<>()")
+        body(f"public java.util.Collection<{PACKAGE}.SampleDevice> all()", "SampleManager.all()",
+             "an empty collection", "new java.util.ArrayList<>()")
+        body("public java.util.List<java.lang.String> maybeNames()", "SampleManager.maybeNames()", "null", "null")
+        body("public <T> T[] typed(T[] p0)", "SampleManager.typed(T[])", "null", "null")
+        body("public String label()", "SampleFormat.label()", "null", "null",
+             self.files["com/android/minato/sample/SampleFormat.java"])
+        body(f"public {PACKAGE}.SampleManager.Settings withValue(int p0)", "SampleManager.Settings.withValue(int)",
+             "this", "this", indent="        ")
+        body(f"public static {PACKAGE}.SampleManager.Settings of(int p0)", "SampleManager.Settings.of(int)",
+             "null", "null", indent="        ")
+        body(f"public {PACKAGE}.SampleManager.Settings getParent()", "SampleManager.Settings.getParent()",
+             "null", "null", indent="        ")
 
     def test_object_methods_stay_objects(self):
         self.assertIn("    public boolean equals(Object p0) {\n        return super.equals(p0);\n    }\n", self.manager)

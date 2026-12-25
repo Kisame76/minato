@@ -4,8 +4,11 @@ signature files (metalava's format 2.0, core/api/current.txt and the modules' fr
 whole public API, so that a method no one has written logs once instead of failing with NoSuchMethodError.
 
 - Every method's body logs once through com.android.minato.services.Unwritten and returns its type's default:
-  0, false, '\\0' or null. Abstract and interface methods keep no body; equals, hashCode and toString stay
-  Object's. Constants keep their values; a final field without one gets its type's default in an initializer.
+  0, false, '\\0' or null. Where the API marks the return @NonNull, a collection is a new empty one, an array an
+  empty one, and a setter (an instance method that returns its own class and is no getter or factory) returns
+  this, since Android never answers null there; the log line names the answer. Abstract and interface methods
+  keep no body; equals, hashCode and toString stay Object's. Constants keep their values; a final field without
+  one gets its type's default in an initializer.
 - Nested types (Outer.Inner in the file) go into their outer class. A class without a ctor in the API gets a
   package-private one, so that Java adds no public ctor Android lacks.
 - A hand file, <hand>/<package path>/<Class>.java, holds the written part: imports, then one class body. Its
@@ -72,8 +75,11 @@ class TypeDecl:
 
 
 class Method:
-    def __init__(self, modifiers, annotations, type_parameters, returns, name, parameters, throws, default):
+    def __init__(self, modifiers, annotations, type_parameters, returns, name, parameters, throws, default,
+                 nonnull=False):
         self.modifiers = modifiers
+        # Whether the API marks the return @NonNull (its leading annotations, metalava's place for the return's).
+        self.nonnull = nonnull
         self.annotations = annotations
         self.type_parameters = type_parameters
         self.returns = returns
@@ -142,6 +148,29 @@ def strip_annotations(text):
             out.append(c)
             i += 1
     return re.sub(r"\s+", " ", "".join(out)).strip(), kept
+
+
+def leading_annotations(text):
+    """The names of the annotations a member's text starts with, before its modifiers and type."""
+    names, i = [], 0
+    while True:
+        while i < len(text) and text[i] == " ":
+            i += 1
+        match = re.compile(r"@[\w.]+").match(text, i)
+        if not match or text.startswith("@interface", i):
+            return names
+        names.append(match.group())
+        i = match.end()
+        if i < len(text) and text[i] == "(":
+            depth = 0
+            while i < len(text):
+                if text[i] in "\"'":
+                    i = skip_quoted(text, i)
+                    continue
+                depth += {"(": 1, ")": -1}.get(text[i], 0)
+                i += 1
+                if depth == 0:
+                    break
 
 
 def split_top(text, separator):
@@ -296,6 +325,7 @@ def parse_member(decl, line, fail):
             decl.fields.append(Field(modifiers, kept, tokens[0], tokens[1], value))
         return
     # The parameters' parenthesis is the first one outside the annotations.
+    nonnull = "@NonNull" in leading_annotations(line[len(what) + 1:])
     text, kept = strip_annotations(line[len(what) + 1:].rstrip())
     text = re.sub(r";(\s*//.*)?$", "", text)
     depth, open_at = 0, -1
@@ -340,7 +370,7 @@ def parse_member(decl, line, fail):
         if len(tokens) != 2:
             fail("cannot read the method")
         decl.methods.append(Method(modifiers, kept, type_parameters, tokens[0], tokens[1], parameters, throws,
-                                   default))
+                                   default, nonnull))
 
 
 # The hand file.
@@ -476,6 +506,40 @@ def default_value(java_type):
     if java_type in ("byte", "short", "int", "long", "float", "double"):
         return "0", "0"
     return "null", "null"
+
+
+# A @NonNull collection's empty answer by the erased type the API names, and the log's name for it.
+EMPTY_COLLECTIONS = {
+    "java.util.List": ("new java.util.ArrayList<>()", "an empty list"),
+    "java.util.ArrayList": ("new java.util.ArrayList<>()", "an empty list"),
+    "java.util.Collection": ("new java.util.ArrayList<>()", "an empty collection"),
+    "java.util.Set": ("new java.util.HashSet<>()", "an empty set"),
+    "java.util.HashSet": ("new java.util.HashSet<>()", "an empty set"),
+    "java.util.Map": ("new java.util.HashMap<>()", "an empty map"),
+    "java.util.HashMap": ("new java.util.HashMap<>()", "an empty map"),
+}
+
+
+def answer(decl, method):
+    """An unwritten method's answer and its text in the log: its type's default, or for a return the API marks
+    @NonNull, an empty collection, an empty array, or this for a setter: an instance method that returns its own
+    class and is no getter or factory (get, create, new, copy, clone), which answer another object."""
+    if method.nonnull:
+        raw = method.returns
+        while "<" in raw:
+            raw = re.sub(r"<[^<>]*>", "", raw)
+        raw = raw.replace(" ", "")
+        if raw in EMPTY_COLLECTIONS:
+            return EMPTY_COLLECTIONS[raw]
+        element = raw.rstrip("[]")
+        type_variables = {v.split()[0] for v in split_top((method.type_parameters or "<>")[1:-1], ",")}
+        type_variables |= {v.split()[0] for v in split_top((decl.type_parameters or "<>")[1:-1], ",")}
+        if raw.endswith("[]") and element not in type_variables:
+            return f"new {element}[0]{raw[len(element) + 2:]}", "an empty array"
+        if raw == decl.qualified and "static" not in method.modifiers and not re.match(
+                r"(get|create|new|copy|clone)([A-Z]|$)", method.name):
+            return "this", "this"
+    return default_value(method.returns)
 
 
 def superclass(decl, api):
@@ -640,7 +704,7 @@ def method_text(decl, method, inner, constructor=False, call="", identity=False,
     elif constructor or method.returns == "void":
         lines.append(f'{body}Unwritten.log("{logged}", null);\n')
     else:
-        value, shown = default_value(method.returns)
+        value, shown = answer(decl, method)
         lines.append(f'{body}Unwritten.log("{logged}", "{shown}");\n')
         lines.append(f"{body}return {value};\n")
     return f"{out}{inner}{signature} {{\n{''.join(lines)}{inner}}}\n"

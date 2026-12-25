@@ -11,4 +11,6 @@ I/services-f-test: network stats manager: true
 I/services-f-test: network stats summary: java.lang.SecurityException
 I/services-f-test: status bar manager: true
 I/services-f-test: text services manager: true
+I/services-f-test: text services enabled spell checkers: not null
+I/services-f-test: text services spell checker enabled: answered
 I/services-f-test: done
