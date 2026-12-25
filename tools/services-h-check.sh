@@ -6,6 +6,8 @@
 # getter and predicate of its class called. It builds apk-run and apk-convert for macOS into build/native/macos-app, and
 # app_process, framework.jar and the test every time, then compares the app's log with Android 15's on
 # apk-runner-35-bare (fixtures/expected/services-h-test.logcat, from tools/android-reference.sh --app services-h-test).
+# Health Connect is a deliberate deviation: Minato reports it as absent, null, as on hardware that Health Connect does
+# not support, so its lines are left out of the comparison (--gap) and Minato's own must be there (--once).
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/services-h-check.sh
 set -euo pipefail
@@ -23,7 +25,9 @@ tools/build-framework-native.sh >/dev/null
 tools/build-framework.sh >/dev/null
 tools/build-java-test-app.sh services-h-test >/dev/null
 
-python3 framework/tests/java_app_run.py --lifecycle start services-h-test \
+python3 framework/tests/java_app_run.py --gap "HealthConnectManager" \
+  --once "I/services-h-test: HealthConnectManager by name: false, by class: false, same: true" \
+  --lifecycle start services-h-test \
   io.github.kisame76.minato.test.servicesh io.github.kisame76.minato.test.servicesh.ServicesHApplication build/art \
   build/bionic/lib build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
   "$NATIVE/importer/converter/apk-convert" "$NATIVE/runtime/apk-run" build/services-h-check \
