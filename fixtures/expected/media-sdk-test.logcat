@@ -1,0 +1,34 @@
+I/media-sdk-test: scan a PNG in the app's external files: its path, uri null
+I/media-sdk-test: scan a PNG in the app's internal files: its path, uri null
+I/media-sdk-test: scan a missing file: its path, uri null
+I/media-sdk-test: inserted: content://media/external/images/media/#
+I/media-sdk-test: scan the inserted image: content://media/external_primary/images/media/#, its row true
+I/media-sdk-test: deleted: 1
+I/media-sdk-test: connected before connect: false
+I/media-sdk-test: onMediaScannerConnected: true, connected true
+I/media-sdk-test: onScanCompleted: null
+I/media-sdk-test: connected after disconnect: false
+I/media-sdk-test: scan after disconnect: java.lang.IllegalStateException: not connected to MediaScannerService
+I/media-sdk-test: extract 96x96: 96x96 ARGB_8888
+I/media-sdk-test: extract 200x50: 200x50 ARGB_8888
+I/media-sdk-test: extract 800x600: 800x600 ARGB_8888
+I/media-sdk-test: source recycled: false
+I/media-sdk-test: extract with OPTIONS_RECYCLE_INPUT: 96x96 ARGB_8888, source recycled true
+I/media-sdk-test: extract of null: null
+I/media-sdk-test: image 160x160: 160x120 ARGB_8888
+I/media-sdk-test: image 1000x1000: 640x480 ARGB_8888
+I/media-sdk-test: image MINI_KIND: 640x480 ARGB_8888
+I/media-sdk-test: image MICRO_KIND: 106x80 ARGB_8888
+I/media-sdk-test: image of a missing file: java.io.FileNotFoundException: /data/user/0/io.github.kisame76.minato.test.mediasdk/files/missing.png: open failed: ENOENT (No such file or directory) (android.system.ErrnoException: open failed: ENOENT (No such file or directory))
+I/media-sdk-test: image of a missing path: null
+I/media-sdk-test: video of a missing file: java.io.IOException: Failed to create thumbnail (java.lang.IllegalArgumentException: /data/user/0/io.github.kisame76.minato.test.mediasdk/files/missing.mp4 does not exist)
+I/media-sdk-test: video of a missing path: null
+I/media-sdk-test: audio of a missing file: java.io.IOException: Failed to create thumbnail (java.lang.IllegalArgumentException: /data/user/0/io.github.kisame76.minato.test.mediasdk/files/missing.mp3 does not exist)
+I/media-sdk-test: audio of a missing path: null
+I/media-sdk-test: faces in a drawn square: 0
+I/media-sdk-test: faces in a bitmap of another size: java.lang.IllegalArgumentException: bitmap size doesn't match initialization
+I/media-sdk-test: faces with a short array: java.lang.IllegalArgumentException: faces[] smaller than maxFaces
+I/media-sdk-test: faces in ARGB_8888: 0
+I/media-sdk-test: detector of odd width: 0
+I/media-sdk-test: Face constants: 0.4 0 1 2
+I/media-sdk-test: done

@@ -1,0 +1,69 @@
+Minato's patch to frameworks/base's media/java/android/media/ThumbnailUtils.java at android-15.0.0_r1 (Apache-2.0),
+the SDK gap row A1: a video's, a HEIF image's and an audio file's own picture give no thumbnail.
+
+Why: they come from MediaMetadataRetriever (frameworks/av's metadata retriever behind media_jni), which Minato does
+not have, so its class is not in framework.jar and each use would end in a NoClassDefFoundError. Without it the calls
+answer as Android's do for a file the retriever cannot read: createVideoThumbnail and a HEIF image throw the
+IOException "Failed to create thumbnail" (the legacy calls log it and return null), with setDataSource's
+IllegalArgumentException as its cause for a file that does not open [verified: media-sdk-test on apk-runner-35]; an
+audio file that opens goes on to the album art beside it, as Android's does for one without its own picture.
+This patch goes once MediaMetadataRetriever is carried (its own row of the SDK gaps, the media stack's).
+
+--- a/media/java/android/media/ThumbnailUtils.java
++++ b/media/java/android/media/ThumbnailUtils.java
+@@ -127,6 +127,18 @@
+             Log.w(TAG, e);
+             return null;
+         }
++    }
++
++    /**
++     * Minato: what a use of MediaMetadataRetriever, which is not there, throws here for `file`: setDataSource's
++     * IllegalArgumentException for a file that does not open, else one for a file it cannot read, in the IOException
++     * that the thumbnail's call makes of either.
++     */
++    private static IOException withoutRetriever(File file) {
++        final RuntimeException cause = file.isFile() && file.canRead()
++                ? new UnsupportedOperationException("No MediaMetadataRetriever to read " + file.getName())
++                : new IllegalArgumentException(file.getAbsolutePath() + " does not exist");
++        return new IOException("Failed to create thumbnail", cause);
+     }
+ 
+     /**
+@@ -150,6 +162,10 @@
+         if (signal != null) signal.throwIfCanceled();
+ 
+         final Resizer resizer = new Resizer(size, signal);
++        if (!(file.isFile() && file.canRead())) {
++            throw withoutRetriever(file);
++        }
++        if (false)
+         try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
+             retriever.setDataSource(file.getAbsolutePath());
+             final byte[] raw = retriever.getEmbeddedPicture();
+@@ -274,14 +290,7 @@
+                 || mimeType.equals("image/heic")
+                 || mimeType.equals("image/heic-sequence")
+                 || mimeType.equals("image/avif")) {
+-            try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
+-                retriever.setDataSource(file.getAbsolutePath());
+-                bitmap = retriever.getThumbnailImageAtIndex(-1,
+-                        new MediaMetadataRetriever.BitmapParams(), size.getWidth(),
+-                        size.getWidth() * size.getHeight());
+-            } catch (RuntimeException e) {
+-                throw new IOException("Failed to create thumbnail", e);
+-            }
++            throw withoutRetriever(file);
+         }
+ 
+         if (bitmap == null && exif != null) {
+@@ -358,6 +369,9 @@
+         if (signal != null) signal.throwIfCanceled();
+ 
+         final Resizer resizer = new Resizer(size, signal);
++        if (true) {
++            throw withoutRetriever(file);
++        }
+         try (MediaMetadataRetriever mmr = new MediaMetadataRetriever()) {
+             mmr.setDataSource(file.getAbsolutePath());
+ 

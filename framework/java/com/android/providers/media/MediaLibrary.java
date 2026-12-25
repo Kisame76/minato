@@ -7,7 +7,8 @@
  * IS_PENDING (its file is ".pending-<expiry>-<name>" until IS_PENDING is 0), and an image or a video that is
  * finished, or whose stream closes for an insert that was not pending, is exported to Photos (decision 5).
  * Departures: the files are not below /storage/emulated/0, as the app has no such folder to share; other apps' media
- * are not there, as without READ_MEDIA_IMAGES; thumbnails, scans, trash and favorites are not done.
+ * are not there, as without READ_MEDIA_IMAGES; thumbnails, trash and favorites are not done. A scan
+ * (MediaScannerConnection) finds the item of a file of the app's own media, and nothing else.
  */
 package com.android.providers.media;
 
@@ -231,6 +232,46 @@ final class MediaLibrary {
             throw new IllegalStateException("Cannot insert into " + uri);
         }
         return ContentUris.withAppendedId(base(uri, target), id);
+    }
+
+    /**
+     * MediaStore.scanFile's call (SCAN_FILE_CALL): the item whose file `path` is, on external_primary in its
+     * collection, as Android's scan answers for a file of the app's own media; null for every other file, as Android's
+     * for the app's private folders (Android/data included) and a missing file [verified: media-sdk-test on
+     * apk-runner-35].
+     */
+    Uri scan(String path) {
+        if (path == null) {
+            return null;
+        }
+        final File file = new File(path);
+        final String wanted;
+        try {
+            wanted = file.getCanonicalPath();
+        } catch (IOException e) {
+            return null;
+        }
+        if (!file.isFile()) {
+            return null;
+        }
+        try (Cursor cursor = database().query("files", new String[] {"_id", "_data", "media_type"},
+                "_data IS NOT NULL", null, null, null, null)) {
+            while (cursor.moveToNext()) {
+                final String canonical;
+                try {
+                    canonical = new File(cursor.getString(1)).getCanonicalPath();
+                } catch (IOException e) {
+                    continue;
+                }
+                if (canonical.equals(wanted)) {
+                    final int type = cursor.getInt(2);
+                    final String collection = type == 1 ? "images" : type == 2 ? "audio" : "video";
+                    return ContentUris.withAppendedId(
+                            Uri.parse("content://media/" + VOLUME + "/" + collection + "/media"), cursor.getLong(0));
+                }
+            }
+        }
+        return null;
     }
 
     private static Uri base(Uri uri, Target target) {

@@ -2688,6 +2688,18 @@ frameworks_base/core/java/com/android/internal/app/IBatteryStats.aidl
 # android_media_SoundPool.cpp), tested by soundpool-test against Android 15.
 frameworks_base_types/media/java/android/media/SoundPool.java
 
+# The SDK gap row A1's first step, tested by media-sdk-test against Android 15: MediaScannerConnection over the provider
+# "media" (MediaProvider's scan_file call), ThumbnailUtils' bitmaps and images (without MediaMetadataRetriever, a video,
+# a HEIF image and an audio file's own picture give no thumbnail), FaceDetector (no libFFTEm: findFaces finds none).
+# MediaFile gives ThumbnailUtils an image's type by its name; the scanner service's AIDL is the connection's legacy
+# fields' (it binds to no service).
+frameworks_base_types/media/java/android/media/IMediaScannerListener.aidl
+frameworks_base_types/media/java/android/media/IMediaScannerService.aidl
+frameworks_base_types/media/java/android/media/MediaFile.java
+frameworks_base_types/media/java/android/media/MediaScannerConnection.java
+frameworks_base_types/media/java/android/media/ThumbnailUtils.java
+frameworks_base_types/media/java/android/media/FaceDetector.java
+
 # The text selection's floating action mode (the platform action bar): Editor starts it for a
 # selection or a long press, with the floating toolbar as a popup window of its own (FloatingToolbar over
 # LocalFloatingToolbarPopup, as Android 15's, no remote popup); the magnifier a handle's drag shows is ours without its

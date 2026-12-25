@@ -341,6 +341,14 @@ void android.media.MediaCodec.native_detachOutputSurface()
 void android.media.MediaCodec.native_enableOnFirstTunnelFrameReadyListener(boolean)
 void android.media.MediaCodec.native_setAudioPresentation(int, int)
 
+# stays: only with libFFTEm, which Minato does not have: the class's loadLibrary fails first, and findFaces and the
+#   finalizer ask for it (the patch facedetector-without-fftem.patch)
+int android.media.FaceDetector.fft_detect(android.graphics.Bitmap)
+int android.media.FaceDetector.fft_initialize(int, int, int)
+void android.media.FaceDetector.fft_destroy()
+void android.media.FaceDetector.fft_get_face(android.media.FaceDetector$Face, int)
+void android.media.FaceDetector.nativeClassInit()
+
 # gap: UnsatisfiedLinkError on encrypted (DRM) samples
 void android.media.MediaCodec.native_queueSecureInputBuffer(int, int, android.media.MediaCodec$CryptoInfo, long, int)
 void android.media.MediaCodec.native_queueSecureInputBuffers(int, java.lang.Object[], java.lang.Object[])

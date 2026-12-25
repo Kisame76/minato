@@ -670,7 +670,7 @@ run_app() {
       | soundpool-test | soundpool-codec-test \
       | storage-test | storage-space-test | storage-access-test | location-test | gapscan-test | webview-camera-test | keystore-test \
       | pdf-test \
-      | sms-test | accounts-test \
+      | sms-test | accounts-test | media-sdk-test \
       | pendingintent-test | alarm-test | view-fields-test | mime-test | cxx-binding-test | media-fields-test | media-format-test \
       | main-looper-test | reflect-test | sdk-types-test | ui-types-test | surface-texture-test | html-test | intent-query-test \
       | preferences-test | service-exceptions-test | network-security-test | network-security-config-test \

@@ -12,8 +12,8 @@
  * /sdcard/.transforms that the app's file access reaches through its FUSE daemon (the real path opens; the synthetic
  * one does not here); a column that the picker does not have is refused with an IllegalArgumentException, which
  * Android's behavior for it is not measured. Every other URI of "media" is the app's own media (step e), MediaLibrary;
- * a call is an IllegalArgumentException. Not under com.android.minato, whose classes tools/framework-host-check.sh
- * compiles without android.*.
+ * a call is an IllegalArgumentException, but MediaStore.scanFile's. Not under com.android.minato, whose classes
+ * tools/framework-host-check.sh compiles without android.*.
  */
 package com.android.providers.media;
 
@@ -171,6 +171,13 @@ public final class MediaProvider extends ContentProvider {
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
+        // MediaStore.scanFile, which MediaScannerConnection's scans call: the item's URI, or none, as Android's
+        // MediaProvider answers it under Intent.EXTRA_STREAM.
+        if ("scan_file".equals(method)) {
+            final Bundle out = new Bundle();
+            out.putParcelable(Intent.EXTRA_STREAM, library().scan(arg));
+            return out;
+        }
         throw new IllegalArgumentException("Unknown URI content://media");
     }
 }

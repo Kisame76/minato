@@ -1,0 +1,59 @@
+Minato's patch to frameworks/base's media/java/android/media/FaceDetector.java at android-15.0.0_r1 (Apache-2.0),
+the SDK gap row A1: findFaces checks its arguments before it finds no face.
+
+Why: Minato has no libFFTEm (external/neven), so the class's loadLibrary fails, it logs "face detection library not
+found!" once, as Android does without it, and findFaces finds no face. AOSP then returns 0 before its checks, where
+Android with the library throws IllegalArgumentException for a bitmap of another size and for a faces array smaller
+than maxFaces [verified: media-sdk-test on apk-runner-35]; the checks come first here, and the finalizer leaves
+fft_destroy alone without the library, which would throw in the finalizer's thread.
+
+--- a/media/java/android/media/FaceDetector.java
++++ b/media/java/android/media/FaceDetector.java
+@@ -111,13 +111,13 @@
+      */
+     public FaceDetector(int width, int height, int maxFaces)
+     {
++        mWidth = width;
++        mHeight = height;
++        mMaxFaces = maxFaces;
+         if (!sInitialized) {
+             return;
+         }
+         fft_initialize(width, height, maxFaces);
+-        mWidth = width;
+-        mHeight = height;
+-        mMaxFaces = maxFaces;
+         mBWBuffer = new byte[width * height];
+     }
+ 
+@@ -138,9 +138,6 @@
+      */
+     public int findFaces(Bitmap bitmap, Face[] faces)
+     {
+-        if (!sInitialized) {
+-            return 0;
+-        }
+         if (bitmap.getWidth() != mWidth || bitmap.getHeight() != mHeight) {
+             throw new IllegalArgumentException(
+                     "bitmap size doesn't match initialization");
+@@ -149,6 +146,9 @@
+             throw new IllegalArgumentException(
+                     "faces[] smaller than maxFaces");
+         }
++        if (!sInitialized) {
++            return 0;
++        }
+         
+         int numFaces = fft_detect(bitmap);
+         if (numFaces >= mMaxFaces)
+@@ -165,7 +165,9 @@
+     /* no user serviceable parts here ... */
+     @Override
+     protected void finalize() throws Throwable {
+-        fft_destroy();
++        if (sInitialized) {
++            fft_destroy();
++        }
+     }
+ 
+     /*
