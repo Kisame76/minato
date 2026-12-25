@@ -254,7 +254,6 @@ python3 tools/managergen/managergen.py --library-api "$SOURCES/libcore/api/curre
   --class android.net.wifi.hotspot2.PasspointConfiguration --class android.net.wifi.SoftApConfiguration \
   --class android.net.wifi.WifiNetworkSpecifier --class android.net.wifi.WifiNetworkSuggestion \
   --class android.net.wifi.WifiSsid --class android.net.wifi.WpsInfo \
-  --class android.credentials.GetCredentialRequest \
   --class android.credentials.GetCredentialResponse \
   --class android.media.AudioDeviceCallback \
   --class android.media.AudioMixerAttributes \
@@ -296,7 +295,7 @@ python3 tools/managergen/managergen.py --library-api "$SOURCES/libcore/api/curre
   --class android.content.om.OverlayManager --class android.app.people.PeopleManager \
   --class android.companion.virtual.VirtualDeviceManager \
   --class android.credentials.CredentialDescription \
-  --class android.credentials.GetCredentialException --class android.credentials.PrepareGetCredentialResponse \
+  --class android.credentials.PrepareGetCredentialResponse \
   --class android.credentials.RegisterCredentialDescriptionRequest \
   --class android.credentials.UnregisterCredentialDescriptionRequest \
   --class android.content.om.OverlayInfo --class android.content.om.OverlayManagerTransaction \

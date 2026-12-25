@@ -2774,6 +2774,8 @@ frameworks_base/core/java/android/credentials/CreateCredentialResponse.java
 frameworks_base/core/java/android/credentials/CreateCredentialException.java
 frameworks_base/core/java/android/credentials/ClearCredentialStateRequest.java
 frameworks_base/core/java/android/credentials/ClearCredentialStateException.java
+frameworks_base/core/java/android/credentials/GetCredentialRequest.java
+frameworks_base/core/java/android/credentials/GetCredentialException.java
 frameworks_base/core/java/android/app/slice/Slice.java
 frameworks_base/core/java/android/app/slice/SliceItem.java
 frameworks_base/core/java/android/app/slice/SliceSpec.java
