@@ -20,17 +20,19 @@
 //   failed"). lock, unlock and reconnect succeed. Each throws RuntimeException("Camera is being used after
 //   Camera.release() was called") after a release, as get_native_camera does.
 // - The preview (part 2): setPreviewTexture and setPreviewSurface claim the surface's window as its producer, as the
-//   codec does; startPreview configures the host's camera with the preview size's PRIVATE stream (and, with a
-//   preview callback, a YUV one of the same size) and a repeating request from the parameters, and a thread of the
-//   Camera's takes each frame: into a queue window's free slot (a frame without one is dropped, as a camera's when
-//   its consumer lags) at the frame's CLOCK_BOOTTIME time, or into a host window; with a preview callback, the YUV
-//   frame drawn into a buffer of the thread's own and given to Java as NV21 (CAMERA_MSG_PREVIEW_FRAME), in the app's
-//   buffers when it added them (setPreviewCallbackWithBuffer: none left, no frame). stopPreview stops the request
-//   and drops what waits; previewEnabled says whether it runs. While it runs, setParameters refuses another preview
-//   size or format, as Parameters::set does. As Camera2Client's states: a startPreview without a window waits for one
-//   (WAITING_FOR_PREVIEW_WINDOW: no stream, previewEnabled false), and a window set while the preview runs stops its
-//   stream, takes the window and starts again, or waits for a window when it is none, so that the preview's thread
-//   never draws into a window that went.
+//   codec does; startPreview configures the host's camera with the preview size's PRIVATE stream (and, with a preview
+//   callback, a YUV one of the same size) and a repeating request from the parameters, and a thread of the Camera's
+//   takes each frame: into a queue window's free slot (a frame without one is dropped, as a camera's when its
+//   consumer lags) at the frame's CLOCK_BOOTTIME time, or into a host window; with a preview callback, the YUV frame
+//   drawn into a buffer of the thread's own and given to Java as NV21 (CAMERA_MSG_PREVIEW_FRAME), in the app's
+//   buffers when it added them (setPreviewCallbackWithBuffer: none left, no frame), else one frame for each
+//   setHasPreviewCallback, which Camera calls again as it handles a frame: a busy app has one waiting, not every one
+//   it missed. No event is posted once release has begun, as after JNICameraContext::release. stopPreview stops the
+//   request and drops what waits; previewEnabled says whether it runs. While it runs, setParameters refuses another
+//   preview size or format, as Parameters::set does. As Camera2Client's states: a startPreview without a window waits
+//   for one (WAITING_FOR_PREVIEW_WINDOW: no stream, previewEnabled false), and a window set while the preview runs
+//   stops its stream, takes the window and starts again, or waits for a window when it is none, so that the preview's
+//   thread never draws into a window that went.
 // - takePicture's capture (STILL_CAPTURE) runs on a thread of the Camera's until its JPEG or 10 s: meanwhile
 //   startPreview ("startPreview failed"), another takePicture ("takePicture failed") and a preview window (IOException)
 //   are refused, as Camera2Client answers INVALID_OPERATION; a release ends the capture, posts nothing after it and
@@ -59,6 +61,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <android/hardware_buffer.h>
@@ -170,6 +173,7 @@ struct Context {
     std::atomic<int32_t> transform{0};  // the preview frames' ANativeWindow transform, from the next frame on
     bool shutter_sound = true;        // enableShutterSound's
     std::atomic<bool> focus_moves{false};  // enableFocusMoveCallback's
+    apkrt_camera_controls controls{};  // the repeating request's, while the preview runs
     bool focusing = false, focus_seen = false;  // an autoFocus waits; its frames have shown FOCUSING
     uint64_t focus_number = 0;        // its request's number
     bool waiting = false;             // a preview asked for without a window (WAITING_FOR_PREVIEW_WINDOW)
@@ -178,6 +182,21 @@ struct Context {
     pthread_t picture{};
     bool picture_made = false, capturing = false, releasing = false;
 };
+
+/// Camera.postEventFromNative, unless the Camera's release has begun: with gLock held as JNICameraContext::notify and
+/// postData hold their lock, so that a release waits for a post that began. `sent` runs with the lock when it posts.
+template <typename Sent>
+void post_event(JNIEnv *env, Context *context, jint message, jint argument, jobject data, const Sent &sent) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    if (context->releasing) return;
+    sent();
+    env->CallStaticVoidMethod(gFields.camera, gFields.post, context->weak, message, argument, 0, data);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
+void post_event(JNIEnv *env, Context *context, jint message, jint argument, jobject data) {
+    post_event(env, context, message, argument, data, [] {});
+}
 
 constexpr uint64_t kFocusRequest = 2;  // the request numbers of an autoFocus' trigger
 
@@ -200,16 +219,18 @@ std::string value_of(const std::string &params, const char *key) {
     return "";
 }
 
-/// The preview's repeating request's controls from the parameters in force, within the host's facts.
+/// A request's controls from the parameters in force, within the host's facts.
 apkrt_camera_controls controls_of(const Context &context) {
+    const minato::camera::Controls asked = minato::camera::request_controls(context.facts.info, context.parameters);
     apkrt_camera_controls controls{};
-    const std::string focus = value_of(context.parameters, "focus-mode");
-    int32_t af = focus == "auto" ? 1 : focus == "macro" ? 2 : focus == "continuous-video" ? 3
-               : focus == "continuous-picture" ? 4 : 0;
-    const std::vector<int32_t> modes = context.facts.info.af_modes.value_or(std::vector<int32_t>{0});
-    if (std::find(modes.begin(), modes.end(), af) == modes.end()) af = modes.empty() ? 0 : modes[0];
-    controls.af_mode = static_cast<uint8_t>(af);
-    controls.awb_mode = 1, controls.ae_mode = 1, controls.jpeg_quality = 90, controls.zoom_ratio = 1;
+    controls.af_mode = static_cast<uint8_t>(asked.af_mode), controls.ae_mode = static_cast<uint8_t>(asked.ae_mode);
+    controls.awb_mode = static_cast<uint8_t>(asked.awb_mode);
+    controls.flash_mode = static_cast<uint8_t>(asked.flash_mode);
+    controls.ae_lock = asked.ae_lock ? 1 : 0, controls.awb_lock = asked.awb_lock ? 1 : 0;
+    controls.ae_compensation = asked.ae_compensation, controls.zoom_ratio = asked.zoom_ratio;
+    std::copy(asked.af_region.begin(), asked.af_region.end(), controls.af_region);
+    std::copy(asked.ae_region.begin(), asked.ae_region.end(), controls.ae_region);
+    controls.jpeg_quality = 90;
     int low = 0, high = 0;
     std::sscanf(value_of(context.parameters, "preview-fps-range").c_str(), "%d,%d", &low, &high);
     controls.fps_min = low / 1000, controls.fps_max = high / 1000;
@@ -306,17 +327,13 @@ void *preview_thread(void *argument) {
     AHardwareBuffer *target = nullptr;
     if (AHardwareBuffer_allocate(&description, &target) != 0) target = nullptr;
     std::vector<uint8_t> bytes;
-    const std::string focus = [&] {  // setParameters while the preview runs reaches the camera at its next start
-        const std::lock_guard<std::mutex> hold(gLock);
-        return value_of(context->parameters, "focus-mode");
-    }();
-    const bool continuous = focus == "continuous-video" || focus == "continuous-picture";
     int moving = -1;  // whether the last frame's lens moved; -1 before the first
     for (;;) {
-        bool stopping;
+        bool stopping, continuous;
         {
             const std::lock_guard<std::mutex> hold(gLock);
             stopping = context->stopping;
+            continuous = context->controls.af_mode == 3 || context->controls.af_mode == 4;  // CONTINUOUS_*
         }
         apkrt_camera_frame frame{};
         apkrt_camera call{};
@@ -333,11 +350,7 @@ void *preview_thread(void *argument) {
         if (frame.tokens[0] != 0) show(*context, frame.tokens[0], frame.timestamp_ns);
         if (const int moves = (frame.states & APKRT_CAMERA_STATE_FOCUSING) != 0; continuous && moves != moving) {
             moving = moves;
-            if (context->focus_moves) {
-                env->CallStaticVoidMethod(gFields.camera, gFields.post, context->weak, kMessageFocusMove, moves, 0,
-                                          nullptr);
-                if (env->ExceptionCheck()) env->ExceptionClear();
-            }
+            if (context->focus_moves) post_event(env, context, kMessageFocusMove, moves, nullptr);
         }
         {
             // autoFocus: done at the first frame that no longer focuses, after one that did (or the trigger's).
@@ -354,26 +367,22 @@ void *preview_thread(void *argument) {
                     }
                 }
             }
-            if (done) {
-                env->CallStaticVoidMethod(gFields.camera, gFields.post, context->weak, kMessageFocus, success ? 1 : 0,
-                                          0, nullptr);
-                if (env->ExceptionCheck()) env->ExceptionClear();
-            }
+            if (done) post_event(env, context, kMessageFocus, success ? 1 : 0, nullptr);
         }
         if (frame.tokens[1] == 0) continue;
         jobject array = nullptr;
-        bool manual = false;
+        bool manual = false, wanted = false;
         {
             const std::lock_guard<std::mutex> hold(gLock);
             if (context->callback && !stopping) {
                 manual = context->manual;
-                if (manual && !context->buffers.empty()) {
+                wanted = !manual || !context->buffers.empty();
+                if (manual && wanted) {
                     array = context->buffers.front();  // a global reference, ours now
                     context->buffers.erase(context->buffers.begin());
                 }
             }
         }
-        const bool wanted = array != nullptr || (!manual && context->callback && !stopping);
         if (!wanted) {
             apkrt_camera discard{};
             discard.id = context->id;
@@ -391,10 +400,14 @@ void *preview_thread(void *argument) {
             env->DeleteGlobalRef(array);
             continue;  // a buffer too small: the frame is lost, as Android's
         }
-        if (array == nullptr) continue;
+        if (array == nullptr) {
+            env->ExceptionClear();  // no memory for it: the frame is lost, as Android's
+            continue;
+        }
         env->SetByteArrayRegion(static_cast<jbyteArray>(array), 0, size, reinterpret_cast<const jbyte *>(bytes.data()));
-        env->CallStaticVoidMethod(gFields.camera, gFields.post, context->weak, kMessagePreviewFrame, 0, 0, array);
-        if (env->ExceptionCheck()) env->ExceptionClear();
+        post_event(env, context, kMessagePreviewFrame, 0, array, [&] {
+            if (!manual) context->callback = false;  // once, as CAMERA_FRAME_CALLBACK_FLAG_BARCODE_SCANNER
+        });
         if (manual) env->DeleteGlobalRef(array);
         else env->DeleteLocalRef(array);
     }
@@ -561,6 +574,20 @@ jstring GetParameters(JNIEnv *env, jobject thiz) {
     return env->NewStringUTF(context->parameters.c_str());
 }
 
+/// The preview's repeating request with the controls of the parameters in force, gLock held; false when the camera
+/// refuses it.
+bool repeat_preview(Context *context) {
+    const apkrt_camera_controls controls = controls_of(*context);
+    apkrt_camera request{};
+    request.id = context->id;
+    request.data = reinterpret_cast<uintptr_t>(&controls);
+    request.targets = 3;
+    request.flags = APKRT_CAMERA_REPEATING;
+    if (camera_call(APKRT_CAMERA_REQUEST, &request) != 0) return false;
+    context->controls = controls;
+    return true;
+}
+
 void SetParameters(JNIEnv *env, jobject thiz, jstring params) {
     std::string asked;
     if (params != nullptr) {
@@ -578,7 +605,13 @@ void SetParameters(JNIEnv *env, jobject thiz, jstring params) {
         jniThrowRuntimeException(env, "setParameters failed");
         return;
     }
-    context->parameters = asked;
+    std::swap(context->parameters, asked);
+    if (!context->previewing) return;
+    // The running preview takes them at once, as Camera2Client's updateRequests; the same ones leave it alone.
+    const apkrt_camera_controls controls = controls_of(*context);
+    if (std::memcmp(&controls, &context->controls, sizeof controls) == 0 || repeat_preview(context)) return;
+    std::swap(context->parameters, asked);
+    jniThrowRuntimeException(env, "setParameters failed");
 }
 
 /// lock, unlock and reconnect: the camera stays the app's alone, so each succeeds while the Camera holds it.
@@ -603,16 +636,7 @@ bool start_preview(Context *context) {
     call.id = context->id;
     call.count = 2;
     call.data = reinterpret_cast<uintptr_t>(streams);
-    const apkrt_camera_controls controls = controls_of(*context);
-    apkrt_camera request{};
-    request.id = context->id;
-    request.data = reinterpret_cast<uintptr_t>(&controls);
-    request.targets = 3;
-    request.flags = APKRT_CAMERA_REPEATING;
-    if (context->evicted || camera_call(APKRT_CAMERA_CONFIGURE, &call) != 0 ||
-        camera_call(APKRT_CAMERA_REQUEST, &request) != 0) {
-        return false;
-    }
+    if (context->evicted || camera_call(APKRT_CAMERA_CONFIGURE, &call) != 0 || !repeat_preview(context)) return false;
     context->width = width, context->height = height;
     context->stopping = false;
     context->previewing = true;
@@ -698,25 +722,34 @@ jboolean PreviewEnabled(JNIEnv *env, jobject thiz) {
     return context != nullptr && context->previewing ? JNI_TRUE : JNI_FALSE;
 }
 
-/// autoFocus: a fixed lens reports success at once (as Camera2Client's FOCUS_MODE_FIXED); else a trigger, whose
-/// end the preview's frames show.
+/// A single request on the preview's stream with the autofocus trigger, gLock held.
+bool trigger_focus(Context *context, uint8_t trigger, uint64_t number) {
+    apkrt_camera_controls controls = controls_of(*context);
+    controls.af_trigger = trigger;
+    apkrt_camera request{};
+    request.id = context->id;
+    request.data = reinterpret_cast<uintptr_t>(&controls);
+    request.targets = 1;
+    request.number = number;
+    return camera_call(APKRT_CAMERA_REQUEST, &request) == 0;
+}
+
+/// autoFocus: refused without a preview; a fixed lens reports success at once (as Camera2Client's FOCUS_MODE_FIXED);
+/// else a trigger, whose end the preview's frames show.
 void AutoFocus(JNIEnv *env, jobject thiz) {
     const std::lock_guard<std::mutex> hold(gLock);
     Context *context = live(env, thiz);
     if (context == nullptr) return;
+    if (!context->previewing && !context->capturing) {
+        jniThrowRuntimeException(env, "autoFocus failed");
+        return;
+    }
     const std::string focus = value_of(context->parameters, "focus-mode");
     if (focus == "fixed" || focus == "infinity" || !context->previewing) {
         env->CallStaticVoidMethod(gFields.camera, gFields.post, context->weak, kMessageFocus, 1, 0, nullptr);
         return;
     }
-    apkrt_camera_controls controls = controls_of(*context);
-    controls.af_trigger = 1;  // CONTROL_AF_TRIGGER_START
-    apkrt_camera request{};
-    request.id = context->id;
-    request.data = reinterpret_cast<uintptr_t>(&controls);
-    request.targets = 1;
-    request.number = kFocusRequest;
-    if (camera_call(APKRT_CAMERA_REQUEST, &request) != 0) {
+    if (!trigger_focus(context, 1, kFocusRequest)) {  // CONTROL_AF_TRIGGER_START
         jniThrowRuntimeException(env, "autoFocus failed");
         return;
     }
@@ -725,10 +758,16 @@ void AutoFocus(JNIEnv *env, jobject thiz) {
     context->focus_number = kFocusRequest;
 }
 
+/// cancelAutoFocus: the trigger's end without its callback, and the lens goes back to its mode (a continuous one
+/// scans again); nothing for a fixed lens.
 void CancelAutoFocus(JNIEnv *env, jobject thiz) {
     const std::lock_guard<std::mutex> hold(gLock);
     Context *context = live(env, thiz);
-    if (context != nullptr) context->focusing = false;
+    if (context == nullptr) return;
+    context->focusing = false;
+    const std::string focus = value_of(context->parameters, "focus-mode");
+    if (!context->previewing || focus == "fixed" || focus == "infinity") return;
+    trigger_focus(context, 2, 0);  // CONTROL_AF_TRIGGER_CANCEL
 }
 
 /// A picture's capture: its callbacks posted in Android's order, shutter, raw (no data) and the JPEG.
@@ -755,12 +794,8 @@ void *picture_thread(void *argument) {
         const std::lock_guard<std::mutex> hold(gLock);
         return context->releasing;
     };
-    // After a release nothing is posted, as AOSP's JNICameraContext::release drops the Camera's reference first; the
-    // release joins this thread before the reference goes, so a post that began ends with it valid.
     const auto post = [&](jint message, jobject data) {
-        if ((picture->messages & message) == 0 || released()) return;
-        env->CallStaticVoidMethod(gFields.camera, gFields.post, context->weak, message, 0, 0, data);
-        if (env->ExceptionCheck()) env->ExceptionClear();
+        if ((picture->messages & message) != 0) post_event(env, context, message, 0, data);
     };
     post(kMessageShutter, nullptr);
     std::vector<uint8_t> jpeg;

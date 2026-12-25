@@ -93,8 +93,28 @@ std::string legacy_parameters(const StaticInfo &info, const VideoBounds &video);
 /// format, the JPEG and thumbnail qualities, the rotation, the effect, antibanding, scene, flash, white balance and
 /// focus modes, the exposure compensation and the zoom); a camera then gives `asked` back as its parameters, as
 /// CameraParameters2 keeps them.
+/// The focus and metering areas are each a single (0,0,0,0,0) or as many as the camera takes, within -1000 to 1000 and
+/// not empty, with weights of 1 to 1000; a fixed focus takes no focus area.
 /// While the preview runs (`previewing`), its size and format must stay those in force (`initial` then holds them),
 /// as Parameters::set refuses another one in its PREVIEW state.
 bool accept_parameters(const std::string &initial, const std::string &asked, bool previewing = false);
+
+/// A request's controls in camera2's terms, those of the parameters a request takes from them.
+struct Controls {
+    int32_t af_mode = 0, ae_mode = 1, awb_mode = 1;  // CONTROL_AF_MODE_*, CONTROL_AE_MODE_*, CONTROL_AWB_MODE_*
+    int32_t flash_mode = 0;                          // FLASH_MODE_*: OFF, or TORCH (2) for "torch"
+    bool ae_lock = false, awb_lock = false;
+    int32_t ae_compensation = 0;
+    float zoom_ratio = 1;
+    // Left, top, right, bottom and weight in the active array's pixels, within what a camera zoomed to `zoom_ratio`
+    // sees (CONTROL_ZOOM_RATIO's coordinates); a weight of 0 for none.
+    std::array<int32_t, 5> af_region{}, ae_region{};
+    bool operator==(const Controls &) const = default;
+};
+
+/// The controls Parameters::updateRequest gives a request for `parameters`, which accept_parameters took: the flash
+/// mode as an exposure mode or the torch, the locks, the compensation, the white balance and the focus modes, the
+/// zoom's step as a ratio, and the first focus and metering areas, whose -1000 to 1000 span the preview's picture.
+Controls request_controls(const StaticInfo &info, const std::string &parameters);
 
 }  // namespace minato::camera

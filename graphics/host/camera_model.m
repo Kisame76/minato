@@ -19,7 +19,8 @@
      single capture's, whose request waits until there is room. A frame's PRIVATE and YUV tokens wait for render,
      render_window or discard, which draw through video_frames.h as the decoders do. MINATO_CAMERA_MODEL_DRAW_MS makes
      each render and render_window take that long, as a busy GPU does, for the tests of what comes during one, and
-     MINATO_CAMERA_MODEL_LOG=1 logs the transform of a window's frames when it changes ("camera model: ...").
+     MINATO_CAMERA_MODEL_LOG=1 logs the transform of a window's frames and a repeating request's controls when they
+     change ("camera model: ...").
    It runs on the guest's thread inside its syscall, as the decoders do, and never throws. */
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
@@ -252,6 +253,15 @@ static int configure(void *context, uint64_t handle, const struct apkrt_camera_s
     return 0;
 }
 
+static void log_controls(MinatoModelCamera *camera, const struct apkrt_camera_controls *controls) {
+    const int32_t *focus = controls->af_region, *metering = controls->ae_region;
+    fprintf(stderr, "camera model: camera %u repeats with focus %u at %d %d %d %d %d, exposure %u at %d %d %d %d %d, "
+            "compensation %d, lock %u, flash %u, white balance %u, zoom %.2f\n", camera->index, controls->af_mode,
+            focus[0], focus[1], focus[2], focus[3], focus[4], controls->ae_mode, metering[0], metering[1], metering[2],
+            metering[3], metering[4], controls->ae_compensation, controls->ae_lock, controls->flash_mode,
+            controls->awb_mode, controls->zoom_ratio);
+}
+
 static int request(void *context, uint64_t handle, const struct apkrt_camera_controls *controls, uint64_t number,
                    uint32_t targets, uint32_t flags) {
     (void)context;
@@ -261,6 +271,10 @@ static int request(void *context, uint64_t handle, const struct apkrt_camera_con
     if (controls->af_trigger == 1) camera->focusing = settle_frames;  // CONTROL_AF_TRIGGER_START
     if (controls->ae_precapture == 1) camera->exposing = settle_frames;
     if ((flags & APKRT_CAMERA_REPEATING) != 0) {
+        if (getenv("MINATO_CAMERA_MODEL_LOG") != NULL &&
+            (!camera->repeating || memcmp(&camera->repeating_controls, controls, sizeof *controls) != 0)) {
+            log_controls(camera, controls);
+        }
         camera->repeating = YES;
         camera->repeating_controls = *controls;
         camera->repeating_number = number;

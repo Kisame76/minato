@@ -2,6 +2,7 @@ package io.github.kisame76.minato.test.camerapreview;
 
 import android.app.Application;
 import android.content.Context;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.hardware.Camera;
 import android.opengl.EGL14;
@@ -13,6 +14,7 @@ import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.IOException;
@@ -34,8 +36,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * - the picture's turn, which the frames carry for whoever draws them (SurfaceTexture.getTransformMatrix): none before
  *   setDisplayOrientation, then the one asked, also while the preview runs; degrees that are no quarter turn fail;
  *   enableShutterSound, which most camera libraries call beside it; a front camera's is mirrored first;
+ * - parameters set while the preview runs, each read back with frames that go on: the zoom, the torch, the exposure
+ *   compensation and its lock, a focus and a metering area; areas that do not hold fail; autoFocus on an area and
+ *   its cancel; autoFocus without a preview fails;
  * - the calls few apps make: face detection, smooth zoom, the focus' movements;
- * - setPreviewCallback's frames: at least 10 in 2 s, each NV21's width x height x 3 / 2 bytes;
+ * - setPreviewCallback's frames: at least 10 in 2 s, each NV21's width x height x 3 / 2 bytes; while the app is busy in
+ *   a callback for 1.5 s, the frames it misses do not wait for it, and they go on after it;
  * - setPreviewCallbackWithBuffer with three buffers: the frames come in those buffers and stop once all three are
  *   given out; setOneShotPreviewCallback: one frame;
  * - setParameters with another preview size while the preview runs, which fails;
@@ -177,6 +183,68 @@ public class PreviewApplication extends Application {
         }
     }
 
+    private interface Change {
+        void apply(Camera.Parameters parameters);
+    }
+
+    private interface Check {
+        boolean holds(Camera.Parameters parameters);
+    }
+
+    /** The change set while the preview runs: whether the parameters give it back, and at least 3 frames in 1 s. */
+    private void set(Camera camera, GlTarget target, String what, Change change, Check check) throws Exception {
+        Camera.Parameters parameters = camera.getParameters();
+        change.apply(parameters);
+        try {
+            camera.setParameters(parameters);
+        } catch (RuntimeException e) {
+            add(what + " while previewing: " + e.getClass().getName() + " " + e.getMessage());
+            return;
+        }
+        Thread.sleep(200);
+        int frames = target.frames.get();
+        Thread.sleep(1000);
+        add(what + " while previewing: kept " + check.holds(camera.getParameters()) + ", frames go on "
+                + (target.frames.get() - frames >= 3));
+    }
+
+    private static List<Camera.Area> area(int left, int top, int right, int bottom, int weight) {
+        return List.of(new Camera.Area(new Rect(left, top, right, bottom), weight));
+    }
+
+    private void controls(Camera camera, GlTarget target) throws Exception {
+        Camera.Parameters first = camera.getParameters();
+        int zoom = first.getMaxZoom() / 2, compensation = first.getMaxExposureCompensation() / 2;
+        add("device zoom " + first.getMaxZoom() + " steps to " + first.getZoomRatios().get(first.getMaxZoom())
+                + ", compensation to " + first.getMaxExposureCompensation() + " by "
+                + first.getExposureCompensationStep() + ", flash " + first.getSupportedFlashModes() + ", areas "
+                + first.getMaxNumFocusAreas() + " and " + first.getMaxNumMeteringAreas() + ", focus "
+                + first.getSupportedFocusModes() + ", white balance " + first.getSupportedWhiteBalance());
+        set(camera, target, "zoom", p -> p.setZoom(zoom), p -> p.getZoom() == zoom);
+        set(camera, target, "torch", p -> p.setFlashMode(Camera.Parameters.FLASH_MODE_TORCH),
+                p -> Camera.Parameters.FLASH_MODE_TORCH.equals(p.getFlashMode()));
+        set(camera, target, "torch off", p -> p.setFlashMode(Camera.Parameters.FLASH_MODE_OFF),
+                p -> Camera.Parameters.FLASH_MODE_OFF.equals(p.getFlashMode()));
+        set(camera, target, "exposure compensation", p -> p.setExposureCompensation(compensation),
+                p -> p.getExposureCompensation() == compensation);
+        set(camera, target, "exposure lock", p -> p.setAutoExposureLock(true), p -> p.getAutoExposureLock());
+        set(camera, target, "a metering area", p -> p.setMeteringAreas(area(-100, -100, 100, 100, 1000)),
+                p -> p.getMeteringAreas().equals(area(-100, -100, 100, 100, 1000)));
+        set(camera, target, "a focus area", p -> {
+            p.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);
+            p.setFocusAreas(area(-1000, -1000, 0, 0, 1));
+        }, p -> p.getFocusAreas().equals(area(-1000, -1000, 0, 0, 1)));
+        CountDownLatch focused = new CountDownLatch(1);
+        camera.autoFocus((success, c) -> focused.countDown());
+        add("autoFocus on it: called back " + focused.await(10, TimeUnit.SECONDS));
+        camera.cancelAutoFocus();
+        set(camera, target, "a focus area without a weight", p -> p.setFocusAreas(area(0, 0, 10, 10, 0)), p -> false);
+        set(camera, target, "a focus area past the edge", p -> p.setFocusAreas(area(0, 0, 1001, 10, 1)), p -> false);
+        set(camera, target, "an empty metering area", p -> p.setMeteringAreas(area(10, 0, 10, 10, 1)), p -> false);
+        set(camera, target, "the first parameters", p -> p.unflatten(first.flatten()), p -> p.getZoom() == 0
+                && p.getFocusAreas() == null && p.getMeteringAreas() == null && !p.getAutoExposureLock());
+    }
+
     /** A front camera's preview is mirrored, also without setDisplayOrientation; not every device has one. */
     private void front(HandlerThread callbacks, GlTarget target) throws Exception {
         int id = -1;
@@ -256,6 +324,8 @@ public class PreviewApplication extends Application {
         turns("", camera, target);
         add("enableShutterSound: off " + camera.enableShutterSound(false) + ", on " + camera.enableShutterSound(true));
 
+        controls(camera, target);
+
         int faces = camera.getParameters().getMaxNumDetectedFaces();
         add("device faces at once: " + faces);
         try {
@@ -281,6 +351,23 @@ public class PreviewApplication extends Application {
         add("preview callbacks: at least 10 in 2 s " + (callbacksCount.get() >= 10) + ", each NV21's size "
                 + (wrongSize.get() == 0));
         add("device preview callbacks in 2 s: " + callbacksCount.get());
+
+        AtomicInteger all = new AtomicInteger();
+        AtomicInteger atOnce = new AtomicInteger();
+        long[] free = new long[1];
+        camera.setPreviewCallback((data, c) -> {
+            if (all.getAndIncrement() == 0) {
+                SystemClock.sleep(1500);
+                free[0] = SystemClock.elapsedRealtime();
+            } else if (SystemClock.elapsedRealtime() - free[0] < 100) {
+                atOnce.incrementAndGet();
+            }
+        });
+        Thread.sleep(3000);
+        camera.setPreviewCallback(null);
+        add("a busy preview callback: fewer than 10 frames waited " + (atOnce.get() < 10) + ", frames go on after it "
+                + (all.get() > atOnce.get() + 5));
+        add("device frames within 100 ms of the busy callback: " + atOnce.get() + ", in all " + all.get());
 
         List<byte[]> buffers = new ArrayList<>();
         AtomicInteger withBuffer = new AtomicInteger();
@@ -348,6 +435,12 @@ public class PreviewApplication extends Application {
         int stopped = second.frames.get();
         Thread.sleep(700);
         add("frames after the stop: none " + (second.frames.get() == stopped));
+        try {
+            camera.autoFocus((success, c) -> { });
+            add("autoFocus without a preview: no exception");
+        } catch (RuntimeException e) {
+            add("autoFocus without a preview: " + e.getClass().getName() + " " + e.getMessage());
+        }
         AtomicInteger moves = new AtomicInteger();
         Camera.Parameters focus = camera.getParameters();
         boolean continuous = focus.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);

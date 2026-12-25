@@ -10,9 +10,22 @@ I/camera-preview-test: setDisplayOrientation 270: 0 1 0 1 0 0
 I/camera-preview-test: setDisplayOrientation 45: java.lang.RuntimeException set display orientation failed
 I/camera-preview-test: setDisplayOrientation 0: 1 0 0 0 -1 1
 I/camera-preview-test: enableShutterSound: off true, on true
+I/camera-preview-test: zoom while previewing: kept true, frames go on true
+I/camera-preview-test: torch while previewing: kept true, frames go on true
+I/camera-preview-test: torch off while previewing: kept true, frames go on true
+I/camera-preview-test: exposure compensation while previewing: kept true, frames go on true
+I/camera-preview-test: exposure lock while previewing: kept true, frames go on true
+I/camera-preview-test: a metering area while previewing: kept true, frames go on true
+I/camera-preview-test: a focus area while previewing: kept true, frames go on true
+I/camera-preview-test: autoFocus on it: called back true
+I/camera-preview-test: a focus area without a weight while previewing: java.lang.RuntimeException setParameters failed
+I/camera-preview-test: a focus area past the edge while previewing: java.lang.RuntimeException setParameters failed
+I/camera-preview-test: an empty metering area while previewing: java.lang.RuntimeException setParameters failed
+I/camera-preview-test: the first parameters while previewing: kept true, frames go on true
 I/camera-preview-test: face detection: started, as faces are found true
 I/camera-preview-test: smooth zoom: started and stopped, supported false
 I/camera-preview-test: preview callbacks: at least 10 in 2 s true, each NV21's size true
+I/camera-preview-test: a busy preview callback: fewer than 10 frames waited true, frames go on after it true
 I/camera-preview-test: callbacks with buffers: three true, in the app's buffers true
 I/camera-preview-test: one-shot callback: one true
 I/camera-preview-test: another preview size while previewing: java.lang.RuntimeException setParameters failed
@@ -24,6 +37,7 @@ I/camera-preview-test: frames into the second SurfaceTexture: at least 10 in 2 s
 I/camera-preview-test: preview enabled after the stop false
 I/camera-preview-test: the same preview texture again after the stop: no exception, preview enabled false
 I/camera-preview-test: frames after the stop: none true
+I/camera-preview-test: autoFocus without a preview: java.lang.RuntimeException autoFocus failed
 I/camera-preview-test: focus moves: set and taken back
 I/camera-preview-test: face detection without a preview: java.lang.RuntimeException start face detection failed
 I/camera-preview-test: done

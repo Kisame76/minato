@@ -7,8 +7,9 @@
  * needed for a new size, destroyed before the surface goes (SurfaceView.java at android-15.0.0_r1). It places itself
  * where AOSP's updateSurface runs: at the pre-draw, a scroll, a new frame and a change of its visibility or its
  * window's. A view that it or a parent scales has its surface at the scaled place, stretched from the view's own size,
- * as AOSP scales the surface's layer (positionChanged). Below the window, it punches its hole with Canvas.punchHole and asks for a transparent region, which makes
- * the window translucent (ADR-0043 decision 4). A host without surfaces is logged once, and the view then has none.
+ * as AOSP scales the surface's layer (positionChanged). Below the window, it punches its hole with Canvas.punchHole and
+ * asks for a transparent region, which makes the window translucent (ADR-0043 decision 4). A host without surfaces is
+ * logged once, and the view then has none.
  */
 package android.view;
 

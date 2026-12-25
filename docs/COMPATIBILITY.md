@@ -221,8 +221,9 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   them as needing a JIT.
 - Device features and permissions: sensors, location, the microphone and the camera work. For each app Minato
   asks first, then iOS asks once for Minato, and a no stays a no after the second time, as on Android. The camera works
-  through Android's Camera API and Camera2: previews, analysis frames, photos, autofocus and exposure, each result with
-  its frame's timestamp. The NDK's camera functions are not in yet, and CameraX, which builds on Camera2, is not tried.
+  through Android's Camera API, Camera2 and the NDK's camera functions: previews, analysis frames, photos, autofocus,
+  exposure, flash, torch and zoom, each result with its frame's timestamp. Apps that use Google's CameraX library can
+  show a preview, take photos and read images (checked with CameraX 1.7.0).
 - Framework breadth: some public types of Android 15's API are still missing from `framework.jar`; this release
   added more of them, among them Formatter, SearchView, Proxy, PhoneNumberUtils, VideoView, the local sockets, the
   provider contracts for the calendar, the call log and voicemail, VpnService with Android's own IpPrefix, LinkAddress
@@ -257,8 +258,9 @@ In plain terms, as a user meets it:
 - Bluetooth: the adapter reports itself as off, so an app finds no Bluetooth LE devices either.
 - Unity games built with IL2CPP: a game that imports can still crash right after it starts, for one when its copy
   protection needs a second process.
-- The NDK's camera functions (`ACameraManager`): an app that uses them sees no camera.
-- Camera2's repeating bursts, deferred and shared surfaces, and the news that a camera came or went.
+- The camera in a purely native app: one without Java code runs without a Java runtime and sees no camera.
+- Camera2's deferred and shared surfaces, which are refused. Camera extensions, high speed video, HDR and RAW are
+  reported as not supported.
 - Recording the camera's video, or a format other than H.264 and AAC in MPEG-4 or 3GPP, with `MediaRecorder`.
 - PDFs: `PdfRenderer` opens, measures and draws pages, but text search, selection, links and form fields in a PDF
   are not there yet; an app gets the answers of a page without text, links or a form.

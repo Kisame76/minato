@@ -5,10 +5,13 @@
 #include "camera_parameters.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <set>
 
@@ -491,6 +494,65 @@ bool integer(const std::string *text, long *value) {
     return *end == '\0';
 }
 
+/// Parameters::parseAreas: "(left,top,right,bottom,weight)" in a list, or false; no key is one area of zeroes.
+bool parse_areas(const std::string *text, std::vector<std::array<int32_t, 5>> *areas) {
+    areas->clear();
+    if (text == nullptr) areas->push_back({});
+    if (text == nullptr) return true;
+    for (size_t at = text->find('('); at != std::string::npos; at = text->find('(', at + 1)) {
+        const char *next = text->c_str() + at + 1;
+        std::array<int32_t, 5> area{};
+        for (int32_t &value : area) {
+            char *end = nullptr;
+            errno = 0;
+            const long number = std::strtol(next, &end, 10);
+            if (errno != 0 || end == next || number < INT32_MIN || number > INT32_MAX) return false;
+            value = static_cast<int32_t>(number);
+            next = *end == '\0' ? end : end + 1;
+        }
+        areas->push_back(area);
+    }
+    return true;
+}
+
+/// Parameters::validateAreas for at most `most` areas.
+bool valid_areas(const std::string *text, long most, bool fixed_focus) {
+    std::vector<std::array<int32_t, 5>> areas;
+    if (!parse_areas(text, &areas) || areas.empty()) return false;
+    if (areas.size() == 1 && areas[0] == std::array<int32_t, 5>{}) return true;
+    if (fixed_focus || static_cast<long>(areas.size()) > most) return false;
+    return std::all_of(areas.begin(), areas.end(), [](const std::array<int32_t, 5> &area) {
+        return area[4] >= 1 && area[4] <= 1000 && area[0] < area[2] && area[1] < area[3] &&
+               std::all_of(area.begin(), area.begin() + 4, [](int32_t edge) { return edge >= -1000 && edge <= 1000; });
+    });
+}
+
+/// The first area of `text` in the active array: its edges span the largest rectangle of the preview's shape in the
+/// array's middle (Parameters::normalizedXToArray without the zoom, which camera2's zoom ratio takes on itself).
+std::array<int32_t, 5> region_of(const StaticInfo &info, const std::string *text, int width, int height) {
+    std::vector<std::array<int32_t, 5>> areas;
+    if (!parse_areas(text, &areas) || areas.empty() || areas[0][4] == 0 || width <= 0 || height <= 0) return {};
+    const auto array_width = static_cast<float>(info.active_array[2]);
+    const auto array_height = static_cast<float>(info.active_array[3]);
+    const auto shape_width = static_cast<float>(width), shape_height = static_cast<float>(height);
+    float seen_width = array_width, seen_height = array_height;
+    if (shape_width / shape_height >= array_width / array_height) {
+        seen_height = array_width * shape_height / shape_width;
+    } else {
+        seen_width = array_height * shape_width / shape_height;
+    }
+    const auto place = [](int32_t edge, float seen, float whole) {
+        return static_cast<int32_t>(static_cast<float>(edge + 1000) * (seen - 1) / 2000) +
+               static_cast<int32_t>((whole - seen) / 2);
+    };
+    std::array<int32_t, 5> region = {
+            place(areas[0][0], seen_width, array_width), place(areas[0][1], seen_height, array_height),
+            place(areas[0][2], seen_width, array_width), place(areas[0][3], seen_height, array_height), areas[0][4]};
+    if (region[0] == region[2]) region[2]++;  // an area is never empty by rounding
+    if (region[1] == region[3]) region[3]++;
+    return region;
+}
+
 }  // namespace
 
 bool accept_parameters(const std::string &initial, const std::string &asked, bool previewing) {
@@ -569,8 +631,71 @@ bool accept_parameters(const std::string &initial, const std::string &asked, boo
          value > high)) {
         return false;
     }
+    // FOCUS_AREAS, METERING_AREAS.
+    const std::string *focus = find(next, "focus-mode");
+    long focus_areas = 0, metering_areas = 0;
+    integer(find(base, "max-num-focus-areas"), &focus_areas);
+    integer(find(base, "max-num-metering-areas"), &metering_areas);
+    if (!valid_areas(find(next, "focus-areas"), focus_areas, focus != nullptr && *focus == "fixed") ||
+        !valid_areas(find(next, "metering-areas"), metering_areas, false)) {
+        return false;
+    }
     // VIDEO_SIZE.
     return same_or_listed("video-size", "video-size-values");
+}
+
+Controls request_controls(const StaticInfo &info, const std::string &parameters) {
+    const auto entries = unflatten(parameters);
+    // The value's place in camera2's modes, or `none` for no key and a mode that the camera does not list.
+    const auto mode = [&](const char *key, std::initializer_list<std::pair<const char *, int32_t>> modes,
+                          int32_t none) {
+        const std::string *value = find(entries, key);
+        for (const auto &[name, number] : modes) {
+            if (value != nullptr && *value == name) return number;
+        }
+        return none;
+    };
+    const auto listed_or = [](const std::optional<std::vector<int32_t>> &list, int32_t asked, int32_t otherwise) {
+        if (list && std::find(list->begin(), list->end(), asked) != list->end()) return asked;
+        return otherwise;
+    };
+    const auto on = [&](const char *key) {
+        const std::string *value = find(entries, key);
+        return value != nullptr && *value == "true";
+    };
+    Controls out;
+    // Without the mode asked for, the camera's first, as a fixed lens lists only OFF.
+    out.af_mode = listed_or(info.af_modes,
+                            mode("focus-mode", {{"auto", 1}, {"macro", 2}, {"continuous-video", 3},
+                                                {"continuous-picture", 4}, {"edof", 5}}, 0),
+                            info.af_modes && !info.af_modes->empty() ? info.af_modes->front() : 0);
+    out.awb_mode = listed_or(info.awb_modes,
+                             mode("whitebalance", {{"auto", 1}, {"incandescent", 2}, {"fluorescent", 3},
+                                                   {"warm-fluorescent", 4}, {"daylight", 5}, {"cloudy-daylight", 6},
+                                                   {"twilight", 7}, {"shade", 8}}, 1), 1);
+    if (info.flash_available.value_or(false)) {
+        const int32_t flash = mode("flash-mode", {{"auto", 2}, {"on", 3}, {"red-eye", 4}, {"torch", 5}}, 1);
+        out.flash_mode = flash == 5 ? 2 : 0;
+        out.ae_mode = flash == 5 ? 1 : listed_or(info.ae_modes, flash, 1);
+    }
+    out.ae_lock = info.ae_lock_available.value_or(false) && on("auto-exposure-lock");
+    out.awb_lock = info.awb_lock_available.value_or(false) && on("auto-whitebalance-lock");
+    long value = 0;
+    if (integer(find(entries, "exposure-compensation"), &value)) {
+        out.ae_compensation = static_cast<int32_t>(std::clamp<long>(value, info.ae_compensation_range[0],
+                                                                    info.ae_compensation_range[1]));
+    }
+    if (integer(find(entries, "zoom"), &value)) {
+        const float step = (info.max_digital_zoom - 1) / static_cast<float>(kZoomSteps - 1);
+        out.zoom_ratio = std::clamp(1 + step * static_cast<float>(value), 1.f, info.max_digital_zoom);
+    }
+    int width = 0, height = 0;
+    if (const std::string *size = find(entries, "preview-size"); size != nullptr) {
+        std::sscanf(size->c_str(), "%dx%d", &width, &height);
+    }
+    if (info.max_regions[2] > 0) out.af_region = region_of(info, find(entries, "focus-areas"), width, height);
+    if (info.max_regions[0] > 0) out.ae_region = region_of(info, find(entries, "metering-areas"), width, height);
+    return out;
 }
 
 std::optional<RecordingProfile> recording_profile(const StaticInfo &info, int32_t quality, const VideoBounds &video) {

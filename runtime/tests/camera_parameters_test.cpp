@@ -10,6 +10,7 @@
 #include "check.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <set>
@@ -362,6 +363,15 @@ TEST(set_parameters_takes_what_the_lists_hold_and_refuses_the_rest) {
     CHECK(refused("exposure-compensation", "10"));
     CHECK(refused("zoom", "100"));
     CHECK(refused("video-size", "1856x1392"));
+    // Areas: as many as the camera takes, within -1000 to 1000, not empty, with a weight.
+    CHECK(camera::accept_parameters(initial, with(initial, "focus-areas", "(-100,-100,100,100,1)")));
+    CHECK(camera::accept_parameters(initial, with(initial, "metering-areas", "(-1000,-1000,1000,1000,1000)")));
+    CHECK(refused("focus-areas", "(-100,-100,100,100,0)"));
+    CHECK(refused("focus-areas", "(100,-100,-100,100,1)"));
+    CHECK(refused("focus-areas", "(-1001,-100,100,100,1)"));
+    CHECK(refused("focus-areas", "(-100,-100,100"));
+    CHECK(refused("metering-areas", "(-100,-100,100,100,1001)"));
+    CHECK(refused("metering-areas", "(-100,-100,0,0,1),(0,0,100,100,1)"));  // two, where the camera takes one
     // Without a frame rate of either kind, as Parameters::set refuses it.
     auto map = entries(initial);
     map.erase("preview-fps-range");
@@ -369,6 +379,45 @@ TEST(set_parameters_takes_what_the_lists_hold_and_refuses_the_rest) {
     std::string none;
     for (const auto &[k, v] : map) none += (none.empty() ? "" : ";") + k + "=" + v;
     CHECK(!camera::accept_parameters(initial, none));
+}
+
+TEST(a_requests_controls_are_what_the_parameters_ask) {
+    const camera::StaticInfo info = emulator();
+    const std::string initial = camera::legacy_parameters(info, emulator_video);  // preview 1280x720, focus auto
+    camera::Controls plain;
+    plain.af_mode = 1;
+    CHECK(camera::request_controls(info, initial) == plain);
+    const auto controls = [&](const char *key, const char *value) {
+        return camera::request_controls(info, with(initial, key, value));
+    };
+    CHECK(controls("flash-mode", "auto").ae_mode == 2 && controls("flash-mode", "on").ae_mode == 3);
+    CHECK(controls("flash-mode", "auto").flash_mode == 0);
+    CHECK(controls("flash-mode", "torch").ae_mode == 1 && controls("flash-mode", "torch").flash_mode == 2);
+    CHECK(controls("auto-exposure-lock", "true").ae_lock && !controls("auto-exposure-lock", "true").awb_lock);
+    CHECK(controls("auto-whitebalance-lock", "true").awb_lock);
+    CHECK(controls("whitebalance", "cloudy-daylight").awb_mode == 1);  // 6, which this camera does not list
+    CHECK(controls("whitebalance", "daylight").awb_mode == 5);
+    CHECK(controls("focus-mode", "infinity").af_mode == 0 && controls("focus-mode", "macro").af_mode == 2);
+    CHECK(controls("focus-mode", "continuous-picture").af_mode == 4);
+    CHECK(controls("exposure-compensation", "-6").ae_compensation == -6);
+    CHECK(controls("zoom", "0").zoom_ratio == 1 && controls("zoom", "99").zoom_ratio == 10);
+    CHECK(std::abs(controls("zoom", "33").zoom_ratio - 4) < 0.0001f);
+    // The preview's 16:9 picture spans the array's rows 174 to 1217, at every zoom.
+    using Region = std::array<int32_t, 5>;
+    CHECK((controls("focus-areas", "(-1000,-1000,1000,1000,1)").af_region == Region{0, 174, 1855, 1217, 1}));
+    CHECK((controls("metering-areas", "(-100,-100,100,100,500)").ae_region == Region{834, 643, 1020, 747, 500}));
+    CHECK((camera::request_controls(info, with(with(initial, "focus-areas", "(-100,-100,100,100,1)"), "zoom", "99"))
+                   .af_region == Region{834, 643, 1020, 747, 1}));
+    CHECK((controls("focus-areas", "(0,0,1,1,1)").af_region == Region{927, 695, 928, 696, 1}));  // never empty
+    // A 4:3 preview sees the whole array.
+    CHECK((camera::request_controls(info, with(with(initial, "focus-areas", "(-1000,-1000,1000,1000,1)"),
+                                               "preview-size", "640x480"))
+                   .af_region == Region{0, 0, 1855, 1391, 1}));
+    // A camera without a flash, with a fixed lens and no areas.
+    camera::StaticInfo front = info;
+    front.flash_available = {false}, front.af_modes = {{0}}, front.max_regions = {0, 0, 0};
+    const std::string its = with(camera::legacy_parameters(front, emulator_video), "focus-areas", "(0,0,9,9,1)");
+    CHECK(camera::request_controls(front, with(its, "flash-mode", "torch")) == camera::Controls{});
 }
 
 TEST(while_the_preview_runs_its_size_and_format_stay) {
