@@ -1,6 +1,8 @@
 // Memory syscalls of the Linux syscall layer (ADR-0009, ARCHITECTURE.md 4.5): mmap, mprotect and
-// madvise with Linux flags on Darwin's virtual memory. Executable memory is never handed out.
+// madvise with Linux flags on Darwin's virtual memory. Executable memory is never handed out; a copy of signed guest
+// code made executable becomes the signed pages it copies (ADR-0080).
 #include "descriptors.h"
+#include "islands.h"
 #include "memfd.h"
 #include "proc.h"
 #include "syscalls.h"
@@ -16,12 +18,15 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
+#include <string>
 #include <vector>
 
 namespace apkrt::sys {
@@ -229,6 +234,39 @@ std::optional<long> check_protection(int protection) {
     return std::nullopt;
 }
 
+/// ADR-0080: mprotect(PROT_READ | PROT_EXEC) of [address, address + length), with `objects` the loaded libraries'
+/// code. 0 when the range now holds the signed pages it copied, else -EACCES as for any executable memory (ADR-0002).
+/// Defined below, next to inspect(). Under memory_lock.
+long executable_copy(std::uint64_t address, std::uint64_t length, const std::vector<memory::CodeObject> &objects);
+
+/// The loaded libraries' code, from the containers' list (islands.h), which needs no lock: a library's constructor,
+/// run under dl's lock, may wait for a thread that makes a copy. A container without a table of runs (version 2) has
+/// none.
+std::vector<memory::CodeObject> code_objects() {
+    if (memory::test_code_objects != nullptr) return memory::test_code_objects();
+    std::vector<memory::CodeObject> objects;
+    for (const auto *container = islands::containers(); container != nullptr; container = container->next) {
+        const auto &info = *container->info;
+        const std::uint64_t header = container->header;
+        memory::CodeObject object{.name = container->name, .code = {}, .stubs_begin = header + info.stubs,
+                                  .stubs_end = header + info.stubs + info.stubs_size, .renamed = {}};
+        if (info.version >= 3) {
+            const auto *runs = as_pointer<const apk_run>(header + info.runs);
+            const std::uint64_t image = header + info.image_offset - info.min_vaddr;  // the ELF addresses' bias
+            for (std::uint32_t index = 0; index < info.run_count; ++index) {
+                if ((runs[index].flags & APK_RUN_WRITABLE) == 0) {
+                    object.code.emplace_back(image + runs[index].start, image + runs[index].end);
+                }
+            }
+        }
+        for (const auto &range : islands::c_ranges(*container)) {
+            object.renamed.emplace_back(header + range.start, header + range.end);
+        }
+        objects.push_back(std::move(object));
+    }
+    return objects;
+}
+
 }  // namespace
 
 long sys_mmap(std::uint64_t address, std::uint64_t length, int protection, int flags, int fd, std::uint64_t offset) {
@@ -372,6 +410,7 @@ long sys_munmap(const apkrt_syscall_frame &frame, std::uint64_t address, std::ui
 namespace memory {
 
 void (*test_pause)() = nullptr;
+std::vector<CodeObject> (*test_code_objects)() = nullptr;
 
 void unmap_deferred(std::uint64_t start, std::uint64_t length) {
     const std::lock_guard lock(memory_lock);
@@ -390,6 +429,12 @@ long with_shared_mappings_of(const memfd::Inode &inode, const std::function<long
 }  // namespace memory
 
 long sys_mprotect(std::uint64_t address, std::uint64_t length, int protection) {
+    if (protection == (0x1 | linux_prot_exec)) {
+        // Read and execute: a copy of signed code (ADR-0080), looked up in the loaded containers without dl's lock.
+        const auto objects = code_objects();
+        const std::lock_guard lock(memory_lock);
+        return executable_copy(address, length, objects);
+    }
     if (auto error = check_protection(protection)) return *error;
     const std::lock_guard lock(memory_lock);
     const HostRange host = to_host_range(address, length);  // an emulated 4 KiB-offset mapping: the real host range
@@ -412,6 +457,7 @@ struct Span {
     bool executable = false;  // some page may execute
     bool file = false;        // some page maps a file (an external pager)
     vm_prot_t protection = VM_PROT_NONE;
+    unsigned int tag = 0;     // the first entry's user tag
 };
 
 /// The VM map's entries in [begin, end), down to the entries inside submaps (the shared region), each with its
@@ -454,6 +500,7 @@ Span inspect(std::uint64_t begin, std::uint64_t end) {
             span.protection = info.protection;
             span.file = file;
             tag = info.user_tag;
+            span.tag = tag;
             first = false;
         } else if (info.protection != span.protection || file != span.file || info.user_tag != tag) {
             span.one = false;
@@ -468,6 +515,184 @@ Span inspect(std::uint64_t begin, std::uint64_t end) {
 /// `length` rounded up to the page, as Linux's PAGE_ALIGN; 0 when that overflows, as there.
 std::uint64_t page_align(std::uint64_t length, std::uint64_t page) {
     return length > ~(page - 1) ? 0 : (length + page - 1) & ~(page - 1);
+}
+
+/// The bytes that must come before the zeros that may end a copy's last page (ADR-0080, decision 2): one trampoline.
+/// A page of zeros alone never matches.
+constexpr std::uint64_t copy_least_bytes = 16;
+/// The libraries whose copy was refused for the converter's changes, each logged once. Under memory_lock.
+std::set<std::string> copy_refusals_logged;
+/// MINATO_LOADER_LOG, read at the first executable copy's line (a session sets it before the guest runs): -1 unread.
+std::atomic<int> copy_log_state{-1};
+
+bool copy_log() {
+    int state = copy_log_state.load(std::memory_order_relaxed);
+    if (state < 0) {
+        state = ::getenv("MINATO_LOADER_LOG") != nullptr ? 1 : 0;
+        copy_log_state.store(state, std::memory_order_relaxed);
+    }
+    return state == 1;
+}
+
+void write_line(const char *line, int written, std::size_t size) {
+    if (written > 0) {
+        static_cast<void>(::write(STDERR_FILENO, line, std::min(static_cast<std::size_t>(written), size - 1)));
+    }
+}
+
+/// How many of the instructions in [begin, end) are branches (B, BL) into [stubs_begin, stubs_end): those the converter
+/// changed, which go astray at any other address. `end` is the end of the bytes an executable copy holds (decision 3),
+/// a whole instruction's end, not always a page's.
+std::size_t changed_sites(std::uint64_t begin, std::uint64_t end, std::uint64_t stubs_begin, std::uint64_t stubs_end) {
+    std::size_t sites = 0;
+    for (std::uint64_t at = begin; at < end; at += 4) {
+        std::uint32_t word;
+        std::memcpy(&word, as_pointer<const void>(at), sizeof word);
+        if ((word & 0x7c00'0000u) != 0x1400'0000u) continue;
+        const auto offset = std::int64_t{static_cast<std::int32_t>(word << 6) >> 6} * 4;  // imm26, in words
+        const std::uint64_t target = at + static_cast<std::uint64_t>(offset);
+        if (target >= stubs_begin && target < stubs_end) ++sites;
+    }
+    return sites;
+}
+
+/// The guest's copy back in [address, address + size) after a failed remap: a private anonymous read-write mapping
+/// with the source's first `bytes` bytes and zeros after, as the guest had written it.
+void restore_copy(std::uint64_t address, std::uint64_t size, std::uint64_t source, std::uint64_t bytes) {
+    void *placed = ::mmap(as_pointer<void>(address), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED,
+                          -1, 0);
+    if (placed != MAP_FAILED) std::memcpy(placed, as_pointer<const void>(source), bytes);
+}
+
+long executable_copy(std::uint64_t address, std::uint64_t length, const std::vector<memory::CodeObject> &objects) {
+    constexpr long refused = -linux_errno::eacces;
+    const std::uint64_t page = vm_page_size;
+    const std::uint64_t size = page_align(length, page);
+    // Decision 1: whole host pages of one private anonymous mapping of the guest's (user tag 0, sys_mmap's), readable,
+    // not executable, no emulated file mapping, no shared mapping, no page with 4 KiB pieces unmapped.
+    if (address % page != 0 || size == 0 || address + size < address) return refused;
+    const std::uint64_t end = address + size;
+    const auto overlaps = [&](std::uint64_t begin, std::uint64_t finish) { return begin < end && finish > address; };
+    for (const auto &mapping : offset_mappings) {
+        if (overlaps(mapping.host_begin, mapping.host_end)) return refused;
+    }
+    for (const auto &mapping : shared_mappings) {
+        if (overlaps(mapping.begin, mapping.end)) return refused;
+    }
+    for (const auto &partial : partial_pages) {
+        if (partial.base >= address && partial.base < end) return refused;
+    }
+    const Span span = inspect(address, end);
+    if (!span.mapped || !span.one || span.file || span.executable || span.tag != 0 ||
+        (span.protection & VM_PROT_READ) == 0) {
+        return refused;
+    }
+    // Decision 2: the last page may end in zeros, after at least one trampoline; every other page is compared whole and
+    // is not zeros alone.
+    const auto *copy = as_pointer<const unsigned char>(address);
+    const unsigned char *last = copy + size - page;
+    std::uint64_t kept = page;
+    while (kept > 0 && last[kept - 1] == 0) --kept;
+    if (kept < copy_least_bytes) return refused;
+    for (std::uint64_t at = 0; at + page < size; at += page) {
+        if (std::all_of(copy + at, copy + at + page, [](unsigned char byte) { return byte == 0; })) return refused;
+    }
+    // Decision 6: the first whole read-execute page of a loaded library that holds the copy's bytes, and the next ones,
+    // in runs that are mapped in one piece, readable and executable: the guest may have made its own text unreadable,
+    // unmapped it or mapped other memory in its place. The pages in memory only (the guest's copy has just read its
+    // source); the others, which a compare would read in from the disk, only when mincore told nothing: it failed, or
+    // no run had a page in memory. A JIT's request matches no code, and comes again and again.
+    const auto same_at = [&](std::uint64_t at) {
+        for (std::uint64_t offset = 0; offset < size; offset += page) {
+            const std::uint64_t compared = offset + page == size ? kept : page;
+            if (std::memcmp(as_pointer<const void>(at + offset), copy + offset, compared) != 0) return false;
+        }
+        return true;
+    };
+    const memory::CodeObject *owner = nullptr;
+    std::uint64_t source = 0;
+    std::vector<char> resident;
+    const auto incore = [](char state) { return (state & MINCORE_INCORE) != 0; };
+    bool unknown = false, any_in_memory = false;  // from the first pass's mincore
+    for (int pass = 0; pass < 2 && owner == nullptr; ++pass) {
+        if (pass == 1 && !unknown && any_in_memory) break;
+        for (const auto &object : objects) {
+            for (const auto &[run_begin, run_end] : object.code) {
+                // The run's whole pages: a page that holds a run's edge may hold bytes of another protection.
+                const std::uint64_t begin = (run_begin + page - 1) & ~(page - 1), finish = run_end & ~(page - 1);
+                if (finish < begin || finish - begin < size) continue;
+                const Span run = inspect(begin, finish);
+                if (!run.mapped || !run.one || !run.executable || (run.protection & VM_PROT_READ) == 0) continue;
+                resident.assign((finish - begin) / sub_page_size, 0);  // mincore's pages are no smaller
+                const bool known = ::mincore(as_pointer<void>(begin), finish - begin, resident.data()) == 0;
+                const auto pages = static_cast<std::ptrdiff_t>((finish - begin) / page);
+                unknown = unknown || !known;
+                if (known && std::any_of(resident.begin(), resident.begin() + pages, incore)) any_in_memory = true;
+                for (std::uint64_t at = begin; at + size <= finish; at += page) {
+                    const bool in_memory = known && incore(resident[(at - begin) / page]);
+                    if (in_memory == (pass == 0) && same_at(at)) {
+                        owner = &object;
+                        source = at;
+                        break;
+                    }
+                }
+                if (owner != nullptr) break;
+            }
+            if (owner != nullptr) break;
+        }
+        if (owner != nullptr) break;
+    }
+    if (owner == nullptr) return refused;
+    // Decision 3: source bytes the copy holds that the converter changed would go astray from the copy: a branch into
+    // its stub area, or code of a (c)-function R-range, whose x18 lives in another register there. Only the bytes the
+    // copy holds count, up to the zeros that end its last page (decision 2), rounded up to whole instructions: behind
+    // them the guest's copy was zeros, so none of its code runs what the source holds there.
+    const std::uint64_t copied = source + size - page + ((kept + 3) & ~std::uint64_t{3});
+    const std::size_t sites = changed_sites(source, copied, owner->stubs_begin, owner->stubs_end);
+    const bool renamed = std::any_of(owner->renamed.begin(), owner->renamed.end(), [&](const auto &range) {
+        return range.first < copied && range.second > source;
+    });
+    if (sites != 0 || renamed) {
+        if (copy_refusals_logged.insert(owner->name).second && copy_log()) {
+            char line[256];
+            write_line(line,
+                       std::snprintf(line, sizeof line,
+                                     "I/apkrt: an executable copy of %s refused: its pages hold %zu instructions the "
+                                     "converter changed%s\n",
+                                     owner->name.c_str(), sites, renamed ? " and code it renamed x18 in" : ""),
+                       sizeof line);
+        }
+        return refused;
+    }
+    // Decisions 1 and 5: the signed pages in the copy's place, copy-on-write, read-execute at most from now on. Should
+    // that fail, the guest's copy goes back as it was.
+    vm_address_t target = static_cast<vm_address_t>(address);
+    vm_prot_t current = VM_PROT_NONE, maximum = VM_PROT_NONE;
+    const auto task = ::mach_task_self();
+    const vm_prot_t read_execute = VM_PROT_READ | VM_PROT_EXECUTE;
+    const kern_return_t remapped =
+        ::vm_remap(task, &target, static_cast<vm_size_t>(size), 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, task,
+                   static_cast<vm_address_t>(source), TRUE, &current, &maximum, VM_INHERIT_COPY);
+    if (remapped == KERN_SUCCESS && target != address) {
+        static_cast<void>(::vm_deallocate(task, target, static_cast<vm_size_t>(size)));  // never with VM_FLAGS_FIXED
+    }
+    if (remapped != KERN_SUCCESS || target != address ||
+        ::vm_protect(task, target, static_cast<vm_size_t>(size), TRUE, read_execute) != KERN_SUCCESS ||
+        ::vm_protect(task, target, static_cast<vm_size_t>(size), FALSE, read_execute) != KERN_SUCCESS) {
+        restore_copy(address, size, source, size - page + kept);
+        return refused;
+    }
+#ifndef NDEBUG
+    // Decision 7: a Debug session's line per copy, so that a device log shows the path was taken.
+    if (copy_log()) {
+        char line[256];
+        write_line(line,
+                   std::snprintf(line, sizeof line, "I/apkrt: executable copy: %llu pages of %s mapped\n",
+                                 static_cast<unsigned long long>(size / page), owner->name.c_str()),
+                   sizeof line);
+    }
+#endif
+    return 0;
 }
 
 bool overlaps(std::uint64_t begin, std::uint64_t end, std::uint64_t other_begin, std::uint64_t other_end) {

@@ -157,6 +157,8 @@ priority-test system
 memfd-test system
 # A library's own JIT: executable memory in three shapes, its code where given, its interpreter where refused.
 jit-fallback-test system
+# A copy of the program's own code made executable, as Dart's VM makes its FFI callback trampolines (ADR-0080).
+exec-copy-test system
 # The NDK's ASharedMemory, on ashmem on Android 15 and on memfd_create in Minato.
 sharedmem-test system
 # The network interfaces an app sees: getifaddrs, the names and indexes, and the ifreq ioctls.

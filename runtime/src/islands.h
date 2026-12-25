@@ -27,6 +27,10 @@ struct Container {
 /// The entry is never removed. Allocates, so not for signal handlers.
 void add(const void *header, const apk_container_info &info, std::string_view name);
 
+/// The container loaded last, whose `next` leads to the others: every loaded container. Safe in signal handlers: no
+/// locks.
+const Container *containers();
+
 /// The container whose stub area holds `pc`, or null. Safe in signal handlers: no locks.
 const Container *container_at(std::uint64_t pc);
 

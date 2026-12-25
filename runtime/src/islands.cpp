@@ -61,6 +61,8 @@ void add(const void *header, const apk_container_info &info, std::string_view na
     } while (!first.compare_exchange_weak(head, container, std::memory_order_release, std::memory_order_relaxed));
 }
 
+const Container *containers() { return first.load(std::memory_order_acquire); }
+
 const Container *container_at(std::uint64_t pc) {
     for (const auto *container = first.load(std::memory_order_acquire); container != nullptr;
          container = container->next) {

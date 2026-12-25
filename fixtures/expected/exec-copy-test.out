@@ -1,0 +1,5 @@
+stub of 28 bytes, a trampoline page of 64 KiB
+copied stub, read-execute: its trampolines answer 42 and 1234, the word in its read-write area
+after a write to the read-write area: 5678
+a changed copy: its own answer or EACCES
+done

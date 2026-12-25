@@ -50,6 +50,39 @@
 #include <thread>
 #include <vector>
 
+// ADR-0080: a stub in this program's text, as Dart's FFI callback trampolines are one in an app's code, with a branch
+// that stands for one the converter changed (into an island of its stub area).
+__asm__(".text\n"
+        ".balign 64\n"
+        ".private_extern _copy_test_stub_start, _copy_test_answer, _copy_test_island, _copy_test_stub_end\n"
+        "_copy_test_stub_start:\n"
+        "  nop\n"  // the 8 bytes before a function that UBSan's function check reads
+        "  nop\n"
+        "_copy_test_answer:\n"
+        "  mov w0, #42\n"
+        "  ret\n"
+        "  b _copy_test_island\n"
+        "_copy_test_island:\n"
+        "  ret\n"
+        "_copy_test_stub_end:\n"
+        // A stub past one host page, as a trampoline page of 64 KiB spans several.
+        ".balign 64\n"
+        ".private_extern _copy_test_long_start, _copy_test_long_first, _copy_test_long_last, _copy_test_long_end\n"
+        "_copy_test_long_start:\n"
+        "  nop\n"
+        "  nop\n"
+        "_copy_test_long_first:\n"
+        "  mov w0, #7\n"
+        "  ret\n"
+        "  b _copy_test_long_last\n"  // a branch in its first page, into its last trampoline
+        "  .fill 5000, 4, 0xd503201f\n"  // nop
+        "_copy_test_long_last:\n"
+        "  mov w0, #99\n"
+        "  ret\n"
+        "_copy_test_long_end:\n");
+extern "C" const char copy_test_stub_start[], copy_test_answer[], copy_test_island[], copy_test_stub_end[];
+extern "C" const char copy_test_long_start[], copy_test_long_first[], copy_test_long_last[], copy_test_long_end[];
+
 namespace {
 
 // Linux AArch64 syscall numbers and constants (asm-generic headers).
@@ -139,6 +172,244 @@ TEST(mmap_never_hands_out_executable_memory) {
     const auto address = map_anonymous_pages(1);
     CHECK(call(nr_mprotect, {address, page, prot_read | prot_exec}) == -eacces);
     CHECK(call(nr_munmap, {address, page}) == 0);
+}
+
+/// The pages of this program that hold the stubs, as a loaded library's code (memory::test_code_objects), with
+/// [copy_test_stubs[0], copy_test_stubs[1]) as its stub area and [copy_test_renamed[0], copy_test_renamed[1]) as an
+/// R-range.
+std::uint64_t copy_test_stubs[2] = {0, 0};
+std::uint64_t copy_test_renamed[2] = {0, 0};
+std::uint64_t page_of(const char *at) { return reinterpret_cast<std::uint64_t>(at) & ~(page - 1); }
+std::uint64_t page_end(const char *at) { return (reinterpret_cast<std::uint64_t>(at) + page - 1) & ~(page - 1); }
+std::uint64_t copy_test_page() { return page_of(copy_test_stub_start); }
+std::vector<apkrt::sys::memory::CodeObject> copy_test_code() {
+    return {{.name = "libcopy.so",
+             .code = {{copy_test_page(), page_end(copy_test_long_end)}},
+             .stubs_begin = copy_test_stubs[0],
+             .stubs_end = copy_test_stubs[1],
+             .renamed = {{copy_test_renamed[0], copy_test_renamed[1]}}}};
+}
+std::vector<apkrt::sys::memory::CodeObject> no_code() { return {}; }
+
+/// Read-write anonymous pages of the guest's with the code from `start`'s page up to `end` copied in as Dart copies a
+/// stub, the rest zero.
+std::uint64_t copy_of(const char *start, const char *end) {
+    const auto mapping = map_anonymous_pages((page_end(end) - page_of(start)) / page);
+    std::memcpy(reinterpret_cast<void *>(mapping), reinterpret_cast<const void *>(page_of(start)),
+                reinterpret_cast<std::uint64_t>(end) - page_of(start));
+    return mapping;
+}
+std::uint64_t copy_of_stub(const char *end) { return copy_of(copy_test_stub_start, end); }
+std::uint64_t in_copy(std::uint64_t mapping, const char *start, const char *at) {
+    return mapping + (reinterpret_cast<std::uint64_t>(at) - page_of(start));
+}
+std::uint64_t in_copy(std::uint64_t mapping, const char *at) { return in_copy(mapping, copy_test_stub_start, at); }
+/// Runs of the test library before its code: pages that are not its signed code, that it cannot read, or that are not
+/// in memory.
+std::vector<std::pair<std::uint64_t, std::uint64_t>> copy_test_more;
+std::vector<apkrt::sys::memory::CodeObject> copy_test_code_and_more() {
+    auto objects = copy_test_code();
+    objects[0].code.insert(objects[0].code.begin(), copy_test_more.begin(), copy_test_more.end());
+    return objects;
+}
+
+TEST(mprotect_maps_the_signed_code_an_executable_copy_holds) {
+    // ADR-0080: Dart's copy of a stub up to its end becomes the signed page it copies, read-execute at most.
+    apkrt::sys::memory::test_code_objects = copy_test_code;
+    copy_test_stubs[0] = copy_test_stubs[1] = 0;
+    const auto copy = copy_of_stub(copy_test_stub_end);
+    const auto made = call(nr_mprotect, {copy, page, prot_read | prot_exec});
+    CHECK(made == 0);
+    if (made == 0) {  // a call into the copy that stayed read-write would fault
+        CHECK(reinterpret_cast<int (*)()>(in_copy(copy, copy_test_answer))() == 42);
+        CHECK(call(nr_mprotect, {copy, page, prot_read | prot_write}) == -eacces);
+    }
+    CHECK(call(nr_mmap, {copy, page, prot_read | prot_write, map_private | map_anonymous | map_fixed, ~0ull, 0}) ==
+          static_cast<std::int64_t>(copy));  // a new mapping in its place is a fresh page
+    auto *bytes = reinterpret_cast<volatile unsigned char *>(copy);
+    CHECK(bytes[0] == 0);
+    bytes[0] = 1;
+    CHECK(call(nr_munmap, {copy, page}) == 0);
+    // A stub past one host page, its length not rounded: every page but the last compared whole.
+    const auto pages = (page_end(copy_test_long_end) - page_of(copy_test_long_start)) / page;
+    const auto length = reinterpret_cast<std::uint64_t>(copy_test_long_end) - page_of(copy_test_long_start);
+    CHECK(pages > 1);
+    const auto long_copy = copy_of(copy_test_long_start, copy_test_long_end);
+    const auto long_made = call(nr_mprotect, {long_copy, length, prot_read | prot_exec});
+    CHECK(long_made == 0);
+    if (long_made == 0) {
+        CHECK(reinterpret_cast<int (*)()>(in_copy(long_copy, copy_test_long_start, copy_test_long_first))() == 7);
+        CHECK(reinterpret_cast<int (*)()>(in_copy(long_copy, copy_test_long_start, copy_test_long_last))() == 99);
+    }
+    CHECK(call(nr_munmap, {long_copy, pages * page}) == 0);
+    apkrt::sys::memory::test_code_objects = nullptr;
+}
+
+TEST(mprotect_refuses_an_executable_copy_that_is_not_the_signed_code) {
+    apkrt::sys::memory::test_code_objects = copy_test_code;
+    copy_test_stubs[0] = copy_test_stubs[1] = 0;
+    // A changed byte (mov w0, #42 becomes #43): EACCES, and the copy stays as it was.
+    auto copy = copy_of_stub(copy_test_stub_end);
+    auto *bytes = reinterpret_cast<unsigned char *>(copy);
+    bytes[in_copy(copy, copy_test_answer) - copy] ^= 0x20;
+    CHECK(call(nr_mprotect, {copy, page, prot_read | prot_exec}) == -eacces);
+    bytes[page - 1] = 7;  // still writable
+    CHECK(call(nr_munmap, {copy, page}) == 0);
+    // A long stub with a changed byte in its last page: its first pages equal the source, its last does not.
+    const auto pages = (page_end(copy_test_long_end) - page_of(copy_test_long_start)) / page;
+    const auto long_copy = copy_of(copy_test_long_start, copy_test_long_end);
+    reinterpret_cast<unsigned char *>(in_copy(long_copy, copy_test_long_start, copy_test_long_last))[0] ^= 0x20;
+    CHECK(call(nr_mprotect, {long_copy, pages * page, prot_read | prot_exec}) == -eacces);
+    CHECK(call(nr_munmap, {long_copy, pages * page}) == 0);
+    // Writable and executable, a part of a page, and source code that is no loaded library's.
+    copy = copy_of_stub(copy_test_stub_end);
+    CHECK(call(nr_mprotect, {copy, page, prot_read | prot_write | prot_exec}) == -eacces);
+    CHECK(call(nr_mprotect, {copy + 4096, page - 4096, prot_read | prot_exec}) == -eacces);
+    apkrt::sys::memory::test_code_objects = no_code;
+    CHECK(call(nr_mprotect, {copy, page, prot_read | prot_exec}) == -eacces);
+    apkrt::sys::memory::test_code_objects = copy_test_code;
+    CHECK(call(nr_munmap, {copy, page}) == 0);
+    // Fewer than 16 bytes before the zeros: a page that is nearly zeros never matches.
+    copy = copy_of_stub(reinterpret_cast<const char *>(copy_test_page() + 8));
+    CHECK(call(nr_mprotect, {copy, page, prot_read | prot_exec}) == -eacces);
+    CHECK(call(nr_munmap, {copy, page}) == 0);
+    // A file mapping that holds the same bytes.
+    char path[] = "/tmp/apkrt-copy-XXXXXX";
+    const int host_fd = ::mkstemp(path);
+    CHECK(host_fd >= 0);
+    std::vector<char> content(page, 0);
+    std::memcpy(content.data(), reinterpret_cast<const void *>(copy_test_page()),
+                reinterpret_cast<std::uint64_t>(copy_test_stub_end) - copy_test_page());
+    CHECK(::write(host_fd, content.data(), content.size()) == static_cast<ssize_t>(content.size()));
+    const auto fd = static_cast<std::uint64_t>(apkrt::descriptors::add(::dup(host_fd), false));
+    const auto mapped = call(nr_mmap, {0, page, prot_read | prot_write, map_private, fd, 0});
+    CHECK(mapped > 0);
+    CHECK(call(nr_mprotect, {static_cast<std::uint64_t>(mapped), page, prot_read | prot_exec}) == -eacces);
+    CHECK(call(nr_munmap, {static_cast<std::uint64_t>(mapped), page}) == 0);
+    CHECK(call(nr_close, {fd}) == 0);
+    ::close(host_fd);
+    ::unlink(path);
+    // A branch into the stub area, as the converter changes an instruction: EACCES; the same copy maps once that
+    // branch is not the converter's.
+    copy = copy_of_stub(copy_test_stub_end);
+    copy_test_stubs[0] = reinterpret_cast<std::uint64_t>(copy_test_island);
+    copy_test_stubs[1] = copy_test_stubs[0] + 4;
+    CHECK(call(nr_mprotect, {copy, page, prot_read | prot_exec}) == -eacces);
+    copy_test_stubs[0] = copy_test_stubs[1] = 0;
+    // Code of an R-range (x18 renamed in place) in the source pages: EACCES too.
+    copy_test_renamed[0] = reinterpret_cast<std::uint64_t>(copy_test_answer);
+    copy_test_renamed[1] = copy_test_renamed[0] + 8;
+    CHECK(call(nr_mprotect, {copy, page, prot_read | prot_exec}) == -eacces);
+    copy_test_renamed[0] = copy_test_renamed[1] = 0;
+    CHECK(call(nr_mprotect, {copy, page, prot_read | prot_exec}) == 0);
+    CHECK(call(nr_munmap, {copy, page}) == 0);
+    // A run whose pages the guest replaced with its own memory, holding the copy's bytes: not signed code, so EACCES.
+    const auto lookalike = copy_of_stub(copy_test_stub_end);
+    copy = copy_of_stub(copy_test_stub_end);
+    reinterpret_cast<unsigned char *>(in_copy(lookalike, copy_test_answer))[0] ^= 0x20;
+    reinterpret_cast<unsigned char *>(in_copy(copy, copy_test_answer))[0] ^= 0x20;
+    copy_test_more = {{lookalike, lookalike + page}};
+    apkrt::sys::memory::test_code_objects = copy_test_code_and_more;
+    const auto from_lookalike = call(nr_mprotect, {copy, page, prot_read | prot_exec});
+    CHECK(from_lookalike == -eacces);
+    copy_test_more.clear();
+    CHECK(call(nr_munmap, {copy, page}) == 0);
+    CHECK(call(nr_munmap, {lookalike, page}) == 0);
+    apkrt::sys::memory::test_code_objects = nullptr;
+}
+
+TEST(mprotect_counts_only_the_changed_code_an_executable_copy_holds) {
+    // ADR-0080, decision 3: a branch into the stub area and an R-range behind the bytes the copy holds (before the
+    // zeros that end its last page) map; the same as the copy's last instruction, or in a whole page before its last,
+    // stay EACCES.
+    apkrt::sys::memory::test_code_objects = copy_test_code;
+    const auto island = reinterpret_cast<std::uint64_t>(copy_test_island);
+    const char *const before_branch = copy_test_island - 4;  // the copy ends with copy_test_answer's ret
+    const auto maps_and_answers = [&](std::uint64_t copy) {
+        const auto made = call(nr_mprotect, {copy, page, prot_read | prot_exec});
+        CHECK(made == 0);
+        if (made == 0) CHECK(reinterpret_cast<int (*)()>(in_copy(copy, copy_test_answer))() == 42);
+        CHECK(call(nr_munmap, {copy, page}) == 0);
+    };
+    const auto refused = [&](std::uint64_t copy, std::uint64_t length) {
+        CHECK(call(nr_mprotect, {copy, length, prot_read | prot_exec}) == -eacces);
+        CHECK(call(nr_munmap, {copy, (length + page - 1) & ~(page - 1)}) == 0);
+    };
+    copy_test_stubs[0] = island;
+    copy_test_stubs[1] = island + 4;
+    maps_and_answers(copy_of_stub(before_branch));
+    refused(copy_of_stub(copy_test_island), page);  // the branch is the copy's last instruction
+    copy_test_stubs[0] = copy_test_stubs[1] = 0;
+    copy_test_renamed[0] = island;
+    copy_test_renamed[1] = island + 4;
+    maps_and_answers(copy_of_stub(before_branch));
+    copy_test_renamed[0] = island - 4;
+    copy_test_renamed[1] = island;
+    refused(copy_of_stub(copy_test_island), page);
+    copy_test_renamed[0] = copy_test_renamed[1] = 0;
+    // The long stub: its branch into its last trampoline, and an R-range of its first, in its first page.
+    const auto length = reinterpret_cast<std::uint64_t>(copy_test_long_end) - page_of(copy_test_long_start);
+    CHECK(length > page);
+    copy_test_stubs[0] = reinterpret_cast<std::uint64_t>(copy_test_long_last);
+    copy_test_stubs[1] = copy_test_stubs[0] + 8;
+    refused(copy_of(copy_test_long_start, copy_test_long_end), length);
+    copy_test_stubs[0] = copy_test_stubs[1] = 0;
+    copy_test_renamed[0] = reinterpret_cast<std::uint64_t>(copy_test_long_first);
+    copy_test_renamed[1] = copy_test_renamed[0] + 8;
+    refused(copy_of(copy_test_long_start, copy_test_long_end), length);
+    copy_test_renamed[0] = copy_test_renamed[1] = 0;
+    apkrt::sys::memory::test_code_objects = nullptr;
+}
+
+TEST(mprotect_reads_no_code_in_from_the_disk_while_other_code_is_in_memory) {
+    // Read-execute pages never read stand in for a library's code not read in yet, beside its code in memory. A JIT's
+    // copy matches no code: only the pages in memory are compared, and the others stay out.
+    constexpr std::size_t cold_pages = 4;
+    void *const cold = ::mmap(nullptr, cold_pages * page, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
+    CHECK(cold != MAP_FAILED);
+    if (cold == MAP_FAILED) return;
+    const auto cold_in_memory = [&] {
+        std::vector<char> states(cold_pages * page / 4096, 0);
+        CHECK(::mincore(cold, cold_pages * page, states.data()) == 0);
+        return std::count_if(states.begin(), states.end(), [](char state) { return (state & MINCORE_INCORE) != 0; });
+    };
+    const auto at_start = cold_in_memory();
+    CHECK(at_start == 0);
+    const auto begin = reinterpret_cast<std::uint64_t>(cold);
+    copy_test_more = {{begin, begin + cold_pages * page}};
+    apkrt::sys::memory::test_code_objects = copy_test_code_and_more;
+    copy_test_stubs[0] = copy_test_stubs[1] = 0;
+    const auto copy = copy_of_stub(copy_test_stub_end);
+    reinterpret_cast<unsigned char *>(in_copy(copy, copy_test_answer))[0] ^= 0x20;
+    CHECK(call(nr_mprotect, {copy, page, prot_read | prot_exec}) == -eacces);
+    const auto read_in = cold_in_memory();
+    CHECK(read_in == 0);
+    CHECK(call(nr_munmap, {copy, page}) == 0);
+    ::munmap(cold, cold_pages * page);
+    copy_test_more.clear();
+    apkrt::sys::memory::test_code_objects = nullptr;
+}
+
+TEST(mprotect_passes_over_code_the_guest_made_unreadable_or_unmapped) {
+    // Runs before the library's code that the guest made unreadable (its own text, in memory, mprotect PROT_NONE) or
+    // unmapped: never read, and the copy maps from the code after them.
+    apkrt::sys::memory::test_code_objects = copy_test_code_and_more;
+    copy_test_stubs[0] = copy_test_stubs[1] = 0;
+    const auto copy = copy_of_stub(copy_test_stub_end);
+    const auto hidden = map_anonymous_pages(2);
+    reinterpret_cast<volatile unsigned char *>(hidden)[0] = 1;
+    reinterpret_cast<volatile unsigned char *>(hidden)[page] = 1;
+    CHECK(call(nr_mprotect, {hidden, 2 * page, 0}) == 0);
+    const auto gone = map_anonymous_pages(2);
+    CHECK(call(nr_munmap, {gone, 2 * page}) == 0);
+    copy_test_more = {{hidden, hidden + 2 * page}, {gone, gone + 2 * page}};
+    const auto made = call(nr_mprotect, {copy, page, prot_read | prot_exec});
+    CHECK(made == 0);
+    if (made == 0) CHECK(reinterpret_cast<int (*)()>(in_copy(copy, copy_test_answer))() == 42);
+    copy_test_more.clear();
+    CHECK(call(nr_munmap, {copy, page}) == 0);
+    CHECK(call(nr_munmap, {hidden, 2 * page}) == 0);
+    apkrt::sys::memory::test_code_objects = nullptr;
 }
 
 TEST(mmap_refuses_flags_it_does_not_know) {

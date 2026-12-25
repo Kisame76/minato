@@ -345,6 +345,9 @@ add_executable(memfd-test suite/memfd-test.c)
 # jit-fallback-test: a library's own JIT in the three shapes of executable memory (RWX anonymous, RW then RX, a memfd
 # mapped twice); each runs its code where given and its interpreter where refused, with the same output.
 add_executable(jit-fallback-test suite/jit-fallback-test.c)
+# exec-copy-test: a copy of the program's own code made executable, as Dart's VM makes its FFI callback trampolines
+# (ADR-0080); a changed copy must never run the code it was copied from.
+add_executable(exec-copy-test suite/exec-copy-test.c)
 # sharedmem-test: the NDK's ASharedMemory, on ashmem on Android 15 and on memfd_create in Minato.
 add_executable(sharedmem-test suite/sharedmem-test.c)
 target_link_libraries(sharedmem-test PRIVATE android)

@@ -13,6 +13,9 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace apkrt::memfd {
 struct Inode;
@@ -273,6 +276,18 @@ extern void (*test_pause)();
 /// Copies `length` bytes of the process's memory from `source` to `target` as the kernel copies between user
 /// addresses: false instead of a fault when either cannot be read or written (Mach's vm_read_overwrite).
 bool copy_checked(std::uint64_t target, std::uint64_t source, std::uint64_t length);
+/// A loaded library's code, where sys_mprotect looks for the signed pages an executable copy copies (ADR-0080): the
+/// read-execute runs of its image, its converter's stub area (every instruction the converter changed branches there)
+/// and its (c)-function R-ranges (ADR-0020 option c), which the converter changed in place; host addresses.
+struct CodeObject {
+    std::string name;                                             // the container's file name, for the log
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> code;    // [begin, end) of each read-execute run
+    std::uint64_t stubs_begin = 0;
+    std::uint64_t stubs_end = 0;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> renamed;  // [begin, end) of each R-range
+};
+/// Tests only: sys_mprotect takes the loaded libraries' code from this instead of the loaded containers when set.
+extern std::vector<CodeObject> (*test_code_objects)();
 }  // namespace memory
 
 /// process_vm_readv on the process's own memory: libunwindstack reads through it so that an unwinder never faults
