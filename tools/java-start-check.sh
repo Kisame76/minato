@@ -330,6 +330,8 @@ APPS+=("image-decoder-test io.github.kisame76.minato.test.imagedecoder")
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-codec-test io.github.kisame76.minato.test.mediacodec")
 [[ "$ON_DEVICE" == no ]] ||
   APPS+=("media-codec-adaptive-test io.github.kisame76.minato.test.mediacodecadaptive")
+[[ "$ON_DEVICE" == no ]] ||
+  APPS+=("media-codec-vp9-av1-test io.github.kisame76.minato.test.mediacodecvp9av1")
 # MediaCodec's H.264 encoder, and MediaMuxer with its frames: on the iPhone only, as media-codec-test.
 [[ "$ON_DEVICE" == no ]] ||
   APPS+=("media-codec-video-encoder-test io.github.kisame76.minato.test.mediacodecvideoencoder"
@@ -4066,6 +4068,7 @@ EOF
 fi
 [[ "$ON_DEVICE" == no ]] || run_one media-codec-test io.github.kisame76.minato.test.mediacodec
 [[ "$ON_DEVICE" == no ]] || run_one media-codec-adaptive-test io.github.kisame76.minato.test.mediacodecadaptive
+[[ "$ON_DEVICE" == no ]] || run_one media-codec-vp9-av1-test io.github.kisame76.minato.test.mediacodecvp9av1
 [[ "$ON_DEVICE" == no ]] ||
   run_one media-codec-video-encoder-test io.github.kisame76.minato.test.mediacodecvideoencoder
 [[ "$ON_DEVICE" == no ]] ||

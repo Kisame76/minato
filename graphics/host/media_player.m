@@ -668,6 +668,7 @@ static int prepare(void *context, uint64_t handle) {
     @try {
         MinatoMediaPlayer *player = find_player(handle);
         if (player == nil || !player->sourced) return -linux_einval;
+        minato_video_register_decoders();  // else AVFoundation finds a file with VP9 not playable
         dispatch_sync(player->queue, ^{
             AVURLAsset *asset = [AVURLAsset URLAssetWithURL:player->url
                                                     options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];

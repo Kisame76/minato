@@ -423,7 +423,7 @@ TEST(create_gives_ids_never_0_nor_reused_and_the_host_gets_the_description) {
 TEST(hostile_descriptions_never_reach_the_host) {
     use_fake();
     const std::uint32_t big = APKRT_VIDEO_DECODER_MAX_DIMENSION;
-    for (const apkrt_video_decoder &bad : {asked(0), asked(3), asked(avc, 0, 180), asked(avc, 320, 0),
+    for (const apkrt_video_decoder &bad : {asked(0), asked(5), asked(avc, 0, 180), asked(avc, 320, 0),
                                            asked(avc, big + 1, 180), asked(avc, 320, big + 1),
                                            asked(avc, 0xffffffffu, 0xffffffffu)}) {
         apkrt_video_decoder decoder = bad;

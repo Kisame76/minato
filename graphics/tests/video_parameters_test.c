@@ -4,8 +4,9 @@
    VideoToolbox's HEVC SPSs without and with reordering, and hostile bytes: every truncation, random bytes, runs of
    zeros and ones, a wrong NAL type, NULL and sizes above the limit, each answering -1 or a depth of 0 to 16 and never
    reading past them; the parameter sets' IDs to the standard's last and no further, and the sets a slice and a PPS
-   name, of made units, our Main stream's first slice and their hostile variants. Exits 1 after the cases when one
-   failed. */
+   name, of made units, our Main stream's first slice and their hostile variants; VP9's key frames, its frames that are
+   never shown, and AV1's sequence headers, of media-codec-vp9-av1-test's streams and made ones, with their hostile
+   variants. Exits 1 after the cases when one failed. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -308,6 +309,175 @@ static void hostile_variants(const uint8_t *sps, size_t size, int (*depth)(const
     free(copy);
 }
 
+/* media-codec-vp9-av1-test's: VP9's first key frame (320 x 180), a frame never shown and one that is; AV1's first
+   temporal unit up to its frame (320 x 180), whose av1C ffmpeg writes as 81 00 0c 00 and the sequence header. */
+static const uint8_t vp9_key[] = {0x82, 0x49, 0x83, 0x42, 0x00, 0x13, 0xf0, 0x0b, 0x36, 0x04, 0x38, 0x24};
+static const uint8_t vp9_never_shown[] = {0x84, 0x00, 0x80, 0x49, 0x7a, 0x28};
+static const uint8_t vp9_shown[] = {0x86, 0x00, 0x40, 0x96, 0x70, 0x51};
+static const uint8_t av1_first[] = {0x12, 0x00, 0x0a, 0x0b, 0x02, 0x00, 0x00, 0x05, 0x21, 0xe7, 0xf6, 0x63, 0x57, 0xcc,
+    0x02, 0x32, 0x00};
+
+/* An answer about bytes in an allocation of their own size, so that AddressSanitizer catches a read past them. */
+static int answer(int (*config)(const uint8_t *, size_t, struct minato_stream_config *), const uint8_t *bytes,
+                  size_t size, struct minato_stream_config *made) {
+    uint8_t *copy = malloc(size > 0 ? size : 1);
+    memcpy(copy, bytes, size);
+    const int got = config(copy, size, made);
+    if (got != 0) {
+        check(got == 1 && made->width >= 1 && made->width <= 65536 && made->height >= 1 && made->height <= 65536 &&
+                  made->record_size >= 4 && made->record_size <= sizeof made->record, "a configuration's bounds", got);
+    }
+    free(copy);
+    return got;
+}
+
+static void hostile_units(int (*config)(const uint8_t *, size_t, struct minato_stream_config *), const uint8_t *unit,
+                          size_t size) {
+    struct minato_stream_config made;
+    uint8_t copy[256];
+    for (size_t length = 0; length <= size; length++) answer(config, unit, length, &made);
+    for (size_t index = 0; index < size; index++) {
+        for (int value = 0; value < 256; value++) {
+            memcpy(copy, unit, size);
+            copy[index] = (uint8_t)value;
+            answer(config, copy, size, &made);
+            uint8_t *exact = malloc(size);
+            memcpy(exact, copy, size);
+            minato_vp9_hidden(exact, size);
+            free(exact);
+        }
+    }
+}
+
+static void vp9FramesAreRead(void) {
+    struct minato_stream_config made;
+    const uint8_t plain[] = {1, 0, 0, 0, 0, 0, 0x82, 2, 2, 2, 0, 0};
+    check(answer(minato_vp9_config, vp9_key, sizeof vp9_key, &made) == 1 && made.width == 320 && made.height == 180 &&
+              made.record_size == sizeof plain && memcmp(made.record, plain, sizeof plain) == 0, "VP9's key frame",
+          (int)made.width);
+    check(answer(minato_vp9_config, vp9_shown, sizeof vp9_shown, &made) == 0, "a frame that is no key frame", 1);
+    struct writer w = {{0}, 0};  // profile 2: 12 bits, BT.2020, the full range, 4096 x 2160
+    put(&w, 2, 2), put(&w, 0, 1), put(&w, 1, 1), put(&w, 0, 2), put(&w, 1, 1), put(&w, 0, 1), put(&w, 0x498342, 24);
+    put(&w, 1, 1), put(&w, 5, 3), put(&w, 1, 1), put(&w, 4095, 16), put(&w, 2159, 16);
+    check(answer(minato_vp9_config, w.bytes, (w.at + 7) / 8, &made) == 1 && made.width == 4096 && made.height == 2160 &&
+              made.record[4] == 2 && made.record[6] == 0xc3 && made.record[9] == 9, "VP9's profile 2", made.record[6]);
+    check(answer(minato_vp9_config, w.bytes, (w.at + 7) / 8 - 1, &made) == 0, "a key frame cut in its size", 1);
+    hostile_units(minato_vp9_config, w.bytes, (w.at + 7) / 8);
+    hostile_units(minato_vp9_config, vp9_key, sizeof vp9_key);
+
+    check(minato_vp9_hidden(vp9_never_shown, sizeof vp9_never_shown) == 1, "a frame never shown", 0);
+    check(minato_vp9_hidden(vp9_shown, sizeof vp9_shown) == 0, "a shown frame", 1);
+    const uint8_t again = 0x88;  // show_existing_frame
+    check(minato_vp9_hidden(&again, 1) == 0, "an earlier frame shown again", 1);
+    check(minato_vp9_hidden(NULL, 4) == 0 && minato_vp9_hidden(vp9_shown, 0) == 0, "no bytes", 1);
+    // Superframes of two frames of six bytes: the first never shown, the second shown or not; one whose sizes lie.
+    for (int kind = 0; kind < 3; kind++) {
+        uint8_t super[16];
+        memcpy(super, vp9_never_shown, 6);
+        memcpy(super + 6, kind == 0 ? vp9_shown : vp9_never_shown, 6);
+        super[12] = super[15] = 0xc1, super[13] = 6, super[14] = kind == 2 ? 200 : 6;
+        const int got = minato_vp9_hidden(super, sizeof super);
+        check(got == (kind == 1), "a superframe", got);
+        check(answer(minato_vp9_config, super, sizeof super, &made) == 0, "a superframe without a key frame", 1);
+        hostile_units(minato_vp9_config, super, sizeof super);
+    }
+    // An earlier frame shown again, a frame of no bytes, then the key frame; sizes of two bytes. A size that lies.
+    uint8_t late[1 + sizeof vp9_key + 8] = {0x88};
+    memcpy(late + 1, vp9_key, sizeof vp9_key);
+    uint8_t *index = late + 1 + sizeof vp9_key;
+    index[0] = index[7] = 0xca, index[1] = 1, index[5] = sizeof vp9_key;
+    check(answer(minato_vp9_config, late, sizeof late, &made) == 1 && made.width == 320, "a later key frame",
+          (int)made.width);
+    hostile_units(minato_vp9_config, late, sizeof late);
+    index[6] = 1;
+    check(answer(minato_vp9_config, late, sizeof late, &made) == 0, "a size past the superframe", 1);
+    // Profile 1's 4:4:0, for which vpcC has no value.
+    struct writer tall = {{0}, 0};
+    put(&tall, 2, 2), put(&tall, 1, 1), put(&tall, 0, 2), put(&tall, 0, 1), put(&tall, 1, 1), put(&tall, 0, 1);
+    put(&tall, 0x498342, 24), put(&tall, 2, 3), put(&tall, 0, 1), put(&tall, 0, 1), put(&tall, 1, 1);
+    put(&tall, 0, 1), put(&tall, 319, 16), put(&tall, 179, 16);
+    check(answer(minato_vp9_config, tall.bytes, (tall.at + 7) / 8, &made) == 0, "4:4:0", 1);
+}
+
+/* A sequence header with every optional field that comes before the size: timing, the decoder's model, two operating
+   points, frame IDs; Professional, 12 bits, 4:2:0 at its left position, 3840 x 2160. `delays`: the first point's
+   decoder and encoder buffer delays and its low delay mode, which a repeated header may change. */
+static size_t made_sequence(uint8_t *unit, uint32_t delays) {
+    struct writer w = {{0}, 0};
+    put(&w, 2, 3), put(&w, 0, 2);                                       // the profile, a moving picture
+    put(&w, 1, 1), put(&w, 1, 32), put(&w, 30, 32), put(&w, 1, 1);     // the timing, equal intervals:
+    put(&w, 1, 1), put(&w, 1, 1);                                       // one tick (uvlc's 0); the model:
+    put(&w, 9, 5), put(&w, 1, 32), put(&w, 9, 5), put(&w, 9, 5);
+    put(&w, 1, 1), put(&w, 1, 5);                                       // display delays; two points:
+    put(&w, 0, 12), put(&w, 13, 5), put(&w, 1, 1), put(&w, 1, 1), put(&w, delays, 21), put(&w, 1, 1), put(&w, 3, 4);
+    put(&w, 1, 12), put(&w, 4, 5), put(&w, 0, 1), put(&w, 0, 1);
+    put(&w, 11, 4), put(&w, 11, 4), put(&w, 3839, 12), put(&w, 2159, 12);
+    put(&w, 1, 1), put(&w, 0, 7), put(&w, 0, 3), put(&w, 0, 4);         // the frame IDs, tools
+    put(&w, 1, 1), put(&w, 0, 2), put(&w, 0, 1), put(&w, 1, 1), put(&w, 0, 1), put(&w, 0, 1), put(&w, 6, 3);
+    put(&w, 0, 3), put(&w, 1, 1), put(&w, 1, 1), put(&w, 0, 1);         // tools; 12 bits, colors
+    put(&w, 1, 1), put(&w, 9, 8), put(&w, 16, 8), put(&w, 9, 8), put(&w, 0, 1), put(&w, 3, 2), put(&w, 1, 2);
+    put(&w, 0, 2);                                                      // separate_uv_delta_q, film grain
+    const size_t size = (w.at + 7) / 8;
+    unit[0] = 0x0e, unit[1] = 0x08, unit[2] = (uint8_t)size;            // its OBU, with an extension and a size
+    memcpy(unit + 3, w.bytes, size);
+    return size + 3;
+}
+
+static void av1SequenceHeadersAreRead(void) {
+    struct minato_stream_config made;
+    uint8_t want[17] = {0x81, 0, 0x0c, 0};  // av1C: Main, level 2.0, 4:2:0, then the sequence header's OBU
+    memcpy(want + 4, av1_first + 2, 13);
+    check(answer(minato_av1_config, av1_first, sizeof av1_first, &made) == 1 && made.width == 320 &&
+              made.height == 180 && made.record_size == 17 && memcmp(made.record, want, 17) == 0,
+          "AV1's first temporal unit", (int)made.width);
+    const struct minato_stream_config first = made;
+    check(answer(minato_av1_config, want, 17, &made) == 1 && memcmp(&made, &first, sizeof made) == 0, "av1C", 0);
+    check(answer(minato_av1_config, want, 4, &made) == 0, "av1C without a sequence header", 1);
+    check(answer(minato_av1_config, av1_first + 15, 2, &made) == 0, "a unit without a sequence header", 1);
+    uint8_t unit[64 + 3];
+    const size_t size = made_sequence(unit, 0);
+    check(answer(minato_av1_config, unit, size, &made) == 1 && made.width == 3840 && made.height == 2160,
+          "every optional field", (int)made.width);
+    check(made.record[1] == (2 << 5 | 13) && made.record[2] == (0x80 | 0x40 | 0x20 | 0x0c | 1), "its av1C",
+          made.record[2]);
+    const struct minato_stream_config quiet = made;
+    uint8_t again[64 + 3];
+    check(made_sequence(again, 0x1abcde) == size && memcmp(unit, again, size) != 0 &&
+              answer(minato_av1_config, again, size, &made) == 1 && memcmp(&made, &quiet, sizeof made) == 0,
+          "the same stream with other buffer delays", 0);
+    hostile_units(minato_av1_config, unit, size);
+    hostile_units(minato_av1_config, av1_first, sizeof av1_first);
+    // A sequence header longer than a record keeps: the record's first four bytes alone.
+    static uint8_t large[4 + 700];
+    large[0] = 0x0a, large[1] = 0xbc, large[2] = 0x05;  // 700 bytes
+    memcpy(large + 3, av1_first + 4, 11);
+    check(answer(minato_av1_config, large, 3 + 700, &made) == 1 && made.record_size == 4, "a long sequence header",
+          (int)made.record_size);
+}
+
+static void randomUnitsStayInTheirBytes(void) {
+    struct minato_stream_config made;
+    uint32_t seed = 11;
+    uint8_t noise[200];
+    for (int round = 0; round < 40000; round++) {
+        for (size_t index = 0; index < sizeof noise; index++) {
+            seed = seed * 1103515245u + 12345u;
+            noise[index] = (uint8_t)(seed >> 16);
+        }
+        const size_t size = 1 + seed % sizeof noise;
+        if (round % 4 == 0) noise[0] = 0x0a, noise[1] = (uint8_t)(size > 2 ? size - 2 : 0);
+        if (round % 4 == 1) memcpy(noise, vp9_key, 4);
+        if (round % 4 == 2) noise[size - 1] = 0xc0 | (noise[size - 1] & 31);
+        answer(minato_vp9_config, noise, size, &made);
+        answer(minato_av1_config, noise, size, &made);
+        uint8_t *copy = malloc(size);
+        memcpy(copy, noise, size);
+        const int hidden = minato_vp9_hidden(copy, size);
+        check(hidden == 0 || hidden == 1, "random bytes", hidden);
+        free(copy);
+    }
+}
+
 int main(void) {
     check(minato_avc_reorder_depth(avc_baseline, sizeof avc_baseline) == 0, "Baseline",
           minato_avc_reorder_depth(avc_baseline, sizeof avc_baseline));
@@ -372,6 +542,9 @@ int main(void) {
     }
     parameterSetIdsAreRead();
     slicesAndPpsNameTheirSets();
+    vp9FramesAreRead();
+    av1SequenceHeadersAreRead();
+    randomUnitsStayInTheirBytes();
     printf("graphics.video_parameters: %d failures\n", failures);
     return failures == 0 ? 0 : 1;
 }

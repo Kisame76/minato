@@ -677,6 +677,7 @@ run_app() {
       | noted-app-op-test | app-services-test | image-reader-test | autocomplete-test | bound-services-test | package-answers-test \
       | image-writer-test | media-codec-test | media-codec-audio-test | media-codec-decoders-test | open-test \
       | media-codec-adaptive-test \
+      | media-codec-vp9-av1-test \
       | sensors-java-test \
       | motion-predictor-test \
       | location-manager-test \

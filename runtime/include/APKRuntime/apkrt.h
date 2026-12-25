@@ -641,9 +641,10 @@ struct apkrt_video_target {
 /// see a handle of theirs, never 0. The runtime calls a decoder's functions one at a time, under a lock of that decoder
 /// alone, on the calling guest thread; they may block on the host's decoder, never on the guest:
 /// - create: 0 with the handle; -EINVAL for a stream they do not take, -ENOMEM;
-/// - queue: an access unit in Annex B (size 0 with APKRT_VIDEO_DECODER_END_OF_STREAM: no more), its time and flags:
-///   0, or -EAGAIN while the decoder takes no more input until frames are popped;
-/// - peek: 0 with the oldest decoded frame in presentation order, which stays; -EAGAIN while there is none;
+/// - queue: an access unit, of H.264 and HEVC in Annex B (size 0 with APKRT_VIDEO_DECODER_END_OF_STREAM: no more), its
+///   time and flags: 0, or -EAGAIN while the decoder takes no more input until frames are popped;
+/// - peek: 0 with the oldest decoded frame in presentation order, which stays; -EAGAIN while there is none; -EIO after
+///   the last frame of a stream they cannot go on with, until a flush;
 /// - pop: the frame peek gave goes; a surface decoder's waits under its token instead;
 /// - flush: every input and frame goes, the waiting ones too, also when it fails; the next input begins at a key frame;
 /// - destroy: last, once no call on the decoder runs;

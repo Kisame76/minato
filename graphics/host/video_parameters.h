@@ -33,3 +33,25 @@ int minato_avc_pps_sps_id(const uint8_t *nal, size_t size);
    SPS a PPS names, pps_seq_parameter_set_id (0 to 15); -1 for another unit or one it cannot read. */
 int minato_hevc_slice_pps_id(const uint8_t *nal, size_t size);
 int minato_hevc_pps_sps_id(const uint8_t *nal, size_t size);
+
+/* What VideoToolbox's format description of a VP9 or an AV1 stream says, read from the stream itself: the frames' size
+   and the configuration record of the stream's MP4 sample entry (vpcC with its version and flags, or av1C with the
+   sequence header). Bytes past the record are 0, so that two of them compare with memcmp. */
+struct minato_stream_config {
+    uint32_t width, height;
+    uint32_t record_size;
+    uint8_t record[512];
+};
+
+/* A VP9 unit's configuration, from the uncompressed header of its key frame, which may come later in a superframe: 1
+   with one; 0 without, where the stream stays as it was, and for one it cannot read. */
+int minato_vp9_config(const uint8_t *unit, size_t size, struct minato_stream_config *config);
+
+/* Whether a VP9 unit shows no picture: a frame, or a superframe of frames, whose show_frame are all 0. 0 also for one
+   it cannot read. */
+int minato_vp9_hidden(const uint8_t *unit, size_t size);
+
+/* An AV1 unit's configuration, from its sequence header: 1 where it has one it can read, 0 otherwise. The unit is a
+   temporal unit's OBUs, or an av1C record before its own. Headers that differ in their buffer delays alone give the
+   same configuration. */
+int minato_av1_config(const uint8_t *unit, size_t size, struct minato_stream_config *config);

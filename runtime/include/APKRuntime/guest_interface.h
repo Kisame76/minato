@@ -947,10 +947,13 @@ enum apkrt_video_decoder_op {
                                         // (time_us, 0 for at once) and the scaling (flags): the frame drawn (e2c3)
 };
 
-/// A decoder's stream: the codec's elementary stream, in Annex B with start codes as MediaCodec takes it.
+/// A decoder's stream, as MediaCodec takes it: H.264 and HEVC in Annex B with start codes, VP9 by frames or
+/// superframes, AV1 by temporal units. CREATE answers -EINVAL for VP9 and AV1 on a device that does not decode them.
 enum apkrt_video_decoder_type {
     APKRT_VIDEO_DECODER_AVC = 1,   // video/avc, H.264
     APKRT_VIDEO_DECODER_HEVC = 2,  // video/hevc, H.265
+    APKRT_VIDEO_DECODER_VP9 = 3,   // video/x-vnd.on2.vp9
+    APKRT_VIDEO_DECODER_AV1 = 4,   // video/av01
 };
 
 /// flags: QUEUE's last input (size may be 0), and DEQUEUE's answer after the last frame (size 0).

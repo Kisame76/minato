@@ -111,7 +111,7 @@ long destroy(std::uint64_t id) {
 }
 
 long create(std::uint64_t argument, const apkrt_video_decoder &asked) {
-    if (asked.type != APKRT_VIDEO_DECODER_AVC && asked.type != APKRT_VIDEO_DECODER_HEVC) return -linux_errno::einval;
+    if (asked.type < APKRT_VIDEO_DECODER_AVC || asked.type > APKRT_VIDEO_DECODER_AV1) return -linux_errno::einval;
     if ((asked.flags & ~APKRT_VIDEO_DECODER_SURFACE) != 0) return -linux_errno::einval;
     if (asked.width == 0 || asked.height == 0 || asked.width > APKRT_VIDEO_DECODER_MAX_DIMENSION ||
         asked.height > APKRT_VIDEO_DECODER_MAX_DIMENSION || asked.size > APKRT_VIDEO_DECODER_MAX_CODEC_DATA) {

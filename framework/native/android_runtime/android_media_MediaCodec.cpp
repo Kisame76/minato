@@ -23,7 +23,8 @@
 //   [verified: media-window-test].
 // - MediaCodecList lists libmediandk's codecs (minato_media_codec_at) with capabilities that VideoToolbox decodes on
 //   Apple's chips: H.264's Baseline, Constrained Baseline, Main, High and Constrained High to level 5.2, HEVC's Main
-//   and Main 10 to level 5.1, up to 4096 x 4096, with adaptive playback; hardware-accelerated and vendor. The audio
+//   and Main 10 to level 5.1, and where the device has them VP9's profiles 0 and 2 and AV1's Main 8 and Main 10 to
+//   level 5.1, up to 4096 x 4096, with adaptive playback; hardware-accelerated and vendor. The audio
 //   decoders (e2f) and their aliases are listed as Android 15 lists c2.android.aac.decoder [verified:
 //   media-codec-audio-test] and c2.android.mp3.decoder, c2.android.flac.decoder and c2.android.raw.decoder
 //   [verified: media-codec-decoders-test] and c2.android.opus.decoder [verified: media-codec-opus-test]: software
@@ -1034,14 +1035,17 @@ jobject MediaCodecList_getCodecCapabilities(JNIEnv *env, jclass, jint index, jst
     const minato_media_codec_info *info = codec_at(env, index);
     if (info == nullptr || type == nullptr) return nullptr;
     if (strncmp(info->type, "audio/", 6) == 0) return audio_capabilities(env, info);
-    const bool hevc = strcmp(info->type, "video/hevc") == 0;
     // CodecProfileLevel's values (MediaCodecInfo.java): AVC's Baseline 1, Constrained Baseline 0x10000, Main 2,
     // High 8, Constrained High 0x80000 at AVCLevel52 0x10000; HEVC's Main 1 and Main10 2 at HEVCMainTierLevel51
-    // 0x10000.
+    // 0x10000; VP9's Profile0 1 and Profile2 4 at VP9Level51 0x200; AV1's Main8 1 and Main10 2 at AV1Level51 0x2000.
     const jint avc[][2] = {{0x10000, 0x10000}, {1, 0x10000}, {2, 0x10000}, {0x80000, 0x10000}, {8, 0x10000}};
-    const jint hevcLevels[][2] = {{1, 0x10000}, {2, 0x10000}};
-    const jint(*levels)[2] = hevc ? hevcLevels : avc;
-    const jsize count = hevc ? 2 : 5;
+    const jint hevc[][2] = {{1, 0x10000}, {2, 0x10000}}, vp9[][2] = {{1, 0x200}, {4, 0x200}};
+    const jint av1[][2] = {{1, 0x2000}, {2, 0x2000}};
+    const jint(*levels)[2] = strcmp(info->type, "video/hevc") == 0            ? hevc
+                             : strcmp(info->type, "video/x-vnd.on2.vp9") == 0 ? vp9
+                             : strcmp(info->type, "video/av01") == 0          ? av1
+                                                                              : avc;
+    const jsize count = levels == avc ? 5 : 2;
     jobjectArray profiles = env->NewObjectArray(count, gFields.profileLevelClass, nullptr);
     for (jsize n = 0; profiles != nullptr && n < count; n++) {
         jobject level = env->NewObject(gFields.profileLevelClass, gFields.profileLevelConstructor);

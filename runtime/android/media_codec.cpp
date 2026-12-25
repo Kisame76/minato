@@ -1,11 +1,12 @@
 // libmediandk.so's AMediaCodec (ADR-0060 e2b3): the codec core, which the framework's MediaCodec natives run on too.
 // Minato's codecs are video decoders on the host's (video_decoder in guest_interface.h): c2.apple.avc.decoder and
-// c2.apple.hevc.decoder; and the audio decoders (e2f) under Android's names with their OMX.google aliases, as Android
-// 15 lists them: c2.android.aac.decoder, c2.android.mp3.decoder, c2.android.flac.decoder and c2.android.opus.decoder
-// on the host's (audio_codec), and c2.android.raw.decoder in the guest; and two encoders, c2.apple.avc.encoder on the
-// host's (video_encoder) and c2.android.aac.encoder with its OMX.google alias, on the host's (audio_codec's encoder
-// ops). Crypto and the other encoders are not here: their calls answer AMEDIA_ERROR_UNSUPPORTED, and another encoder or
-// type cannot be made (NULL), as on a device without it.
+// c2.apple.hevc.decoder, and on a device whose VideoToolbox has them c2.apple.vp9.decoder and c2.apple.av1.decoder
+// (elsewhere they are not in the list and cannot be made); and the audio decoders (e2f) under Android's names with
+// their OMX.google aliases, as Android 15 lists them: c2.android.aac.decoder, c2.android.mp3.decoder,
+// c2.android.flac.decoder and c2.android.opus.decoder on the host's (audio_codec), and c2.android.raw.decoder in the
+// guest; and two encoders, c2.apple.avc.encoder on the host's (video_encoder) and c2.android.aac.encoder with its
+// OMX.google alias, on the host's (audio_codec's encoder ops). Crypto and the other encoders are not here: their calls
+// answer AMEDIA_ERROR_UNSUPPORTED, and another encoder or type cannot be made (NULL), as on a device without it.
 // - States as Android's: made, configured (configure), started (start: the host's decoder), and back to made at
 //   stop, which ends the asynchronous mode too, and at reset, which every state and an error lead to. flush keeps the
 //   codec started; in asynchronous mode it is flushed then, without a callback until start [verified:
@@ -269,6 +270,8 @@ constexpr char kAvcType[] = "video/avc", kAvcEncoder[] = "c2.apple.avc.encoder";
 const minato_media_codec_info kCodecs[] = {
     {"c2.apple.avc.decoder", "video/avc", 0, 1, "c2.apple.avc.decoder", 1},
     {"c2.apple.hevc.decoder", "video/hevc", 0, 1, "c2.apple.hevc.decoder", 1},
+    {"c2.apple.vp9.decoder", "video/x-vnd.on2.vp9", 0, 1, "c2.apple.vp9.decoder", 1},
+    {"c2.apple.av1.decoder", "video/av01", 0, 1, "c2.apple.av1.decoder", 1},
     {kAacDecoder, kAacType, 0, 0, kAacDecoder, 0},
     {"OMX.google.aac.decoder", kAacType, 0, 0, kAacDecoder, 0},
     {kMp3Decoder, kMp3Type, 0, 0, kMp3Decoder, 0},
@@ -304,6 +307,8 @@ uint32_t decoder_type(const char *type) {
     if (type == nullptr) return 0;
     if (strcasecmp(type, "video/avc") == 0) return APKRT_VIDEO_DECODER_AVC;
     if (strcasecmp(type, "video/hevc") == 0) return APKRT_VIDEO_DECODER_HEVC;
+    if (strcasecmp(type, "video/x-vnd.on2.vp9") == 0) return APKRT_VIDEO_DECODER_VP9;
+    if (strcasecmp(type, "video/av01") == 0) return APKRT_VIDEO_DECODER_AV1;
     return 0;
 }
 
@@ -443,6 +448,27 @@ long host_call(int number, uint64_t op, uintptr_t argument) {
 
 long video_call(apkrt_video_decoder_op op, uintptr_t argument) {
     return host_call(APKRT_NR_VIDEO_DECODER, op, argument);
+}
+
+/// What the host said of its VP9 and its AV1 decoder: 0 while it was not asked, 1 for there, -1 for not.
+int asked_types[2];
+
+/// Whether the codec is on this device: all are but the VP9 and the AV1 decoder, for which the host is asked once, by
+/// making one.
+bool is_here(const minato_media_codec_info &info) {
+    const uint32_t type = info.encoder != 0 ? 0 : decoder_type(info.type);
+    if (type != APKRT_VIDEO_DECODER_VP9 && type != APKRT_VIDEO_DECODER_AV1) return true;
+    int *asked = &asked_types[type == APKRT_VIDEO_DECODER_AV1 ? 1 : 0];
+    int known = __atomic_load_n(asked, __ATOMIC_RELAXED);
+    if (known == 0) {
+        apkrt_video_decoder call{};
+        call.type = type, call.width = 320, call.height = 180;
+        const long made = video_call(APKRT_VIDEO_DECODER_CREATE, reinterpret_cast<uintptr_t>(&call));
+        if (made == 0) video_call(APKRT_VIDEO_DECODER_DESTROY, call.id);
+        known = made == 0 ? 1 : -1;
+        if (made != -EBUSY) __atomic_store_n(asked, known, __ATOMIC_RELAXED);  // too many decoders now: again later
+    }
+    return known > 0;
 }
 
 long encoder_call(apkrt_video_encoder_op op, uintptr_t argument) {
@@ -804,6 +830,18 @@ void pull_frames(AMediaCodec *codec) {
             return;
         }
         const bool end = (call.flags & APKRT_VIDEO_DECODER_END_OF_STREAM) != 0;
+        if (end && codec->frame_width == 0 && codec->width > 0 && codec->height > 0) {
+            // An end without a frame before it: configure's size, which comes with the first buffer, whatever that is
+            // [verified: media-codec-vp9-av1-test].
+            apkrt_video_decoder size{};
+            size.width = size.stride = static_cast<uint32_t>(codec->width);
+            size.height = size.slice_height = static_cast<uint32_t>(codec->height);
+            size.crop_right = static_cast<uint16_t>(codec->width - 1);
+            size.crop_bottom = static_cast<uint16_t>(codec->height - 1);
+            output.format = frame_format(codec, size);
+            codec->frame_width = size.width, codec->frame_height = size.height;
+            codec->frame_stride = size.stride, codec->frame_slice = size.slice_height;
+        }
         if (!end && (call.width != codec->frame_width || call.height != codec->frame_height ||
                      call.stride != codec->frame_stride || call.slice_height != codec->frame_slice)) {
             output.format = frame_format(codec, call);
@@ -2698,17 +2736,22 @@ AMediaCodec *make_codec(const minato_media_codec_info *info) {
 extern "C" {
 
 size_t minato_media_codec_count(void) {
-    return sizeof kCodecs / sizeof *kCodecs;
+    size_t count = 0;
+    for (const auto &info : kCodecs) count += is_here(info) ? 1 : 0;
+    return count;
 }
 
 const minato_media_codec_info *minato_media_codec_at(size_t index) {
-    return index < minato_media_codec_count() ? &kCodecs[index] : nullptr;
+    for (const auto &info : kCodecs) {
+        if (is_here(info) && index-- == 0) return &info;
+    }
+    return nullptr;
 }
 
 AMediaCodec *AMediaCodec_createCodecByName(const char *name) {
     if (name == nullptr) return nullptr;
     for (const auto &info : kCodecs) {
-        if (strcmp(info.name, name) == 0) return make_codec(&info);
+        if (strcmp(info.name, name) == 0) return is_here(info) ? make_codec(&info) : nullptr;
     }
     return nullptr;
 }
@@ -2716,7 +2759,7 @@ AMediaCodec *AMediaCodec_createCodecByName(const char *name) {
 AMediaCodec *AMediaCodec_createDecoderByType(const char *mime_type) {
     if (mime_type == nullptr) return nullptr;
     for (const auto &info : kCodecs) {
-        if (!info.encoder && strcasecmp(info.type, mime_type) == 0) return make_codec(&info);
+        if (!info.encoder && strcasecmp(info.type, mime_type) == 0) return is_here(info) ? make_codec(&info) : nullptr;
     }
     return nullptr;
 }

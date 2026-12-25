@@ -11,6 +11,10 @@
 
 #include "APKRuntime/apkrt.h"
 
+/* VideoToolbox's VP9 decoder for this process, which AVFoundation then uses too: iOS has it from 26.2 on, for a process
+   that asked for it. Once; without an effect where there is none. */
+void minato_video_register_decoders(void);
+
 /* The image drawn into the target, scaled to its size: 0; -EINVAL for a target of another table, more than one
    layer, a format the host does not draw into or a surface Metal cannot wrap; -EIO. A YUV 420 target's copy takes
    `*transfer`, a VTPixelTransferSession made at the first, which the caller keeps and releases. */

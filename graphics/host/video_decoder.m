@@ -1,5 +1,6 @@
 /* graphics/host's video decoders (ADR-0060 e2b3), which minato_graphics_set_providers gives the runtime
-   (apkrt_set_video_decoders, whose contract they keep): one VTDecompressionSession per decoder, H.264 and HEVC.
+   (apkrt_set_video_decoders, whose contract they keep): one VTDecompressionSession per decoder, H.264 and HEVC, and
+   VP9 and AV1 where VideoToolbox decodes them on this device (create refuses them elsewhere).
    - Input: an access unit in Annex B, as MediaCodec takes it. Its parameter sets (H.264's SPS and PPS, HEVC's VPS,
      SPS and PPS), from the codec data or in the stream, are kept by their IDs (video_parameters.c). The format
      description has the active SPS, the one the access unit's first slice names through its PPS, with every PPS that
@@ -10,6 +11,18 @@
      unit delimiters go; the other NAL units are decoded, each with a 4-byte length as VideoToolbox takes them. A
      unit before any parameter set, or one VideoToolbox refuses, decodes to nothing, as garbage does on Android's
      software decoder [inferred].
+   - VP9 and AV1 have no NAL units: a unit (a VP9 frame or superframe, an AV1 temporal unit) goes to VideoToolbox as it
+     is, under a format description with the stream's size, depth, chroma and range, which VP9's key frames and AV1's
+     sequence headers give (video_parameters.c). A key frame of another size or kind starts a new session, after the old
+     one's frames. A unit gives out one picture at most, a VP9 superframe its last, as libvpx does [read].
+   - What VP9 and AV1 cannot decode [verified on Android 15: media-codec-vp9-av1-test]: a VP9 unit VideoToolbox
+     refuses, or one before any key frame, ends the stream in an error, which peek answers (-EIO) after the frames
+     before it, as Android's codec goes to its error state; AV1's frames without their references are missing alone.
+     A stream VideoToolbox makes no session for (a size, a depth or a chroma it does not take) is the same error, so
+     that an app falls back instead of waiting. VideoToolbox refuses VP9 frames that change the size without being key
+     frames (an encoder's own downscaling), a stream that starts with an intra-only frame and, on the devices seen, VP9
+     of an odd width or height. No error: VP9's units up to the next key frame after a flush or after iOS ended the
+     session, whose references went with it; those frames are missing.
    - Output: VideoToolbox's native 4:2:0 ('420v' or '420f', so that it converts nothing) copied into NV12 frames of
      the host's own, in presentation order, as Android's decoders hand them out: decoded frames are held, sorted by
      time, while there are no more of them than the reorder depth of the active SPS, the one the access unit's first
@@ -112,7 +125,11 @@ enum { max_sps_ids = 32, max_pps_ids = 256 };
     int pending_depth;                                   // the active SPS's, for the next unit's session; -1 for none
     int active_sps;                                      // the last slice's, -1 for none
     BOOL parameters_changed;             // a set or the active SPS, since the session's sets were chosen
+    BOOL not_now;                        // the last session was not to be had for a reason that is not the stream's
     NSArray<NSData *> *session_sets;     // the session's format description's
+    struct minato_stream_config config, session_config;  // VP9's and AV1's: the stream's (a size of 0: none yet), and
+                                                         // the session's
+    struct minato_stream_config decoded_config;          // the last one VideoToolbox made a session for
     CMVideoFormatDescriptionRef format;
     VTDecompressionSessionRef session;
     pthread_mutex_t mutex;  // for the fields below, VideoToolbox's threads and the runtime's
@@ -121,6 +138,8 @@ enum { max_sps_ids = 32, max_pps_ids = 256 };
     NSUInteger reorder_depth;                      // the frames held before the earliest is ready
     NSMutableIndexSet *in_flight;                  // the tokens of units in VideoToolbox, not yet called back
     NSUInteger next_token;
+    NSUInteger strict_from;  // VP9: the first token whose references are there; NSUIntegerMax: none until a key frame
+    BOOL refused;            // VP9's and AV1's stream cannot be decoded: an error once the ready frames are out
     MinatoDecodedFrame *peeked;
     NSMutableDictionary<NSNumber *, MinatoDecodedFrame *> *waiting;  // a surface decoder's popped frames, by token
     uint64_t next_frame_token;
@@ -139,6 +158,7 @@ enum { max_sps_ids = 32, max_pps_ids = 256 };
         active_sps = -1;
         in_flight = [NSMutableIndexSet indexSet];
         next_token = 1;
+        strict_from = NSUIntegerMax;
         waiting = [NSMutableDictionary dictionary];
         next_frame_token = 1;
         for (int kind = 0; kind < 3; kind++) sets[kind] = [NSMutableDictionary dictionary];
@@ -207,6 +227,29 @@ static MinatoVideoDecoder *find_decoder(uint64_t handle) {
     return decoder;
 }
 
+/* Whether the stream's units have no NAL units and no parameter sets: VP9's frames and AV1's temporal units. */
+static BOOL is_plain(uint32_t type) {
+    return type == APKRT_VIDEO_DECODER_VP9 || type == APKRT_VIDEO_DECODER_AV1;
+}
+
+void minato_video_register_decoders(void) {
+    if (@available(iOS 26.2, macOS 11.0, *)) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
+        });
+    }
+}
+
+/* Whether VideoToolbox has a decoder for the type here: always for H.264 and HEVC; AV1 from the A17 Pro and the M3 on;
+   VP9 once the process has asked for it (iOS 26.2, macOS 11). */
+static BOOL is_there(uint32_t type) {
+    if (!is_plain(type)) return YES;
+    const CMVideoCodecType codec = type == APKRT_VIDEO_DECODER_VP9 ? kCMVideoCodecType_VP9 : kCMVideoCodecType_AV1;
+    if (type == APKRT_VIDEO_DECODER_VP9) minato_video_register_decoders();
+    return VTIsHardwareDecodeSupported(codec);
+}
+
 /* A NAL unit's type, H.264's or HEVC's. */
 static unsigned nal_type(uint32_t type, const uint8_t *nal) {
     return type == APKRT_VIDEO_DECODER_HEVC ? (nal[0] >> 1) & 0x3fu : nal[0] & 0x1fu;
@@ -244,9 +287,33 @@ static BOOL same_set(NSData *a, NSData *b, BOOL hevc) {
     return (x[0] & mask) == (y[0] & mask) && memcmp(x + 1, y + 1, a.length - 1) == 0;
 }
 
+/* read_units for VP9 and AV1: the configuration a unit brings, and the unit as it is. A record alone (WebM's
+   CodecPrivate, vpcC, av1C), as MediaCodec's codec data, is no unit to decode. */
+static void read_plain(MinatoVideoDecoder *decoder, const uint8_t *bytes, size_t size, NSMutableData *units) {
+    if (size == 0) return;
+    const BOOL vp9 = decoder->type == APKRT_VIDEO_DECODER_VP9;
+    struct minato_stream_config config;
+    if (vp9 ? minato_vp9_config(bytes, size, &config) : minato_av1_config(bytes, size, &config)) {
+        if (memcmp(&config, &decoder->config, sizeof config) != 0) {
+            decoder->config = config, decoder->parameters_changed = YES;
+        }
+        if (vp9) {
+            locked(decoder, ^{
+                decoder->strict_from = decoder->next_token;
+            });
+        }
+    }
+    decoder->pending_depth = 0;  // each unit gives out one frame, in their order
+    if (vp9 ? bytes[0] >> 6 == 2 : (bytes[0] & 0x80) == 0) [units appendBytes:bytes length:size];
+}
+
 /* Takes the stream's parameter sets in by their IDs; appends its other units, each with a 4-byte length, to `units`.
    The first slice's PPS names the active SPS, whose reorder depth the unit's session takes. */
 static void read_units(MinatoVideoDecoder *decoder, const uint8_t *bytes, size_t size, NSMutableData *units) {
+    if (is_plain(decoder->type)) {
+        read_plain(decoder, bytes, size, units);
+        return;
+    }
     __block BOOL sliced = NO;
     each_nal(bytes, size, ^(const uint8_t *nal, size_t length) {
         const unsigned kind = nal_type(decoder->type, nal);
@@ -308,6 +375,17 @@ static void release_held(MinatoVideoDecoder *decoder, NSUInteger keep) {
         [decoder->frames addObject:decoder->held[0]];
         [decoder->held removeObjectAtIndex:0];
     }
+}
+
+/* The stream ends in an error after the frames that are there, with the decoder's mutex held. */
+static void refuse(MinatoVideoDecoder *decoder) {
+    decoder->refused = YES;
+    release_held(decoder, 0);
+}
+
+/* Whether VideoToolbox's answer for a unit says that it cannot decode it, and not that its session is gone. */
+static BOOL is_undecodable(OSStatus status) {
+    return status == kVTVideoDecoderBadDataErr || status == kVTVideoDecoderUnsupportedDataFormatErr;
 }
 
 /* An NV12 frame of the decoder's from a decoded image, or nil. */
@@ -394,7 +472,10 @@ static void decoded(void *context, void *frame_context, OSStatus status, VTDecod
             locked(decoder, ^{
                 if ([decoder->in_flight containsIndex:(NSUInteger)(uintptr_t)frame_context]) {
                     [decoder->in_flight removeIndex:(NSUInteger)(uintptr_t)frame_context];
-                    if (made != nil) {
+                    if (is_undecodable(status) && (NSUInteger)(uintptr_t)frame_context >= decoder->strict_from) {
+                        refuse(decoder);
+                    }
+                    if (made != nil && !decoder->refused) {
                         insert_by_time(decoder->held, made);
                         release_held(decoder, decoder->reorder_depth);
                     }
@@ -424,6 +505,13 @@ static void session_gone(MinatoVideoDecoder *decoder) {
     });
 }
 
+/* The next session has none of the stream's frames: VP9's units fail until a key frame without an error. */
+static void references_gone(MinatoVideoDecoder *decoder) {
+    locked(decoder, ^{
+        decoder->strict_from = NSUIntegerMax;
+    });
+}
+
 /* The parameter sets of the active SPS, the VPS first (HEVC), then the SPS and its PPSs by their IDs; every set the
    stream gave while no slice named one. */
 static NSArray<NSData *> *active_sets(MinatoVideoDecoder *decoder, BOOL hevc) {
@@ -444,13 +532,52 @@ static NSArray<NSData *> *active_sets(MinatoVideoDecoder *decoder, BOOL hevc) {
     return chosen;
 }
 
-/* A session for the active parameter sets, the old one's frames first; NO while they are incomplete or refused. */
+/* The format description of an H.264 or HEVC stream's parameter sets, or NULL. */
+static CMVideoFormatDescriptionRef format_of_sets(NSArray<NSData *> *chosen, BOOL hevc) {
+    CMVideoFormatDescriptionRef format = NULL;
+    // At most 16 + 32 + 256, which the parser's limits on the IDs keep to; more are refused here as well.
+    const uint8_t *sets[16 + 32 + 256];
+    size_t sizes[16 + 32 + 256], count = 0;
+    for (NSData *data in chosen) {
+        if (count == sizeof sets / sizeof *sets) return NULL;
+        sets[count] = data.bytes, sizes[count] = data.length, count++;
+    }
+    const OSStatus status =
+        hevc ? CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, count, sets, sizes, 4, NULL, &format)
+             : CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, count, sets, sizes, 4, &format);
+    return status == noErr ? format : NULL;
+}
+
+/* A VP9 or an AV1 stream's, of its configuration, or NULL. */
+static CMVideoFormatDescriptionRef format_of_config(const struct minato_stream_config *config, BOOL vp9) {
+    if (config->width > APKRT_VIDEO_DECODER_MAX_DIMENSION || config->height > APKRT_VIDEO_DECODER_MAX_DIMENSION) {
+        return NULL;
+    }
+    NSData *record = [NSData dataWithBytes:config->record length:config->record_size];
+    NSDictionary *extensions = @{
+        (__bridge id)kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms:
+            @{(vp9 ? @"vpcC" : @"av1C"): record},
+    };
+    CMVideoFormatDescriptionRef format = NULL;
+    const OSStatus status = CMVideoFormatDescriptionCreate(
+        NULL, vp9 ? kCMVideoCodecType_VP9 : kCMVideoCodecType_AV1, (int32_t)config->width, (int32_t)config->height,
+        (__bridge CFDictionaryRef)extensions, &format);
+    return status == noErr ? format : NULL;
+}
+
+/* A session for the active parameter sets, or VP9's and AV1's configuration, the old one's frames first; NO while they
+   are incomplete or refused. */
 static BOOL ensure_session(MinatoVideoDecoder *decoder) {
     if (decoder->session != NULL && !decoder->parameters_changed) return YES;
-    const BOOL hevc = decoder->type == APKRT_VIDEO_DECODER_HEVC;
-    if (decoder->sets[1].count == 0 || decoder->sets[2].count == 0 || (hevc && decoder->sets[0].count == 0)) return NO;
-    NSArray<NSData *> *chosen = active_sets(decoder, hevc);
-    if (decoder->session != NULL && [chosen isEqualToArray:decoder->session_sets]) {
+    const BOOL hevc = decoder->type == APKRT_VIDEO_DECODER_HEVC, plain = is_plain(decoder->type);
+    if (plain ? decoder->config.record_size == 0
+              : decoder->sets[1].count == 0 || decoder->sets[2].count == 0 || (hevc && decoder->sets[0].count == 0)) {
+        return NO;
+    }
+    NSArray<NSData *> *chosen = plain ? @[] : active_sets(decoder, hevc);
+    if (decoder->session != NULL &&
+        (plain ? memcmp(&decoder->config, &decoder->session_config, sizeof decoder->config) == 0
+               : [chosen isEqualToArray:decoder->session_sets])) {
         decoder->parameters_changed = NO;
         return YES;
     }
@@ -461,21 +588,11 @@ static BOOL ensure_session(MinatoVideoDecoder *decoder) {
     }
     decoder->parameters_changed = NO;
     decoder->session_sets = chosen;
-    CMVideoFormatDescriptionRef format = NULL;
-    OSStatus status;
-    // At most 16 + 32 + 256, which the parser's limits on the IDs keep to; more are refused here as well.
-    const uint8_t *sets[16 + 32 + 256];
-    size_t sizes[16 + 32 + 256], count = 0;
-    for (NSData *data in chosen) {
-        if (count == sizeof sets / sizeof *sets) return NO;
-        sets[count] = data.bytes, sizes[count] = data.length, count++;
-    }
-    if (hevc) {
-        status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, count, sets, sizes, 4, NULL, &format);
-    } else {
-        status = CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, count, sets, sizes, 4, &format);
-    }
-    if (status != noErr) return NO;
+    decoder->session_config = decoder->config;
+    CMVideoFormatDescriptionRef format =
+        plain ? format_of_config(&decoder->config, decoder->type == APKRT_VIDEO_DECODER_VP9)
+              : format_of_sets(chosen, hevc);
+    if (format == NULL) return NO;
     if (decoder->format != NULL) CFRelease(decoder->format);
     decoder->format = format;
     NSDictionary *attributes = @{
@@ -487,12 +604,21 @@ static BOOL ensure_session(MinatoVideoDecoder *decoder) {
     };
     const VTDecompressionOutputCallbackRecord callback = {decoded, (__bridge void *)decoder};
     VTDecompressionSessionRef session = NULL;
-    if (VTDecompressionSessionCreate(NULL, format, NULL, (__bridge CFDictionaryRef)attributes, &callback, &session) !=
-        noErr) {
-        return NO;
-    }
+    const OSStatus status =
+        VTDecompressionSessionCreate(NULL, format, NULL, (__bridge CFDictionaryRef)attributes, &callback, &session);
+    decoder->not_now = status == kVTVideoDecoderNotAvailableNowErr || status == kVTAllocationFailedErr;
+    if (status != noErr) return NO;
     decoder->session = session;
+    decoder->decoded_config = decoder->config;
     return YES;
+}
+
+/* After ensure_session's NO for a unit of VP9 or AV1: whether no later unit of the stream can change it. That is a
+   configuration VideoToolbox never made a session for, and a VP9 stream without a key frame. */
+static BOOL is_hopeless(MinatoVideoDecoder *decoder) {
+    if (!is_plain(decoder->type)) return NO;
+    if (decoder->config.record_size == 0) return decoder->strict_from != NSUIntegerMax;
+    return !decoder->not_now && memcmp(&decoder->config, &decoder->decoded_config, sizeof decoder->config) != 0;
 }
 
 /* Decodes the units of one access unit with its time, under a token of its own. An exception of the decode call goes
@@ -522,8 +648,12 @@ static void decode(MinatoVideoDecoder *decoder, NSData *units, int64_t time_us) 
             CFRelease(block);
             @throw;
         }
-        const VTDecodeFrameFlags flags =
+        VTDecodeFrameFlags flags =
             kVTDecodeFrame_EnableAsynchronousDecompression | kVTDecodeFrame_EnableTemporalProcessing;
+        // VideoToolbox gives a VP9 frame out that the stream does not show, where it comes as a unit of its own.
+        if (decoder->type == APKRT_VIDEO_DECODER_VP9 && minato_vp9_hidden(units.bytes, units.length)) {
+            flags |= kVTDecodeFrame_DoNotOutputFrame;
+        }
         OSStatus status = noErr;
         @try {
             status = decode_function(decoder->session, sample, flags, (void *)(uintptr_t)token, NULL);
@@ -534,6 +664,7 @@ static void decode(MinatoVideoDecoder *decoder, NSData *units, int64_t time_us) 
             if (status != noErr) {  // no call back comes for it, or one came already: the token ends once
                 locked(decoder, ^{
                     [decoder->in_flight removeIndex:token];
+                    if (is_undecodable(status) && token >= decoder->strict_from) refuse(decoder);
                 });
             }
             CFRelease(sample);
@@ -543,6 +674,7 @@ static void decode(MinatoVideoDecoder *decoder, NSData *units, int64_t time_us) 
             end_session(decoder);  // iOS ended it in the background, or its decoder broke: the next unit makes one
             session_gone(decoder);
             decoder->parameters_changed = YES;
+            references_gone(decoder);
         }
         return;
     }
@@ -551,7 +683,9 @@ static void decode(MinatoVideoDecoder *decoder, NSData *units, int64_t time_us) 
 
 static int create(void *context, const struct apkrt_video_decoder_description *description, uint64_t *handle) {
     (void)context;
-    if (description->type != APKRT_VIDEO_DECODER_AVC && description->type != APKRT_VIDEO_DECODER_HEVC) {
+    if ((description->type != APKRT_VIDEO_DECODER_AVC && description->type != APKRT_VIDEO_DECODER_HEVC &&
+         !is_plain(description->type)) ||
+        !is_there(description->type)) {
         return -linux_einval;
     }
     @try {
@@ -560,6 +694,7 @@ static int create(void *context, const struct apkrt_video_decoder_description *d
             if (decoder == nil) return -linux_enomem;
             decoder->type = description->type;
             decoder->surface = (description->flags & APKRT_VIDEO_DECODER_SURFACE) != 0;
+            if (decoder->type == APKRT_VIDEO_DECODER_VP9) decoder->strict_from = 0;
             if (description->codec_data != NULL && description->codec_data_size > 0) {
                 NSMutableData *ignored = [NSMutableData data];
                 read_units(decoder, description->codec_data, description->codec_data_size, ignored);
@@ -587,12 +722,14 @@ static int queue(void *context, uint64_t handle, const void *data, size_t size, 
         @autoreleasepool {
             MinatoVideoDecoder *decoder = find_decoder(handle);
             if (decoder == nil) return -linux_einval;
-            __block BOOL full = NO;
+            __block BOOL full = NO, refused = NO;
             locked(decoder, ^{
+                refused = decoder->refused;
                 full = decoder->frames.count >= max_frames ||
                        (size > 0 && decoder->in_flight.count >= max_frames + decoder->reorder_depth);
             });
             if (full) return -linux_eagain;
+            if (refused) return 0;  // peek answers the error, after the frames that are ready
             if (size > 0) {
                 NSMutableData *units = [NSMutableData data];
                 read_units(decoder, data, size, units);
@@ -605,6 +742,10 @@ static int queue(void *context, uint64_t handle, const void *data, size_t size, 
                         });
                     }
                     decode(decoder, units, time_us);
+                } else if (units.length > 0 && is_hopeless(decoder)) {
+                    locked(decoder, ^{
+                        refuse(decoder);
+                    });
                 }
             }
             if ((flags & APKRT_VIDEO_DECODER_END_OF_STREAM) != 0) {
@@ -617,7 +758,7 @@ static int queue(void *context, uint64_t handle, const void *data, size_t size, 
                     (struct apkrt_video_frame){.time_us = time_us, .flags = APKRT_VIDEO_DECODER_END_OF_STREAM};
                 locked(decoder, ^{
                     release_held(decoder, 0);  // every frame has come: the session waited for them
-                    [decoder->frames addObject:end];
+                    if (!decoder->refused) [decoder->frames addObject:end];
                 });
             }
             return 0;
@@ -644,6 +785,8 @@ static int peek(void *context, uint64_t handle, struct apkrt_video_frame *frame)
                     *frame = first->frame;
                     frame->data = first->bytes.bytes;
                     result = 0;
+                } else if (decoder->frames.count == 0 && decoder->refused) {
+                    result = -linux_eio;
                 }
             });
             return result;
@@ -689,6 +832,7 @@ static void drop_all(MinatoVideoDecoder *decoder) {
             [decoder->in_flight removeAllIndexes];
             [decoder->waiting removeAllObjects];
             decoder->peeked = nil;
+            decoder->refused = NO;
         });
     }
 }
@@ -701,6 +845,7 @@ static int flush(void *context, uint64_t handle) {
             if (decoder == nil) return -linux_einval;
             drop_all(decoder);
             decoder->parameters_changed = YES;  // a new session at the next unit, with the sets the stream had
+            references_gone(decoder);
             return 0;
         }
     } @catch (id thrown) {

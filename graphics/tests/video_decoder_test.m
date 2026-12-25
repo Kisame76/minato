@@ -70,9 +70,9 @@ static struct stream load(NSString *assets, NSString *name) {
 
 /* Android's frame lines of one part of the log ("baseline", "main", "baseline reader", ...):
    "pts <t> ... Y <y> U <u> V <v>". */
-static NSArray<NSString *> *expected_frames(NSString *log, NSString *part) {
+static NSArray<NSString *> *frames_of(NSString *log, NSString *app, NSString *part) {
     NSMutableArray<NSString *> *frames = [NSMutableArray array];
-    NSString *prefix = [NSString stringWithFormat:@"I/media-codec-test: %@: pts ", part];
+    NSString *prefix = [NSString stringWithFormat:@"I/%@: %@: pts ", app, part];
     for (NSString *line in [log componentsSeparatedByString:@"\n"]) {
         if (![line hasPrefix:prefix]) continue;
         NSArray<NSString *> *words = [[line substringFromIndex:prefix.length] componentsSeparatedByString:@" "];
@@ -85,6 +85,10 @@ static NSArray<NSString *> *expected_frames(NSString *log, NSString *part) {
                                                      words[y + 1], words[y + 3], words[y + 5]]];
     }
     return frames;
+}
+
+static NSArray<NSString *> *expected_frames(NSString *log, NSString *part) {
+    return frames_of(log, @"media-codec-test", part);
 }
 
 /* A frame's line as expected_frames has Android's: its time and the CRC32 of each plane inside the crop. */
@@ -496,6 +500,129 @@ static void aStreamThatChangesItsSizeKeepsEveryFrame(NSString *sizes) {
         }
         compare(kinds[kind].test, together,
                 [[small_alone arrayByAddingObjectsFromArray:large_alone] arrayByAddingObjectsFromArray:small_alone]);
+    }
+}
+
+/* VP9 and AV1, where this Mac decodes them: each stream's frames are Android's, also VP9's whose never shown frames are
+   units of their own; the larger stream after the smaller one in one decoder; and nothing after a record alone. */
+static void vp9AndAv1DecodeAsAndroidDecodesThem(NSString *assets, NSString *log) {
+    const struct {
+        const char *name;
+        uint32_t type;
+        __unsafe_unretained NSString *bytes, *index;
+        uint8_t record[4];
+    } kinds[] = {{"VP9", APKRT_VIDEO_DECODER_VP9, @".vp9", @".idx9", {1, 1, 0, 2}},
+                 {"AV1", APKRT_VIDEO_DECODER_AV1, @".av1", @".idx1", {0x81, 0, 0x0c, 0}}};
+    for (size_t kind = 0; kind < sizeof kinds / sizeof *kinds; kind++) {
+        const uint64_t there = make(kinds[kind].type);
+        if (there == 0) {
+            printf("graphics.video_decoder: skipped: no %s decoder on this Mac\n", kinds[kind].name);
+            continue;
+        }
+        table->destroy(table->context, there);
+        for (NSString *name in @[ @"small", @"large", @"hidden" ]) {
+            if (kind == 1 && [name isEqualToString:@"hidden"]) continue;
+            NSString *test = [NSString stringWithFormat:@"%s %@", kinds[kind].name, name];
+            const uint64_t handle = make(kinds[kind].type);
+            const struct stream stream = load_as(assets, name, kinds[kind].bytes, kinds[kind].index);
+            if (table->queue(table->context, handle, kinds[kind].record, 4, 0, 0) != 0) {
+                fail(test.UTF8String, @"record");
+            }
+            BOOL ended = NO;
+            NSArray<NSString *> *lines = decode_units(handle, stream, 0, stream.units.count, YES, &ended);
+            if (!ended) fail(test.UTF8String, @"no end of the stream");
+            compare(test.UTF8String, lines, frames_of(log, @"media-codec-vp9-av1-test", test));
+            table->destroy(table->context, handle);
+        }
+        const struct stream both[] = {load_as(assets, @"small", kinds[kind].bytes, kinds[kind].index),
+                                      load_as(assets, @"large", kinds[kind].bytes, kinds[kind].index)};
+        NSArray<NSString *> *small = decode_in_one(kinds[kind].type, both, 1);
+        NSArray<NSString *> *large = decode_in_one(kinds[kind].type, both + 1, 1);
+        if (small.count != 12 || large.count != 12) fail(kinds[kind].name, @"not 12 frames each");
+        compare(kinds[kind].name, decode_in_one(kinds[kind].type, both, 2),
+                [small arrayByAddingObjectsFromArray:large]);
+    }
+}
+
+/* The units from `first` on, `cut` of them by half, and the end of the stream: its frames, and " end", or the errno
+   that peek answers after them. */
+static NSString *outcome(uint64_t handle, struct stream stream, NSUInteger first, NSUInteger cut) {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    const uint8_t *bytes = stream.bytes.bytes;
+    int answered = -linux_eagain;
+    for (NSUInteger index = first, tries = 0; tries < 5000; tries++) {
+        if (index <= stream.units.count) {
+            NSArray<NSNumber *> *unit = index < stream.units.count ? stream.units[index] : nil;
+            const size_t size = (size_t)unit[1].longLongValue / (index == cut ? 2 : 1);
+            const int queued = table->queue(table->context, handle, unit != nil ? bytes + unit[0].longLongValue : NULL,
+                                            size, unit[2].longLongValue,
+                                            unit != nil ? 0 : APKRT_VIDEO_DECODER_END_OF_STREAM);
+            if (queued == 0) index++;
+            else if (queued != -linux_eagain) return [NSString stringWithFormat:@"queue %d", queued];
+        }
+        struct apkrt_video_frame frame = {0};
+        while ((answered = table->peek(table->context, handle, &frame)) == 0) {
+            if (frame.size == 0) return [NSString stringWithFormat:@"%lu end", (unsigned long)lines.count];
+            [lines addObject:frame_line(&frame)];
+            table->pop(table->context, handle);
+        }
+        if (answered != -linux_eagain) break;
+        usleep(1000);
+    }
+    return [NSString stringWithFormat:@"%lu %d", (unsigned long)lines.count, answered];
+}
+
+/* What Android's decoders answer for a stream they cannot decode (media-codec-vp9-av1-test): VP9's ends in an error
+   after the frames before it, AV1's frames are missing. A flush is no error: VP9's frames until the next key frame are
+   missing. A stream VideoToolbox makes no session for is an error, never a wait without an end. */
+static void aBrokenStreamEndsAsAndroids(NSString *assets) {
+    const char *test = "a broken stream ends as Android's";
+    const NSUInteger none = NSUIntegerMax;
+    const struct {
+        const char *what;
+        uint32_t type;
+        NSUInteger first, cut;
+        __unsafe_unretained NSString *want;
+    } cases[] = {{"VP9 whole", APKRT_VIDEO_DECODER_VP9, 0, none, @"12 end"},
+                 {"VP9 cut key frame", APKRT_VIDEO_DECODER_VP9, 0, 0, @"0 -5"},
+                 {"VP9 no key frame", APKRT_VIDEO_DECODER_VP9, 3, none, @"0 -5"},
+                 {"VP9 cut frame", APKRT_VIDEO_DECODER_VP9, 0, 4, @"4 -5"},
+                 {"AV1 cut key frame", APKRT_VIDEO_DECODER_AV1, 0, 0, @"0 end"},
+                 {"AV1 no key frame", APKRT_VIDEO_DECODER_AV1, 3, none, @"0 end"}};
+    for (size_t index = 0; index < sizeof cases / sizeof *cases; index++) {
+        const BOOL vp9 = cases[index].type == APKRT_VIDEO_DECODER_VP9;
+        const uint64_t handle = make(cases[index].type);
+        if (handle == 0) continue;  // said by the test of the whole streams
+        const struct stream small = load_as(assets, @"small", vp9 ? @".vp9" : @".av1", vp9 ? @".idx9" : @".idx1");
+        NSString *got = outcome(handle, small, cases[index].first, cases[index].cut);
+        if (![got isEqualToString:cases[index].want]) {
+            fail(test, [NSString stringWithFormat:@"%s: %@, not %@", cases[index].what, got, cases[index].want]);
+        }
+        // After a flush the same decoder goes on, without an error where the stream does so between key frames.
+        table->flush(table->context, handle);
+        got = outcome(handle, small, cases[index].first, none);
+        NSString *want = cases[index].first == 0 ? @"12 end" : @"0 end";
+        if (![got isEqualToString:want]) {
+            fail(test, [NSString stringWithFormat:@"%s, flushed: %@, not %@", cases[index].what, got, want]);
+        }
+        table->destroy(table->context, handle);
+    }
+    // A VP9 key frame whose header names another width than its picture has, and AV1's High profile (4:4:4), by a
+    // changed header, for which VideoToolbox makes no session: an error after the frames it still gives.
+    for (int av1 = 0; av1 < 2; av1++) {
+        const uint64_t handle = make(av1 ? APKRT_VIDEO_DECODER_AV1 : APKRT_VIDEO_DECODER_VP9);
+        if (handle == 0) continue;
+        struct stream small = load_as(assets, @"small", av1 ? @".av1" : @".vp9", av1 ? @".idx1" : @".idx9");
+        NSMutableData *changed = [small.bytes mutableCopy];
+        uint8_t *bytes = changed.mutableBytes;
+        if (av1) bytes[4] |= 0x20;      // seq_profile 1
+        else bytes[5] = 0x14, bytes[6] = 0x00;  // frame_width_minus_1 from 0x13f to 0x140
+        small.bytes = changed;
+        NSString *got = outcome(handle, small, 0, none);
+        if (![got hasSuffix:@" -5"]) {
+            fail(test, [NSString stringWithFormat:@"%s: %@", av1 ? "AV1 4:4:4" : "VP9 of another width", got]);
+        }
+        table->destroy(table->context, handle);
     }
 }
 
@@ -1254,9 +1381,10 @@ static void aDestroyWithFramesAndInputHeldFreesThem(NSString *assets) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 4) {
+        if (argc != 6) {
             fprintf(stderr, "Usage: graphics-video-decoder-test <assets directory> <media-codec-test.logcat> "
-                            "<media-codec-adaptive-test's assets>\n");
+                            "<media-codec-adaptive-test's assets> <media-codec-vp9-av1-test's assets> "
+                            "<media-codec-vp9-av1-test.logcat>\n");
             return 2;
         }
         table = minato_graphics_video_decoders();
@@ -1282,7 +1410,10 @@ int main(int argc, char **argv) {
         aTurnedFrameIsTheFrameTurned(assets);
 #endif
         aStreamThatChangesItsSizeKeepsEveryFrame(@(argv[3]));
-        int cases = 13;
+        vp9AndAv1DecodeAsAndroidDecodesThem(
+            @(argv[4]), [NSString stringWithContentsOfFile:@(argv[5]) encoding:NSUTF8StringEncoding error:NULL]);
+        aBrokenStreamEndsAsAndroids(@(argv[4]));
+        int cases = 15;
 #ifdef MINATO_VIDEO_DECODER_TESTING
         lostUnitsAndAnEndedSessionLeaveTheDecoderWorking(assets, log);
         unitsVideoToolboxHoldsAndTheEndAreTaken(assets, log);

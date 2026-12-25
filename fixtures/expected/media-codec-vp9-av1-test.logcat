@@ -1,0 +1,123 @@
+I/media-codec-vp9-av1-test: VP9 file: 320x180, 400 ms
+I/media-codec-vp9-av1-test: a decoder of video/x-vnd.on2.vp9, adaptive playback: true, the main profile: true, 640x360: true
+I/media-codec-vp9-av1-test: VP9 small: pts 0, 320x180, Y 8bbf7fd3 U 158439e5 V eb766efb
+I/media-codec-vp9-av1-test: VP9 small: pts 33333, 320x180, Y 7da0cc77 U ba1e6e28 V 14dfcfd0
+I/media-codec-vp9-av1-test: VP9 small: pts 66666, 320x180, Y 8cb118f U 244d51da V e3aca37a
+I/media-codec-vp9-av1-test: VP9 small: pts 100000, 320x180, Y 2108f614 U f41485f9 V 6e7daf56
+I/media-codec-vp9-av1-test: VP9 small: pts 133333, 320x180, Y cb6032f6 U 34da1daf V 2e45ed23
+I/media-codec-vp9-av1-test: VP9 small: pts 166666, 320x180, Y 3e7db59a U 8e7eb1ab V cd8741b8
+I/media-codec-vp9-av1-test: VP9 small: pts 200000, 320x180, Y 7744d9cc U eaac7e5b V c64eff0d
+I/media-codec-vp9-av1-test: VP9 small: pts 233333, 320x180, Y 1c7facfd U 18993bc3 V d04036d7
+I/media-codec-vp9-av1-test: VP9 small: pts 266666, 320x180, Y 78f28494 U ecec0adf V 22580386
+I/media-codec-vp9-av1-test: VP9 small: pts 300000, 320x180, Y e563baf2 U dfda8298 V cb0d0d11
+I/media-codec-vp9-av1-test: VP9 small: pts 333333, 320x180, Y 8442ce28 U 72601072 V d4db8493
+I/media-codec-vp9-av1-test: VP9 small: pts 366666, 320x180, Y 9cf50dba U 1d372e3f V 7f4b479e
+I/media-codec-vp9-av1-test: VP9 small: 12 frames
+I/media-codec-vp9-av1-test: VP9 large: pts 0, 640x360, Y 4a5eca7a U a7c2501d V 61628ba8
+I/media-codec-vp9-av1-test: VP9 large: pts 33333, 640x360, Y e21f2f28 U 1ebad6a V f112988d
+I/media-codec-vp9-av1-test: VP9 large: pts 66666, 640x360, Y fe6fea68 U d19eb216 V 966ade23
+I/media-codec-vp9-av1-test: VP9 large: pts 100000, 640x360, Y 2bff6a8e U 47f53216 V b2a4693
+I/media-codec-vp9-av1-test: VP9 large: pts 133333, 640x360, Y e99ab6c3 U 8c1bda63 V 341c32ab
+I/media-codec-vp9-av1-test: VP9 large: pts 166666, 640x360, Y c46ec747 U 7d367ee4 V 843c80b8
+I/media-codec-vp9-av1-test: VP9 large: pts 200000, 640x360, Y fc0036a1 U 73be36d4 V 4c1e16e4
+I/media-codec-vp9-av1-test: VP9 large: pts 233333, 640x360, Y b84303b3 U e493c271 V 5d293a52
+I/media-codec-vp9-av1-test: VP9 large: pts 266666, 640x360, Y 74aa6c09 U 8466e56 V cce94ba0
+I/media-codec-vp9-av1-test: VP9 large: pts 300000, 640x360, Y dc46481 U 6f1525a1 V dd64324
+I/media-codec-vp9-av1-test: VP9 large: pts 333333, 640x360, Y 453eeb05 U 3f58a92c V 7eeba8a5
+I/media-codec-vp9-av1-test: VP9 large: pts 366666, 640x360, Y 45cbb4f3 U 50ad5b9b V 15cdfdf8
+I/media-codec-vp9-av1-test: VP9 large: 12 frames
+I/media-codec-vp9-av1-test: VP9 hidden: pts 0, 160x96, Y 80f49969 U fea1f33c V 5a2941a6
+I/media-codec-vp9-av1-test: VP9 hidden: pts 33333, 160x96, Y 91bf9bf7 U 153115e8 V 938cc74c
+I/media-codec-vp9-av1-test: VP9 hidden: pts 66666, 160x96, Y 2d91b19b U a83b968d V 2af503d2
+I/media-codec-vp9-av1-test: VP9 hidden: pts 100000, 160x96, Y 1683653f U b17d4e4c V 843daa1e
+I/media-codec-vp9-av1-test: VP9 hidden: pts 133333, 160x96, Y 294a1f82 U 17b42341 V 9d4017fc
+I/media-codec-vp9-av1-test: VP9 hidden: pts 166666, 160x96, Y 2af122d7 U 7bd6190b V fb4a8e90
+I/media-codec-vp9-av1-test: VP9 hidden: pts 200000, 160x96, Y d1cbc758 U 631e61c0 V e57aa76f
+I/media-codec-vp9-av1-test: VP9 hidden: pts 233333, 160x96, Y b12d6e47 U 272e57f5 V d98588e7
+I/media-codec-vp9-av1-test: VP9 hidden: pts 266666, 160x96, Y a2e98b81 U 7f385525 V fca56800
+I/media-codec-vp9-av1-test: VP9 hidden: pts 300000, 160x96, Y 4230531c U 4f171012 V a0a928f3
+I/media-codec-vp9-av1-test: VP9 hidden: pts 333333, 160x96, Y 6bb269cd U 57fbdd38 V 646687f6
+I/media-codec-vp9-av1-test: VP9 hidden: pts 366666, 160x96, Y 1d7fa564 U bbcc320d V 68927b70
+I/media-codec-vp9-av1-test: VP9 hidden: pts 400000, 160x96, Y a699bda2 U bbf5d6b6 V f5369ad9
+I/media-codec-vp9-av1-test: VP9 hidden: pts 433333, 160x96, Y a6d26f75 U 63a1379f V 1d073404
+I/media-codec-vp9-av1-test: VP9 hidden: pts 466666, 160x96, Y 5fcd1f94 U f9be1c57 V 68e57321
+I/media-codec-vp9-av1-test: VP9 hidden: pts 500000, 160x96, Y 101b7d46 U e40beb60 V 7054f248
+I/media-codec-vp9-av1-test: VP9 hidden: pts 533333, 160x96, Y f2c4c630 U 8464bfa6 V 1ec451c5
+I/media-codec-vp9-av1-test: VP9 hidden: pts 566666, 160x96, Y ba0825a7 U ab58d1bd V f2df5e3b
+I/media-codec-vp9-av1-test: VP9 hidden: pts 600000, 160x96, Y e65840fb U a443ba8c V a08c8612
+I/media-codec-vp9-av1-test: VP9 hidden: pts 633333, 160x96, Y 501880ca U f73cd06d V f40e2738
+I/media-codec-vp9-av1-test: VP9 hidden: pts 666666, 160x96, Y ddabffd1 U 2c5e48f4 V 35508445
+I/media-codec-vp9-av1-test: VP9 hidden: pts 700000, 160x96, Y e1a4205c U b32d5701 V 9b61a3f4
+I/media-codec-vp9-av1-test: VP9 hidden: pts 733333, 160x96, Y 90f78f96 U 786c2c5a V 2e0d5fb9
+I/media-codec-vp9-av1-test: VP9 hidden: pts 766666, 160x96, Y f7cc76e U 34c1237a V deb8423b
+I/media-codec-vp9-av1-test: VP9 hidden: pts 800000, 160x96, Y 77c2909a U 21ce0399 V f72fc636
+I/media-codec-vp9-av1-test: VP9 hidden: pts 833333, 160x96, Y 603a8c9a U 771b736d V b71a2b67
+I/media-codec-vp9-av1-test: VP9 hidden: pts 866666, 160x96, Y 52b76b84 U a51b8888 V e50594
+I/media-codec-vp9-av1-test: VP9 hidden: pts 900000, 160x96, Y 30b63ca4 U b4234610 V 474a8972
+I/media-codec-vp9-av1-test: VP9 hidden: pts 933333, 160x96, Y 9c4e1511 U 92cee1fb V f764f638
+I/media-codec-vp9-av1-test: VP9 hidden: pts 966666, 160x96, Y 8322f4 U db49d896 V b933daa6
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1000000, 160x96, Y 8dd44b75 U a837c47c V 8eb19083
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1033333, 160x96, Y 2ac7bddf U bfc5209 V 3d360d5a
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1066666, 160x96, Y c22cef52 U a45d3829 V 9e65e9a7
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1100000, 160x96, Y 14fdc04c U 95c6db50 V 31dbda00
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1133333, 160x96, Y b18dbed7 U e568063e V 4118aa04
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1166666, 160x96, Y 91e96b2c U e1c982cf V dcb51445
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1200000, 160x96, Y 5ca806d9 U 409bab2a V 6e4a7700
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1233333, 160x96, Y 4e7e9d42 U 777d12af V 61e7409c
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1266666, 160x96, Y 6bf646ae U ca3dfa9 V 1bbadb16
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1300000, 160x96, Y c57b74c0 U 497c50c8 V 1ec7115e
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1333333, 160x96, Y c35dd621 U 9b44e9e2 V 9d5ef3ec
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1366666, 160x96, Y 269303b9 U 1739579c V b96c8e5f
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1400000, 160x96, Y 62349d20 U df4ecd2b V b29cd53a
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1433333, 160x96, Y 805cfd31 U e14b1a2f V b2d392ab
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1466666, 160x96, Y b4c2e5dd U 1d5463a V c48c8498
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1500000, 160x96, Y 871c74f U 7d8a15b8 V 9817a747
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1533333, 160x96, Y 6cbdb8fe U c054c2fa V 8b20231d
+I/media-codec-vp9-av1-test: VP9 hidden: pts 1566666, 160x96, Y c9616b85 U c1f528e4 V 3bce61bd
+I/media-codec-vp9-av1-test: VP9 hidden: 48 frames
+I/media-codec-vp9-av1-test: VP9 sizes: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples 48864c77
+I/media-codec-vp9-av1-test: VP9 flush: format 320x180, 3 frames 320x180, flush, format 640x360, 12 frames 640x360, end; samples 12e36897
+I/media-codec-vp9-av1-test: VP9 csd-0: format 320x180, 12 frames 320x180, end; samples 776e0994
+I/media-codec-vp9-av1-test: VP9 codec config: format 320x180, 12 frames 320x180, end; samples 776e0994
+I/media-codec-vp9-av1-test: VP9 reader: 12 frames 320x180, 12 frames 640x360, end; samples 6d1ed504
+I/media-codec-vp9-av1-test: VP9 no key frame: IllegalStateException, then IllegalStateException; samples 0
+I/media-codec-vp9-av1-test: VP9 no key frame, after a reset: format 320x180, 12 frames 320x180, end; samples 776e0994
+I/media-codec-vp9-av1-test: VP9 cut key frame: IllegalStateException, then IllegalStateException; samples 0
+I/media-codec-vp9-av1-test: VP9 cut key frame, after a reset: format 320x180, 12 frames 320x180, end; samples 776e0994
+I/media-codec-vp9-av1-test: VP9 cut frame: format 320x180, 4 frames 320x180, IllegalStateException, then IllegalStateException; samples 71e777fd
+I/media-codec-vp9-av1-test: VP9 cut frame, after a reset: format 320x180, 12 frames 320x180, end; samples 776e0994
+I/media-codec-vp9-av1-test: a decoder of video/av01, adaptive playback: true, the main profile: true, 640x360: true
+I/media-codec-vp9-av1-test: AV1 small: pts 0, 320x180, Y d98b743f U 83cf33bd V fb331510
+I/media-codec-vp9-av1-test: AV1 small: pts 33333, 320x180, Y 4209d059 U b31a179e V 777ac156
+I/media-codec-vp9-av1-test: AV1 small: pts 66666, 320x180, Y a3b4eecf U e6afbbb7 V 466a7ca0
+I/media-codec-vp9-av1-test: AV1 small: pts 100000, 320x180, Y 5e83b066 U d3192481 V e2048592
+I/media-codec-vp9-av1-test: AV1 small: pts 133333, 320x180, Y 8f046e7b U adf2e605 V fe6bc50a
+I/media-codec-vp9-av1-test: AV1 small: pts 166666, 320x180, Y 58fee2aa U cf9e80e7 V 53c1cfd6
+I/media-codec-vp9-av1-test: AV1 small: pts 200000, 320x180, Y 9cf7b68b U 6118b5ed V 7613efca
+I/media-codec-vp9-av1-test: AV1 small: pts 233333, 320x180, Y 937b6e37 U f085e006 V 7a830bcf
+I/media-codec-vp9-av1-test: AV1 small: pts 266666, 320x180, Y 9c2011a1 U c4f15c81 V b691f710
+I/media-codec-vp9-av1-test: AV1 small: pts 300000, 320x180, Y 1c1725fb U a0f9d102 V e53e1d7d
+I/media-codec-vp9-av1-test: AV1 small: pts 333333, 320x180, Y cd0abaa1 U 456b75cd V 3155619b
+I/media-codec-vp9-av1-test: AV1 small: pts 366666, 320x180, Y cc848db2 U ba7cd5fb V ad82c8bb
+I/media-codec-vp9-av1-test: AV1 small: 12 frames
+I/media-codec-vp9-av1-test: AV1 large: pts 0, 640x360, Y 38a809d U 950ef758 V 2b3929eb
+I/media-codec-vp9-av1-test: AV1 large: pts 33333, 640x360, Y a5a2646e U b2f7e147 V f248fb1f
+I/media-codec-vp9-av1-test: AV1 large: pts 66666, 640x360, Y deb8db64 U 9851d8a1 V 96b56a52
+I/media-codec-vp9-av1-test: AV1 large: pts 100000, 640x360, Y f014878d U 7b9406b9 V 93b4209c
+I/media-codec-vp9-av1-test: AV1 large: pts 133333, 640x360, Y d2dc8d04 U d097dd0f V 87234263
+I/media-codec-vp9-av1-test: AV1 large: pts 166666, 640x360, Y 30853522 U d87cb6b9 V 45ee567
+I/media-codec-vp9-av1-test: AV1 large: pts 200000, 640x360, Y a0af1a6b U 5584aafd V fca2d4ae
+I/media-codec-vp9-av1-test: AV1 large: pts 233333, 640x360, Y 4139f596 U c9cf6ca4 V 115f2402
+I/media-codec-vp9-av1-test: AV1 large: pts 266666, 640x360, Y c64d93b0 U 11795ebb V 230c27a9
+I/media-codec-vp9-av1-test: AV1 large: pts 300000, 640x360, Y 19bc8775 U 454070ef V ebf831a1
+I/media-codec-vp9-av1-test: AV1 large: pts 333333, 640x360, Y 6acaa138 U 6c3f0be6 V 85037121
+I/media-codec-vp9-av1-test: AV1 large: pts 366666, 640x360, Y 81a91b12 U 17e9cf97 V fc77563c
+I/media-codec-vp9-av1-test: AV1 large: 12 frames
+I/media-codec-vp9-av1-test: AV1 sizes: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples 70139119
+I/media-codec-vp9-av1-test: AV1 flush: format 320x180, 3 frames 320x180, flush, format 640x360, 12 frames 640x360, end; samples 8e0bc6ff
+I/media-codec-vp9-av1-test: AV1 csd-0: format 320x180, 12 frames 320x180, end; samples c0b4a17d
+I/media-codec-vp9-av1-test: AV1 codec config: format 320x180, 12 frames 320x180, end; samples c0b4a17d
+I/media-codec-vp9-av1-test: AV1 reader: 12 frames 320x180, 12 frames 640x360, end; samples c8406100
+I/media-codec-vp9-av1-test: AV1 no key frame: format 320x180, end, goes on; samples 0
+I/media-codec-vp9-av1-test: AV1 no key frame, after a reset: format 320x180, 12 frames 320x180, end; samples c0b4a17d
+I/media-codec-vp9-av1-test: done

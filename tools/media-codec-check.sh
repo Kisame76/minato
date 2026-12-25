@@ -7,7 +7,8 @@
 # across a flush, each frame by its time, flags and its samples' CRC32s, the refusals, and the NDK's AMediaCodec
 # through the app's JNI library; ADR-0060 e2c: frames rendered into ImageReader's, AImageReader's and a
 # SurfaceTexture's surfaces. The decoder runs on graphics/host's VideoToolbox through graphics-run. Then
-# media-codec-adaptive-test the same way: H.264 and HEVC streams that change their size in one decoder.
+# media-codec-adaptive-test the same way: H.264 and HEVC streams that change their size in one decoder; and
+# media-codec-vp9-av1-test: VP9 and AV1, on a Mac whose VideoToolbox has both (AV1 from the M3 on).
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh, tools/build-framework-res.sh and
 # tools/build-angle.sh first.
 # Usage: tools/media-codec-check.sh
@@ -26,7 +27,8 @@ cmake --build "$NATIVE" --target apk-run apk-convert graphics-run >/dev/null
 tools/build-framework-native.sh >/dev/null
 tools/build-framework.sh >/dev/null
 for app in media-codec-test:mediacodec.MediaCodecApplication \
-  media-codec-adaptive-test:mediacodecadaptive.AdaptiveApplication; do
+  media-codec-adaptive-test:mediacodecadaptive.AdaptiveApplication \
+  media-codec-vp9-av1-test:mediacodecvp9av1.Vp9Av1Application; do
   class="io.github.kisame76.minato.test.${app#*:}"
   app="${app%%:*}"
   tools/build-java-test-app.sh "$app" >/dev/null

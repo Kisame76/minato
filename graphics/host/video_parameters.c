@@ -310,3 +310,220 @@ int minato_hevc_pps_sps_id(const uint8_t *nal, size_t size) {
     const uint32_t id = ue_max(&bits, 15);
     return bits.failed ? -1 : (int)id;
 }
+
+/* `size` bytes as they are, without emulation prevention, at most the reader's; 0 for none. */
+static int load_plain(struct bits *bits, const uint8_t *bytes, size_t size) {
+    if (bytes == NULL || size == 0) return 0;
+    bits->size = size < max_sps ? size : max_sps, bits->at = 0, bits->failed = 0;
+    memcpy(bits->bytes, bytes, bits->size);
+    return 1;
+}
+
+/* An uncompressed header's first fields (VP9's 6.2): 1 with the profile and, unless the frame is an earlier one shown
+   again, `key` and `shown`; 0 for bytes that begin no frame. */
+static int vp9_frame(struct bits *bits, const uint8_t *frame, size_t size, uint32_t *profile, int *key, int *shown) {
+    if (!load_plain(bits, frame, size < slice_header ? size : slice_header) || u(bits, 2) != 2) return 0;
+    *profile = u(bits, 1);
+    *profile |= u(bits, 1) << 1;
+    if (*profile == 3 && u(bits, 1) != 0) return 0;  // reserved_zero
+    const int again = u(bits, 1) != 0;               // show_existing_frame
+    *key = !again && u(bits, 1) == 0;
+    *shown = again || u(bits, 1) != 0;
+    return !bits->failed;
+}
+
+/* The frames of a VP9 unit: a superframe's, whose index (Annex B) is its marker, each frame's size and the marker
+   again, or the unit alone. Their count with their lengths, some of which may be 0; 0 for an index whose sizes lie. */
+static size_t vp9_frames(const uint8_t *unit, size_t size, size_t lengths[8]) {
+    if (unit == NULL || size == 0) return 0;
+    const uint8_t marker = unit[size - 1];
+    const size_t frames = (marker & 7u) + 1, bytes = (marker >> 3 & 3u) + 1, index = 2 + frames * bytes;
+    lengths[0] = size;
+    if ((marker & 0xe0) != 0xc0 || size < index || unit[size - index] != marker) return 1;
+    size_t left = size - index;
+    const uint8_t *sizes = unit + left + 1;
+    for (size_t frame = 0; frame < frames; frame++) {
+        size_t length = 0;
+        for (size_t byte = 0; byte < bytes; byte++) length |= (size_t)sizes[frame * bytes + byte] << (8 * byte);
+        if (length > left) return 0;
+        lengths[frame] = length, left -= length;
+    }
+    return frames;
+}
+
+/* A key frame's configuration; 0 for another frame, and for one it cannot read or vpcC cannot describe. */
+static int vp9_key_config(const uint8_t *frame, size_t size, struct minato_stream_config *config) {
+    static __thread struct bits bits;
+    // VP9's color_space as the matrix coefficients of ISO/IEC 23091-2: unknown, BT.601, BT.709, SMPTE 170, SMPTE 240,
+    // BT.2020, reserved, RGB.
+    static const uint8_t matrices[] = {2, 6, 1, 6, 7, 9, 2, 0};
+    uint32_t profile = 0;
+    int key = 0, shown = 0;
+    if (!vp9_frame(&bits, frame, size, &profile, &key, &shown) || !key) return 0;
+    u(&bits, 1);  // error_resilient_mode
+    if (u(&bits, 24) != 0x498342) return 0;
+    const uint32_t depth = profile >= 2 ? (u(&bits, 1) ? 12 : 10) : 8, space = u(&bits, 3);
+    uint32_t full = 1, across = 1, down = 1;
+    if (space != 7) {
+        full = u(&bits, 1);
+        if (profile & 1) across = u(&bits, 1), down = u(&bits, 1), u(&bits, 1);
+    } else {
+        if (!(profile & 1)) return 0;
+        across = 0, down = 0, u(&bits, 1);
+    }
+    const uint32_t width = u(&bits, 16) + 1, height = u(&bits, 16) + 1;
+    if (bits.failed || (down && !across)) return 0;  // 4:4:0: vpcC's chromaSubsampling has no value for it
+    const uint32_t chroma = down ? 1 : across ? 2 : 3;
+    memset(config, 0, sizeof *config);
+    config->width = width, config->height = height;
+    // Version 1, no flags; the profile; no level; the depth, the chroma and the range; the primaries and the transfer
+    // unspecified; the matrix; no codec initialization data.
+    const uint8_t record[] = {1, 0, 0, 0, (uint8_t)profile, 0, (uint8_t)(depth << 4 | chroma << 1 | full), 2, 2,
+                              matrices[space], 0, 0};
+    memcpy(config->record, record, sizeof record);
+    config->record_size = sizeof record;
+    return 1;
+}
+
+int minato_vp9_config(const uint8_t *unit, size_t size, struct minato_stream_config *config) {
+    size_t lengths[8], at = 0;
+    const size_t frames = config != NULL ? vp9_frames(unit, size, lengths) : 0;
+    for (size_t frame = 0; frame < frames; at += lengths[frame++]) {
+        if (vp9_key_config(unit + at, lengths[frame], config)) return 1;
+    }
+    return 0;
+}
+
+int minato_vp9_hidden(const uint8_t *unit, size_t size) {
+    static __thread struct bits bits;
+    size_t lengths[8], at = 0;
+    const size_t frames = vp9_frames(unit, size, lengths);
+    uint32_t profile = 0;
+    int key = 0, shown = 0;
+    for (size_t frame = 0; frame < frames; at += lengths[frame++]) {
+        if (lengths[frame] == 0) continue;
+        if (!vp9_frame(&bits, unit + at, lengths[frame], &profile, &key, &shown) || shown) return 0;
+    }
+    return at > 0;
+}
+
+/* An unsigned leb128 (AV1's 4.10.5) at `*at`, which goes past it; UINT64_MAX for one that does not end. */
+static uint64_t leb128(const uint8_t *bytes, size_t size, size_t *at) {
+    uint64_t value = 0;
+    for (unsigned n = 0; n < 8 && *at < size; n++) {
+        const uint8_t byte = bytes[(*at)++];
+        value |= (uint64_t)(byte & 0x7f) << (7 * n);
+        if ((byte & 0x80) == 0) return value;
+    }
+    return UINT64_MAX;
+}
+
+/* `count` bits as 0, and past them. */
+static void erase(struct bits *bits, size_t count) {
+    const size_t from = bits->at;
+    skip(bits, count);
+    for (size_t at = from; at < bits->at; at++) bits->bytes[at / 8] &= (uint8_t)~(0x80u >> at % 8);
+}
+
+/* An AV1 sequence header's payload (5.5) into the size and av1C. */
+static int av1_sequence(const uint8_t *payload, size_t size, struct minato_stream_config *config) {
+    static __thread struct bits bits;
+    if (!load_plain(&bits, payload, size)) return 0;
+    const uint32_t profile = u(&bits, 3);
+    if (profile > 2) return 0;
+    u(&bits, 1);  // still_picture
+    const int reduced = u(&bits, 1) != 0;
+    uint32_t level = 0, tier = 0;
+    if (reduced) {
+        level = u(&bits, 5);
+    } else {
+        int model = 0;
+        uint32_t delay_bits = 0;
+        if (u(&bits, 1)) {                       // timing_info_present_flag
+            skip(&bits, 64);                     // num_units_in_display_tick, time_scale
+            if (u(&bits, 1)) (void)ue(&bits);    // equal_picture_interval's num_ticks_per_picture_minus_1
+            model = u(&bits, 1) != 0;            // decoder_model_info_present_flag
+            if (model) {
+                delay_bits = u(&bits, 5) + 1;    // buffer_delay_length_minus_1
+                skip(&bits, 32 + 5 + 5);
+            }
+        }
+        const int delays = u(&bits, 1) != 0;     // initial_display_delay_present_flag
+        const uint32_t points = u(&bits, 5) + 1;
+        for (uint32_t point = 0; point < points; point++) {
+            skip(&bits, 12);                     // operating_point_idc
+            const uint32_t its_level = u(&bits, 5), its_tier = its_level > 7 ? u(&bits, 1) : 0;
+            if (point == 0) level = its_level, tier = its_tier;
+            // operating_parameters_info: the decoder's and the encoder's buffer delay, low_delay_mode_flag. A header
+            // repeated between key frames may change these alone (7.5), and the stream then stays the same one.
+            if (model && u(&bits, 1)) erase(&bits, 2 * delay_bits + 1);
+            if (delays && u(&bits, 1)) skip(&bits, 4);
+        }
+    }
+    const uint32_t width_bits = u(&bits, 4) + 1, height_bits = u(&bits, 4) + 1;
+    const uint32_t width = u(&bits, width_bits) + 1, height = u(&bits, height_bits) + 1;
+    if (!reduced && u(&bits, 1)) skip(&bits, 4 + 3);  // the frame IDs' lengths
+    skip(&bits, 3);  // use_128x128_superblock, enable_filter_intra, enable_intra_edge_filter
+    if (!reduced) {
+        skip(&bits, 4);  // interintra and masked compound, warped motion, dual filter
+        const int hint = u(&bits, 1) != 0;
+        if (hint) skip(&bits, 2);  // enable_jnt_comp, enable_ref_frame_mvs
+        const uint32_t screen = u(&bits, 1) ? 2 : u(&bits, 1);
+        if (screen > 0 && u(&bits, 1) == 0) skip(&bits, 1);  // seq_choose_integer_mv, seq_force_integer_mv
+        if (hint) skip(&bits, 3);  // order_hint_bits_minus_1
+    }
+    skip(&bits, 3);  // enable_superres, enable_cdef, enable_restoration
+    const uint32_t high = u(&bits, 1), twelve = profile == 2 && high ? u(&bits, 1) : 0;
+    const uint32_t gray = profile == 1 ? 0 : u(&bits, 1);
+    uint32_t primaries = 2, transfer = 2, matrix = 2, across = 1, down = 1, position = 0;
+    if (u(&bits, 1)) primaries = u(&bits, 8), transfer = u(&bits, 8), matrix = u(&bits, 8);
+    if (gray) {
+        u(&bits, 1);  // color_range
+    } else if (primaries == 1 && transfer == 13 && matrix == 0) {
+        across = 0, down = 0;
+    } else {
+        u(&bits, 1);  // color_range
+        if (profile == 1) {
+            across = 0, down = 0;
+        } else if (profile == 2) {
+            across = twelve ? u(&bits, 1) : 1;
+            down = twelve && across ? u(&bits, 1) : 0;
+        }
+        if (across && down) position = u(&bits, 2);
+    }
+    if (bits.failed) return 0;
+    memset(config, 0, sizeof *config);
+    config->width = width, config->height = height;
+    config->record[0] = 0x81;  // marker, version 1
+    config->record[1] = (uint8_t)(profile << 5 | level);
+    config->record[2] =
+        (uint8_t)(tier << 7 | high << 6 | twelve << 5 | gray << 4 | across << 3 | down << 2 | position);
+    config->record_size = 4;  // the fourth byte: no initial_presentation_delay
+    // The sequence header itself, from which VideoToolbox takes the colors and the range, with its size.
+    if (size <= sizeof config->record - 4 - 3) {
+        uint8_t *obu = config->record + 4;
+        *obu++ = 0x0a;
+        if (size >= 0x80) *obu++ = (uint8_t)(size | 0x80);
+        *obu++ = (uint8_t)(size >= 0x80 ? size >> 7 : size);
+        memcpy(obu, bits.bytes, size);
+        config->record_size = (uint32_t)(obu + size - config->record);
+    }
+    return 1;
+}
+
+int minato_av1_config(const uint8_t *unit, size_t size, struct minato_stream_config *config) {
+    if (unit == NULL || config == NULL) return 0;
+    size_t at = size >= 4 && unit[0] == 0x81 ? 4 : 0;  // av1C's own bytes; no OBU's header has the first bit
+    while (at < size) {
+        const uint8_t header = unit[at++];
+        if ((header & 0x80) != 0) return 0;
+        if ((header & 4) != 0) at++;  // the extension
+        if (at > size) return 0;
+        uint64_t length = size - at;
+        if ((header & 2) != 0) length = leb128(unit, size, &at);
+        if (length > size - at) return 0;
+        if ((header >> 3 & 15) == 1) return av1_sequence(unit + at, (size_t)length, config);
+        at += (size_t)length;
+    }
+    return 0;
+}
