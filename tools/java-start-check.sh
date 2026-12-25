@@ -346,6 +346,11 @@ if [[ "$ON_DEVICE" == yes || "${DEVICE_FEATURES:-}" == yes ]]; then
   [[ "${CAMERA2:-}" != yes ]] ||
     APPS+=("device-features-test-camera2 io.github.kisame76.minato.test.devicefeaturescamera2")
 fi
+# MediaRecorder with the iPhone's own microphone and camera (run_recorder).
+[[ "$ON_DEVICE" == no ]] ||
+  APPS+=("media-recorder-test-granted io.github.kisame76.minato.test.mediarecordergranted"
+         "media-recorder-video-test io.github.kisame76.minato.test.mediarecordervideo"
+         "media-recorder-camera-test io.github.kisame76.minato.test.mediarecordercamera")
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-window-test io.github.kisame76.minato.test.mediawindow")
 # ADR-0043's test 1 on the iPhone only: its views' bounds are the iPhone 15 Pro Max's screen's, as the AVD's are.
 [[ "$ON_DEVICE" == no ]] || APPS+=("views-test io.github.kisame76.minato.test.views")
@@ -4076,6 +4081,23 @@ fi
 [[ "$ON_DEVICE" == no ]] || run_one media-muxer-test io.github.kisame76.minato.test.mediamuxer
 [[ "$ON_DEVICE" == no ]] || ! wanted media-bench-test || run_media_bench
 run_device_features
+# MediaRecorder on the iPhone, with its own microphone and camera: each app starts with the grants of $3, the host's
+# record of the app, as the AVD's pm grant gives them. The record counts only while iOS gives them to Minato:
+# device-features-test asks iOS for both. The back camera must see something, since the app looks at the picture.
+run_recorder() {
+  wanted "$1" || return 0
+  echo "note  $1 needs iOS's yes to Minato for the microphone and the camera (device-features-test asks)"
+  mkdir -p "$WORK/$1-data"
+  echo "$3" > "$WORK/$1-data/permissions.json"
+  devicectl_copy to --source "$WORK/$1-data" --destination "$SUPPORT_REL/data/$2"
+  run_one "$1" "$2"
+}
+if [[ "$ON_DEVICE" == yes ]]; then
+  microphone='"microphone":{"outcome":1,"denials":0}' camera='"camera":{"outcome":1,"denials":0}'
+  run_recorder media-recorder-test-granted io.github.kisame76.minato.test.mediarecordergranted "{$microphone}"
+  run_recorder media-recorder-video-test io.github.kisame76.minato.test.mediarecordervideo "{$microphone}"
+  run_recorder media-recorder-camera-test io.github.kisame76.minato.test.mediarecordercamera "{$microphone,$camera}"
+fi
 [[ "$ON_DEVICE" == no ]] || run_one media-window-test io.github.kisame76.minato.test.mediawindow
 # The keyboard post round, only with ONLY=keyboard-post-test: keyboard-post-test's ordinary views keep changing, one of
 # them from an own thread, while the keyboard is up, and Minato goes to the background KEYBOARD_POST_TRIPS times (4)

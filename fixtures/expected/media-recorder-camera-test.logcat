@@ -1,0 +1,19 @@
+I/media-recorder-camera-test: camera: the same preview texture again: fine
+I/media-recorder-camera-test: camera: unlocked: unlock throws java.lang.RuntimeException: unlock failed; getParameters throws java.lang.RuntimeException: getParameters failed (empty parameters); setParameters throws java.lang.RuntimeException: setParameters failed; startPreview throws java.lang.RuntimeException: startPreview failed; autoFocus throws java.lang.RuntimeException: autoFocus failed; takePicture throws java.lang.RuntimeException: takePicture failed; locked, getParameters fine; reconnected, getParameters fine
+I/media-recorder-camera-test: setCamera: null: throws java.lang.NullPointerException: camera object is a NULL pointer
+I/media-recorder-camera-test: setCamera: a released camera: throws java.lang.RuntimeException: Camera is being used after Camera.release() was called
+I/media-recorder-camera-test: setCamera: after the source: throws java.lang.IllegalStateException
+I/media-recorder-camera-test: setProfile: before the sources: throws java.lang.IllegalStateException
+I/media-recorder-camera-test: start: a camera that is not unlocked: throws java.lang.RuntimeException: start failed.
+I/media-recorder-camera-test: start: a size the camera lacks: throws java.lang.RuntimeException: start failed.
+I/media-recorder-camera-test: start: 7 frames a second: started
+I/media-recorder-camera-test: start: a time lapse at a frame rate the camera lacks: throws java.lang.RuntimeException: start failed.
+I/media-recorder-camera-test: getSurface: with the camera: throws java.lang.IllegalStateException: failed to get surface
+I/media-recorder-camera-test: record: the camera and sound, turned by 90: video/avc, the profile's size true, rotation 90, about the time asked true; audio, the profile's encoder true, about the time asked true; a picture true; unlock throws java.lang.RuntimeException: unlock failed; the size true; another texture throws java.io.IOException: setPreviewTexture failed; startPreview fine; a photo, if the camera says it can, true; callbacks while it records false, after it false, set again true; lock fine; unlock fine
+I/media-recorder-camera-test: record: a time lapse: video/avc, the profile's size true, rotation none, about the time asked true; a picture true
+I/media-recorder-camera-test: record: the preview stopped meanwhile: video/avc, the profile's size true, rotation none, about the time asked true; audio, the profile's encoder true, about the time asked true; a picture true
+I/media-recorder-camera-test: record: the camera released meanwhile: video/avc, the profile's size true, rotation none, about the time asked true; audio, the profile's encoder true, about the time asked true; a picture true
+I/media-recorder-camera-test: record: the recorder's own camera, with a preview display: video/avc, the profile's size true, rotation none, about the time asked true; audio, the profile's encoder true, about the time asked true; a picture true
+I/media-recorder-camera-test: record: the recorder's own camera, without a preview display: throws java.lang.RuntimeException: start failed.
+I/media-recorder-camera-test: camera2: into the recorder's surface: capturing true; video/avc, the profile's size true, rotation none, about the time asked true; audio, the profile's encoder true, about the time asked true; a picture true
+I/media-recorder-camera-test: done

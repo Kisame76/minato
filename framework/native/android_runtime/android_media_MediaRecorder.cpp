@@ -3,6 +3,7 @@
 // natives do, an AAudio input stream in float32 (runtime/android/aaudio.cpp, which reads the host's microphone and
 // needs RECORD_AUDIO's grant); media_recorder_bridge.cpp moves it, and what the app draws into the recorder's surface,
 // through libmediandk's encoders and muxer into the MPEG-4 or 3GPP file MediaRecorder.setOutputFile opened.
+// A camera as the source draws into the same surface (camera_recording.h).
 // nativePrepare answers a handle or 0 for what the encoders refuse; nativeStart 0 or a negative errno (no grant), the
 // recording gone; nativeStop finishes the file; nativeRelease ends a recording that was not stopped.
 #include <aaudio/AAudio.h>
@@ -17,8 +18,10 @@
 #include <memory>
 #include <vector>
 
+#include "camera_recording.h"
 #include "core_jni_helpers.h"
 #include "media_recorder_bridge.h"
+#include "minato_gles.h"
 
 /// Its new Java Surface of a window, with a reference of its own (libandroid's ANativeWindow_toSurface).
 extern "C" jobject minato_ANativeWindow_toSurface(JNIEnv *env, ANativeWindow *window);
@@ -191,10 +194,32 @@ jint nativeMaxAmplitude(JNIEnv *, jobject, jlong handle) {
     return media_recorder::max_amplitude(handle);
 }
 
+void nativeCheckCamera(JNIEnv *env, jclass, jobject camera) { camera_recording::usable(env, camera); }
+
+jlong nativeTakeCamera(JNIEnv *env, jclass, jobject camera, jint width, jint height, jint rate, jobject preview) {
+    ANativeWindow *window = preview != nullptr ? minato_surface_window(env, preview) : nullptr;
+    return camera_recording::prepare(env, camera, width, height, rate, window);
+}
+
+jboolean nativeStartCamera(JNIEnv *, jclass, jlong camera, jlong handle) {
+    ANativeWindow *window = media_recorder::surface(handle);
+    if (window == nullptr) return JNI_FALSE;
+    const bool started = camera_recording::start(camera, window);
+    ANativeWindow_release(window);
+    return started ? JNI_TRUE : JNI_FALSE;
+}
+
+void nativeEndCamera(JNIEnv *env, jclass, jlong camera) { camera_recording::end(env, camera); }
+
 const JNINativeMethod kMethods[] = {
     {"nativePrepare", "(Ljava/io/FileDescriptor;ZIJ[I[IDLandroid/view/Surface;[F)J",
      reinterpret_cast<void *>(nativePrepare)},
     {"nativeGetSurface", "(J)Landroid/view/Surface;", reinterpret_cast<void *>(nativeGetSurface)},
+    {"nativeCheckCamera", "(Landroid/hardware/Camera;)V", reinterpret_cast<void *>(nativeCheckCamera)},
+    {"nativeTakeCamera", "(Landroid/hardware/Camera;IIILandroid/view/Surface;)J",
+     reinterpret_cast<void *>(nativeTakeCamera)},
+    {"nativeStartCamera", "(JJ)Z", reinterpret_cast<void *>(nativeStartCamera)},
+    {"nativeEndCamera", "(J)V", reinterpret_cast<void *>(nativeEndCamera)},
     {"nativeStart", "(J)I", reinterpret_cast<void *>(nativeStart)},
     {"nativeStop", "(J)I", reinterpret_cast<void *>(nativeStop)},
     {"nativeRelease", "(J)V", reinterpret_cast<void *>(nativeRelease)},

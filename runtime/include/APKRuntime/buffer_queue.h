@@ -141,6 +141,10 @@ int minato_ANativeWindow_attachAndQueue(struct ANativeWindow *window, struct AHa
 int minato_ANativeWindow_claim(struct ANativeWindow *window);
 void minato_ANativeWindow_unclaim(struct ANativeWindow *window);
 int minato_ANativeWindow_isClaimed(struct ANativeWindow *window);
+/* Whether `window` leads to a video encoder, its consumer's usage AHARDWAREBUFFER_USAGE_VIDEO_ENCODE (1) or not (0): a
+   camera gives such a stream its frames' times on CLOCK_MONOTONIC, as Camera3OutputStream does, and any other its
+   sensor's, on CLOCK_BOOTTIME. */
+int minato_ANativeWindow_isVideoStream(struct ANativeWindow *window);
 /* A producer of a window (ADR-0060 e2c3, ADR-0058 c; libgui's connect as NATIVE_WINDOW_API_EGL): libEGL's window
    surface and libvulkan's surface connect when they are made and disconnect when they go, as Android's do, a host
    and a queue window alike (a queue window counts them too now, not "keeps nothing"). connectProducer: 0; -EINVAL

@@ -229,6 +229,10 @@ int dequeue(minato_BufferQueue* queue, int32_t width, int32_t height, int32_t fo
                                 ? queue->usage & ~uint64_t{AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
                                                            AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE}
                                 : queue->usage;
+        // The host serves a video encoder's usage for YUV buffers alone, and reads an RGB one as a GPU does.
+        if (memory != AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420) {
+            description.usage &= ~uint64_t{AHARDWAREBUFFER_USAGE_VIDEO_ENCODE};
+        }
         AHardwareBuffer* made = nullptr;
         const int result = AHardwareBuffer_allocate(&description, &made);
         pthread_mutex_lock(&queue->lock);
@@ -745,6 +749,14 @@ int minato_ANativeWindow_claim(ANativeWindow* window) {
     pthread_mutex_unlock(&queue->lock);
     pthread_mutex_unlock(&window->lock);
     return result;
+}
+
+int minato_ANativeWindow_isVideoStream(ANativeWindow* window) {
+    if (!is_window(window) || window->queue == nullptr) return 0;
+    pthread_mutex_lock(&window->queue->lock);
+    const bool video = (window->queue->usage & AHARDWAREBUFFER_USAGE_VIDEO_ENCODE) != 0;
+    pthread_mutex_unlock(&window->queue->lock);
+    return video ? 1 : 0;
 }
 
 void minato_ANativeWindow_unclaim(ANativeWindow* window) {

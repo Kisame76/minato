@@ -612,8 +612,8 @@ InputSurface *make_surface(ANativeWindow **window) {
         free_surface(surface);
         return nullptr;
     }
-    // The host reads the buffers as a GPU does. It serves AHARDWAREBUFFER_USAGE_VIDEO_ENCODE for YUV buffers alone.
-    functions->consumer(surface->queue, kSurfaceFrames, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE);
+    functions->consumer(surface->queue, kSurfaceFrames,
+                        AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_VIDEO_ENCODE);
     functions->keep(surface->queue);
     functions->format(surface->queue, 0x22);  // IMPLEMENTATION_DEFINED, GraphicBufferSource's
     return surface;

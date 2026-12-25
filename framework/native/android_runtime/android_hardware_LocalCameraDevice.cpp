@@ -59,6 +59,7 @@ struct WindowFunctions {
     decltype(&minato_ANativeWindow_claim) claim = nullptr;
     decltype(&minato_ANativeWindow_unclaim) unclaim = nullptr;
     decltype(&minato_ANativeWindow_getInfo) info = nullptr;
+    decltype(&minato_ANativeWindow_isVideoStream) isVideoStream = nullptr;
 };
 
 const WindowFunctions *window_functions() {
@@ -73,13 +74,14 @@ const WindowFunctions *window_functions() {
             FIND(claim, minato_ANativeWindow_claim);
             FIND(unclaim, minato_ANativeWindow_unclaim);
             FIND(info, minato_ANativeWindow_getInfo);
+            FIND(isVideoStream, minato_ANativeWindow_isVideoStream);
 #undef FIND
         }
         return found;
     }();
     return functions.isQueue != nullptr && functions.dequeue != nullptr && functions.queue != nullptr &&
                    functions.cancel != nullptr && functions.claim != nullptr && functions.unclaim != nullptr &&
-                   functions.info != nullptr
+                   functions.info != nullptr && functions.isVideoStream != nullptr
                ? &functions
                : nullptr;
 }
@@ -97,6 +99,7 @@ struct Stream {
     ANativeWindow *window = nullptr;  // claimed, with a reference of ours
     uint64_t host_window = 0;         // the window's ID when it is a host window
     int32_t transform = 0;            // ANativeWindow's transform of its buffers, or of its host window's frames
+    bool video = false;               // into a video encoder, whose times are CLOCK_MONOTONIC's
 };
 
 struct Device {
@@ -204,6 +207,14 @@ bool copy_jpeg(const Stream &stream, const unsigned char *bytes, size_t size, in
     return functions->queue(stream.window, slot, &settings) == 0;
 }
 
+/// How far CLOCK_BOOTTIME, the frames' clock, is ahead of CLOCK_MONOTONIC: the time the device slept.
+int64_t boot_minus_monotonic() {
+    timespec boot{}, monotonic{};
+    clock_gettime(CLOCK_BOOTTIME, &boot);
+    clock_gettime(CLOCK_MONOTONIC, &monotonic);
+    return (static_cast<int64_t>(boot.tv_sec) - monotonic.tv_sec) * 1000000000 + boot.tv_nsec - monotonic.tv_nsec;
+}
+
 void *frame_thread(void *argument) {
     auto *device = static_cast<Device *>(argument);
     JNIEnv *env = nullptr;
@@ -262,7 +273,8 @@ void *frame_thread(void *argument) {
                     delivered = frame.jpeg_size > 0 &&
                                 copy_jpeg(stream, device->jpeg.data(), frame.jpeg_size, frame.timestamp_ns);
                 } else if (has && token != 0) {
-                    delivered = draw(*device, stream, token, frame.timestamp_ns);
+                    delivered = draw(*device, stream, token,
+                                     stream.video ? frame.timestamp_ns - boot_minus_monotonic() : frame.timestamp_ns);
                 }
                 if (!delivered) lost |= static_cast<jint>(bit);
             }
@@ -342,6 +354,7 @@ jint LocalCameraDevice_configure(JNIEnv *env, jclass, jlong handle, jobjectArray
                 ANativeWindow_setBuffersGeometry(window, stream.width, stream.height, 0);
             }
         }
+        stream.video = functions->isVideoStream(window) != 0;
         jpeg |= stream.format == APKRT_CAMERA_FORMAT_JPEG;
         streams.push_back(stream);
         wire.push_back({static_cast<uint32_t>(stream.format), static_cast<uint32_t>(stream.width),

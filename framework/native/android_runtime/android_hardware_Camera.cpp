@@ -17,8 +17,15 @@
 //   closes it, also when the finalizer comes after release.
 // - native_getParameters gives the parameters; native_setParameters takes what Parameters::set takes (the lists'
 //   values) and keeps the app's string, as CameraParameters2 does, else throws RuntimeException("setParameters
-//   failed"). lock, unlock and reconnect succeed. Each throws RuntimeException("Camera is being used after
-//   Camera.release() was called") after a release, as get_native_camera does.
+//   failed"). Each throws RuntimeException("Camera is being used after Camera.release() was called") after a release,
+//   as get_native_camera does.
+// - unlock gives the camera up for a MediaRecorder: until lock, reconnect or the recorder's start every call but the
+//   release fails as for a camera of another process, and a second unlock ("unlock failed"), as one while it records.
+// - A MediaRecorder's recording (camera_recording.h, Camera2Client's RECORD state) is a third stream, PRIVATE at the
+//   video size, into the encoder's window at the frame's CLOCK_MONOTONIC time, beside the preview, whose callbacks
+//   end with its start. While it runs the preview window cannot change, and takePicture is Android's video snapshot: a
+//   fourth stream, the JPEG at the picture size, beside the others; stopPreview ends the recording's frames. Its end
+//   starts the preview again without it.
 // - The preview (part 2): setPreviewTexture and setPreviewSurface claim the surface's window as its producer, as the
 //   codec does; startPreview configures the host's camera with the preview size's PRIVATE stream (and, with a preview
 //   callback, a YUV one of the same size) and a repeating request from the parameters, and a thread of the Camera's
@@ -48,6 +55,8 @@
 //   startSmoothZoom and stopSmoothZoom do nothing, as in Camera2Client (smooth-zoom-supported is false); and the audio
 //   restriction, which cameraservice refuses for this API, throws. setPreviewCallbackSurface (hidden) takes only null.
 // autoFocus, cancelAutoFocus and takePicture are below.
+#define LOG_TAG "CameraSource"
+
 #include <errno.h>
 #include <jni.h>
 #include <log/log.h>
@@ -60,6 +69,8 @@
 #include <mutex>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,6 +86,7 @@
 #include <APKRuntime/guest_interface.h>
 
 #include "camera_parameters.h"
+#include "camera_recording.h"
 #include "core_jni_helpers.h"
 #include "minato_gles.h"
 
@@ -128,6 +140,10 @@ const WindowFunctions *window_functions() {
 }
 
 std::mutex gLock;  // around the contexts, as AOSP's sLock
+// Around every call that starts or stops a camera's streams, and a release: stop_preview joins the thread without
+// gLock, and no other call may meanwhile let its window go or make a new thread. Taken before gLock; the cameras' own
+// threads never take it.
+std::mutex gStreamLock;
 
 long camera_call(uint64_t op, apkrt_camera *call) {
     long result;
@@ -181,6 +197,14 @@ struct Context {
     // until it ends; `releasing` from the release on, after which the thread posts nothing.
     pthread_t picture{};
     bool picture_made = false, capturing = false, releasing = false;
+    bool unlocked = false;               // by unlock, until lock, reconnect or a recording's start
+    // A MediaRecorder's recording: its number, 0 for none, its window as `window`, and the frame rate asked.
+    int64_t recording = 0;
+    ANativeWindow *video = nullptr;
+    int32_t video_width = 0, video_height = 0, video_rate = 0;
+    // Its video snapshot: whether the camera has the JPEG stream, and a takePicture whose picture is still to come.
+    bool photos = false, photo = false;
+    jint photo_messages = 0;
 };
 
 /// Camera.postEventFromNative, unless the Camera's release has begun: with gLock held as JNICameraContext::notify and
@@ -199,8 +223,14 @@ void post_event(JNIEnv *env, Context *context, jint message, jint argument, jobj
 }
 
 constexpr uint64_t kFocusRequest = 2;  // the request numbers of an autoFocus' trigger
+constexpr uint64_t kPictureRequest = 3;  // and of a takePicture
 
 std::vector<Context *> gOpen;  // the contexts that hold their camera, with gLock held
+std::vector<Context *> gRecordings;  // the contexts of a recording, with gStreamLock held
+int64_t gRecordingCount = 0;
+
+/// Whether the app is the camera's client: neither unlocked nor taken by a second open.
+bool held(const Context &context) { return !context.evicted && !context.unlocked; }
 
 void close_camera(Context *context) {
     apkrt_camera call{};
@@ -243,13 +273,13 @@ apkrt_camera_controls controls_of(const Context &context) {
     return controls;
 }
 
-/// A frame's preview token drawn into the window, or dropped without one or without a free slot.
-void show(const Context &context, uint64_t token, int64_t timestamp_ns) {
+/// A frame's token drawn into `window`, the preview's or the recording's; dropped without one or without a free slot.
+void show(const Context &context, ANativeWindow *window, uint64_t token, int64_t timestamp_ns) {
     apkrt_camera call{};
     call.id = context.id;
     call.data = token;
     const WindowFunctions *functions = window_functions();
-    if (context.window != nullptr && context.host_window != 0) {
+    if (window != nullptr && window == context.window && context.host_window != 0) {
         call.size = context.host_window;
         call.flags = APKRT_CAMERA_TRANSFORM(context.transform.load());
         if (camera_call(APKRT_CAMERA_RENDER_WINDOW, &call) == 0) return;
@@ -258,9 +288,9 @@ void show(const Context &context, uint64_t token, int64_t timestamp_ns) {
     AHardwareBuffer *buffer = nullptr;
     int32_t slot = -1;
     uint64_t buffer_id = 0;
-    if (context.window == nullptr || functions == nullptr || functions->dequeue(context.window, &buffer, &slot) != 0 ||
+    if (window == nullptr || functions == nullptr || functions->dequeue(window, &buffer, &slot) != 0 ||
         AHardwareBuffer_getId(buffer, &buffer_id) != 0) {
-        if (buffer != nullptr) functions->cancel(context.window, slot);
+        if (buffer != nullptr) functions->cancel(window, slot);
         camera_call(APKRT_CAMERA_DISCARD, &call);
         return;
     }
@@ -269,11 +299,17 @@ void show(const Context &context, uint64_t token, int64_t timestamp_ns) {
         minato_BufferQueue_settings settings{};
         settings.timestamp = timestamp_ns;
         settings.exact_time = 1;
-        settings.transform = context.transform;
-        functions->queue(context.window, slot, &settings);
+        if (window == context.window) settings.transform = context.transform;  // a recording stays as the sensor's
+        functions->queue(window, slot, &settings);
     } else {
-        functions->cancel(context.window, slot);
+        functions->cancel(window, slot);
     }
+}
+
+int64_t clock_ns(clockid_t clock) {
+    timespec now{};
+    clock_gettime(clock, &now);
+    return static_cast<int64_t>(now.tv_sec) * 1000000000 + now.tv_nsec;
 }
 
 /// The YUV frame of `token` drawn into `target` and copied as NV21 into `out` (width x height x 3 / 2 bytes).
@@ -312,6 +348,30 @@ bool nv21(const Context &context, uint64_t token, AHardwareBuffer *target, std::
     return true;
 }
 
+/// A video snapshot's callbacks, in Android's order: the shutter, raw (no data) and the JPEG.
+void post_photo(JNIEnv *env, Context *context, const std::vector<uint8_t> &jpeg, size_t size) {
+    jint messages;
+    {
+        const std::lock_guard<std::mutex> hold(gLock);
+        if (!context->photo || context->releasing) return;
+        context->photo = false;
+        messages = context->photo_messages;
+    }
+    const auto post = [&](jint message, jobject data) {
+        if ((messages & message) != 0) post_event(env, context, message, 0, data);
+    };
+    post(kMessageShutter, nullptr);
+    post(kMessageRawImage, nullptr);
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(size));
+    if (bytes == nullptr) {
+        env->ExceptionClear();
+        return;
+    }
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(size), reinterpret_cast<const jbyte *>(jpeg.data()));
+    post(kMessageCompressedImage, bytes);
+    env->DeleteLocalRef(bytes);
+}
+
 /// The preview's thread: each captured frame into the window, and with a preview callback its YUV copy to Java.
 void *preview_thread(void *argument) {
     auto *context = static_cast<Context *>(argument);
@@ -326,7 +386,7 @@ void *preview_thread(void *argument) {
     description.usage = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
     AHardwareBuffer *target = nullptr;
     if (AHardwareBuffer_allocate(&description, &target) != 0) target = nullptr;
-    std::vector<uint8_t> bytes;
+    std::vector<uint8_t> bytes, jpeg;
     int moving = -1;  // whether the last frame's lens moved; -1 before the first
     for (;;) {
         bool stopping, continuous;
@@ -336,10 +396,16 @@ void *preview_thread(void *argument) {
             continuous = context->controls.af_mode == 3 || context->controls.af_mode == 4;  // CONTINUOUS_*
         }
         apkrt_camera_frame frame{};
+        frame.jpeg = reinterpret_cast<uintptr_t>(jpeg.data());
+        frame.jpeg_capacity = jpeg.size();
         apkrt_camera call{};
         call.id = context->id;
         call.data = reinterpret_cast<uintptr_t>(&frame);
         const long got = camera_call(APKRT_CAMERA_FRAME, &call);
+        if (got == -ENOSPC) {
+            jpeg.resize(static_cast<size_t>(frame.jpeg_size));
+            continue;
+        }
         if (got == -EAGAIN) {
             if (stopping) break;
             const timespec wait{0, 2000000};
@@ -347,7 +413,13 @@ void *preview_thread(void *argument) {
             continue;
         }
         if (got != 0) break;
-        if (frame.tokens[0] != 0) show(*context, frame.tokens[0], frame.timestamp_ns);
+        if (frame.tokens[0] != 0) show(*context, context->window, frame.tokens[0], frame.timestamp_ns);
+        if (frame.tokens[2] != 0) {
+            // An encoder's times are CLOCK_MONOTONIC's, as Camera3OutputStream gives a video stream.
+            show(*context, context->video, frame.tokens[2],
+                 frame.timestamp_ns - (clock_ns(CLOCK_BOOTTIME) - clock_ns(CLOCK_MONOTONIC)));
+        }
+        if (frame.jpeg_size != 0 && !stopping) post_photo(env, context, jpeg, static_cast<size_t>(frame.jpeg_size));
         if (const int moves = (frame.states & APKRT_CAMERA_STATE_FOCUSING) != 0; continuous && moves != moving) {
             moving = moves;
             if (context->focus_moves) post_event(env, context, kMessageFocusMove, moves, nullptr);
@@ -454,8 +526,17 @@ bool set_window(Context *context, ANativeWindow *window) {
         ANativeWindow_release(context->window);
     }
     context->window = window;
+    context->host_window = 0;
     context->host_window = host_window_of(window);
     return true;
+}
+
+/// The recording's window let go, the preview's thread joined before.
+void drop_video(Context *context) {
+    if (context->video == nullptr) return;
+    window_functions()->unclaim(context->video);
+    ANativeWindow_release(context->video);
+    context->video = nullptr;
 }
 
 /// The open camera of `thiz` with gLock held by the caller, or NULL with AOSP's RuntimeException after a release.
@@ -503,22 +584,17 @@ void GetCameraInfo(JNIEnv *env, jclass, jint cameraId, jint, jint, jint, jobject
     env->SetBooleanField(info, gFields.can_disable_shutter_sound, JNI_TRUE);
 }
 
-jint Setup(JNIEnv *env, jobject thiz, jobject weak_this, jint cameraId, jstring, jint, jboolean, jint, jint) {
-    if (cameraId < 0 || static_cast<uint32_t>(cameraId) >= camera_count()) return -EACCES;
-    auto *context = new Context;
-    if (!camera_facts(static_cast<uint32_t>(cameraId), &context->facts)) {
-        delete context;
-        return -EACCES;
-    }
+/// Camera `index` opened, its events for the Java Camera of `weak_this` (null: none); null as Camera::connect fails.
+Context *open_context(JNIEnv *env, uint32_t index, jobject weak_this) {
+    if (index >= camera_count()) return nullptr;
+    auto context = std::make_unique<Context>();
+    if (!camera_facts(index, &context->facts)) return nullptr;
     context->initial = minato::camera::legacy_parameters(context->facts.info, minato::camera::kVideoBounds);
     context->parameters = context->initial;
-    context->index = static_cast<uint32_t>(cameraId);
+    context->index = index;
     context->transform = transform_of(0, is_front(*context));
+    if (context->initial.empty()) return nullptr;
     const std::lock_guard<std::mutex> hold(gLock);
-    if (context->initial.empty()) {
-        delete context;
-        return -EACCES;
-    }
     // cameraservice evicts the older client of the same app.
     for (Context *older : gOpen) {
         if (older->index != context->index) continue;
@@ -528,63 +604,109 @@ jint Setup(JNIEnv *env, jobject thiz, jobject weak_this, jint cameraId, jstring,
     gOpen.erase(std::remove_if(gOpen.begin(), gOpen.end(), [](Context *each) { return each->evicted; }), gOpen.end());
     apkrt_camera call{};
     call.camera = context->index;
-    if (camera_call(APKRT_CAMERA_OPEN, &call) != 0) {
-        delete context;
-        return -EACCES;  // Camera::connect's failure
-    }
+    if (camera_call(APKRT_CAMERA_OPEN, &call) != 0) return nullptr;
     context->id = call.id;
     env->GetJavaVM(&context->vm);
-    context->weak = env->NewGlobalRef(weak_this);
-    gOpen.push_back(context);
-    env->SetLongField(thiz, gFields.context, reinterpret_cast<jlong>(context));
-    return 0;
+    if (weak_this != nullptr) context->weak = env->NewGlobalRef(weak_this);
+    gOpen.push_back(context.get());
+    return context.release();
 }
 
-void Release(JNIEnv *env, jobject thiz) {
-    Context *context;
+/// The camera closed and its context gone, which no Java Camera names any more; gStreamLock held.
+void close_context(JNIEnv *env, Context *context) {
     {
         const std::lock_guard<std::mutex> hold(gLock);
-        context = reinterpret_cast<Context *>(env->GetLongField(thiz, gFields.context));
-        env->SetLongField(thiz, gFields.context, 0);
-        if (context == nullptr) return;  // released before, or never opened
         gOpen.erase(std::remove(gOpen.begin(), gOpen.end(), context), gOpen.end());
         context->releasing = true;
         context->waiting = false;
     }
+    gRecordings.erase(std::remove(gRecordings.begin(), gRecordings.end(), context), gRecordings.end());
     stop_preview(context);
     // A capture's thread ends at its next turn once it sees `releasing`; its references go only after it.
     if (context->picture_made) pthread_join(context->picture, nullptr);
     context->picture_made = false;
     const std::lock_guard<std::mutex> hold(gLock);
     if (!context->evicted) close_camera(context);
+    drop_video(context);
     set_window(context, nullptr);
     for (jobject buffer : context->buffers) env->DeleteGlobalRef(buffer);
     if (context->weak != nullptr) env->DeleteGlobalRef(context->weak);
     delete context;
 }
 
+jint Setup(JNIEnv *env, jobject thiz, jobject weak_this, jint cameraId, jstring, jint, jboolean, jint, jint) {
+    Context *context = cameraId < 0 ? nullptr : open_context(env, static_cast<uint32_t>(cameraId), weak_this);
+    if (context == nullptr) return -EACCES;  // Camera::connect's failure
+    const std::lock_guard<std::mutex> hold(gLock);
+    env->SetLongField(thiz, gFields.context, reinterpret_cast<jlong>(context));
+    return 0;
+}
+
+void Release(JNIEnv *env, jobject thiz) {
+    const std::lock_guard<std::mutex> change(gStreamLock);
+    Context *context;
+    {
+        const std::lock_guard<std::mutex> hold(gLock);
+        context = reinterpret_cast<Context *>(env->GetLongField(thiz, gFields.context));
+        env->SetLongField(thiz, gFields.context, 0);
+    }
+    if (context != nullptr) close_context(env, context);  // else released before, or never opened
+}
+
 jstring GetParameters(JNIEnv *env, jobject thiz) {
     const std::lock_guard<std::mutex> hold(gLock);
     Context *context = live(env, thiz);
     if (context == nullptr) return nullptr;
-    if (context->evicted) {
+    if (!held(*context)) {
         jniThrowRuntimeException(env, "getParameters failed (empty parameters)");
         return nullptr;
     }
     return env->NewStringUTF(context->parameters.c_str());
 }
 
+/// The controls' frame rate range for a recording at `rate`, as Parameters::set takes a single rate: of the ranges
+/// around it the one with the lowest least rate, or with the recording hint the highest, and of two the smaller one.
+void set_rate(const Context &context, int32_t rate, apkrt_camera_controls *controls) {
+    const bool hint = value_of(context.parameters, "recording-hint") == "true";
+    const std::vector<int32_t> &ranges = context.facts.info.fps_ranges;
+    bool found = false;
+    for (size_t n = 0; n + 1 < ranges.size(); n += 2) {
+        const int32_t low = ranges[n], high = ranges[n + 1];
+        if (rate < low || rate > high) continue;
+        const bool better = !found || (hint ? low > controls->fps_min : low < controls->fps_min) ||
+                            (low == controls->fps_min && high < controls->fps_max);
+        if (better) controls->fps_min = low, controls->fps_max = high;
+        found = true;
+    }
+}
+
+/// The preview's controls: the parameters' in force, at the recording's rate while one runs.
+apkrt_camera_controls preview_controls(const Context &context) {
+    apkrt_camera_controls controls = controls_of(context);
+    if (context.video != nullptr) set_rate(context, context.video_rate, &controls);
+    return controls;
+}
+
 /// The preview's repeating request with the controls of the parameters in force, gLock held; false when the camera
 /// refuses it.
 bool repeat_preview(Context *context) {
-    const apkrt_camera_controls controls = controls_of(*context);
+    const apkrt_camera_controls controls = preview_controls(*context);
     apkrt_camera request{};
     request.id = context->id;
     request.data = reinterpret_cast<uintptr_t>(&controls);
-    request.targets = 3;
+    request.targets = context->video != nullptr ? 5 : 3;  // a recording's preview has no callbacks
     request.flags = APKRT_CAMERA_REPEATING;
     if (camera_call(APKRT_CAMERA_REQUEST, &request) != 0) return false;
     context->controls = controls;
+    return true;
+}
+
+/// `asked` in force, or false for what Parameters::set refuses; gLock held.
+bool take_parameters(Context *context, const std::string &asked) {
+    // While the preview runs, its size and format must stay the ones in force.
+    const std::string &base = context->previewing ? context->parameters : context->initial;
+    if (!minato::camera::accept_parameters(base, asked, context->previewing)) return false;
+    context->parameters = asked;
     return true;
 }
 
@@ -599,44 +721,72 @@ void SetParameters(JNIEnv *env, jobject thiz, jstring params) {
     const std::lock_guard<std::mutex> hold(gLock);
     Context *context = live(env, thiz);
     if (context == nullptr) return;
-    // While the preview runs, its size and format must stay the ones in force.
-    const std::string &base = context->previewing ? context->parameters : context->initial;
-    if (context->evicted || !minato::camera::accept_parameters(base, asked, context->previewing)) {
+    const std::string before = context->parameters;
+    if (!held(*context) || !take_parameters(context, asked)) {
         jniThrowRuntimeException(env, "setParameters failed");
         return;
     }
-    std::swap(context->parameters, asked);
     if (!context->previewing) return;
     // The running preview takes them at once, as Camera2Client's updateRequests; the same ones leave it alone.
-    const apkrt_camera_controls controls = controls_of(*context);
+    const apkrt_camera_controls controls = preview_controls(*context);
     if (std::memcmp(&controls, &context->controls, sizeof controls) == 0 || repeat_preview(context)) return;
-    std::swap(context->parameters, asked);
+    context->parameters = before;
     jniThrowRuntimeException(env, "setParameters failed");
 }
 
-/// lock, unlock and reconnect: the camera stays the app's alone, so each succeeds while the Camera holds it.
-void Keep(JNIEnv *env, jobject thiz, const char *exception, const char *message) {
+/// lock and reconnect: the camera is the app's again after an unlock, or stays so.
+void Hold(JNIEnv *env, jobject thiz, const char *exception, const char *message) {
     const std::lock_guard<std::mutex> hold(gLock);
     Context *context = live(env, thiz);
-    if (context != nullptr && context->evicted) jniThrowException(env, exception, message);
+    if (context == nullptr) return;
+    if (context->evicted) {
+        jniThrowException(env, exception, message);
+        return;
+    }
+    context->unlocked = false;
 }
 
-void Lock(JNIEnv *env, jobject thiz) { Keep(env, thiz, "java/lang/RuntimeException", "lock failed"); }
-void Unlock(JNIEnv *env, jobject thiz) { Keep(env, thiz, "java/lang/RuntimeException", "unlock failed"); }
-void Reconnect(JNIEnv *env, jobject thiz) { Keep(env, thiz, "java/io/IOException", "reconnect failed"); }
+void Lock(JNIEnv *env, jobject thiz) { Hold(env, thiz, "java/lang/RuntimeException", "lock failed"); }
+void Reconnect(JNIEnv *env, jobject thiz) { Hold(env, thiz, "java/io/IOException", "reconnect failed"); }
+
+/// unlock: the camera given up for a MediaRecorder; not twice, nor while it records.
+void Unlock(JNIEnv *env, jobject thiz) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    Context *context = live(env, thiz);
+    if (context == nullptr) return;
+    if (!held(*context) || context->video != nullptr) {
+        jniThrowRuntimeException(env, "unlock failed");
+        return;
+    }
+    context->unlocked = true;
+}
 
 /// The preview's stream and thread from the parameters in force, gLock held; false when the camera refuses it.
 bool start_preview(Context *context) {
     int32_t width = 0, height = 0;
     std::sscanf(value_of(context->parameters, "preview-size").c_str(), "%dx%d", &width, &height);
-    const apkrt_camera_stream streams[2] = {
+    int32_t photo_width = 0, photo_height = 0;
+    std::sscanf(value_of(context->parameters, "picture-size").c_str(), "%dx%d", &photo_width, &photo_height);
+    const apkrt_camera_stream streams[4] = {
             {APKRT_CAMERA_FORMAT_PRIVATE, static_cast<uint32_t>(width), static_cast<uint32_t>(height), 0},
-            {APKRT_CAMERA_FORMAT_YUV_420_888, static_cast<uint32_t>(width), static_cast<uint32_t>(height), 0}};
+            {APKRT_CAMERA_FORMAT_YUV_420_888, static_cast<uint32_t>(width), static_cast<uint32_t>(height), 0},
+            {APKRT_CAMERA_FORMAT_PRIVATE, static_cast<uint32_t>(context->video_width),
+             static_cast<uint32_t>(context->video_height), 0},
+            {APKRT_CAMERA_FORMAT_JPEG, static_cast<uint32_t>(photo_width), static_cast<uint32_t>(photo_height), 0}};
+    const bool recording = context->video != nullptr;
     apkrt_camera call{};
     call.id = context->id;
-    call.count = 2;
+    call.count = recording ? 4 : 2;
     call.data = reinterpret_cast<uintptr_t>(streams);
-    if (context->evicted || camera_call(APKRT_CAMERA_CONFIGURE, &call) != 0 || !repeat_preview(context)) return false;
+    if (context->evicted) return false;
+    context->photo = false;
+    long configured = camera_call(APKRT_CAMERA_CONFIGURE, &call);
+    context->photos = recording && configured == 0;
+    if (recording && configured != 0) {  // not the sizes together: the recording without a snapshot
+        call.count = 3;
+        configured = camera_call(APKRT_CAMERA_CONFIGURE, &call);
+    }
+    if (configured != 0 || !repeat_preview(context)) return false;
     context->width = width, context->height = height;
     context->stopping = false;
     context->previewing = true;
@@ -645,39 +795,49 @@ bool start_preview(Context *context) {
     return true;
 }
 
-/// setPreviewTexture and setPreviewDisplay, as Camera2Client's setPreviewWindowL: the window it has already changes
-/// nothing; refused during a capture; while the preview runs its stream stops first (the thread joined, so it never
-/// draws into the window that goes), then the window is taken and the preview starts again, or waits for a window when
-/// it is none.
-void SetPreviewWindow(JNIEnv *env, jobject thiz, ANativeWindow *window, const char *what) {
-    Context *context;
+/// `window`, whose reference it takes, as the preview's, as Camera2Client's setPreviewWindowL: the one it has already
+/// changes nothing; refused during a capture and a recording; while the preview runs its stream stops first (the
+/// thread joined, so it never draws into the window that goes), then the window is taken and the preview starts again,
+/// or waits for a window when it is none.
+bool take_window(Context *context, ANativeWindow *window) {
     bool restart;
     {
         const std::lock_guard<std::mutex> hold(gLock);
-        context = live(env, thiz);
         const uint64_t host = host_window_of(window);
-        const bool same = context != nullptr &&
-                          (window == context->window || (host != 0 && host == context->host_window));
-        if (context == nullptr || same || context->capturing) {
+        const bool same = window == context->window || (host != 0 && host == context->host_window);
+        if (same || context->capturing || context->video != nullptr) {
             if (window != nullptr) ANativeWindow_release(window);
-            if (context != nullptr && !same) jniThrowException(env, "java/io/IOException", what);
-            return;
+            return same;
         }
         restart = context->previewing;
     }
     if (restart) stop_preview(context);
     const std::lock_guard<std::mutex> hold(gLock);
-    if (!set_window(context, window)) {
-        jniThrowException(env, "java/io/IOException", what);
-        return;
-    }
-    if (!restart && !context->waiting) return;
+    if (!set_window(context, window)) return false;
+    if (!restart && !context->waiting) return true;
     if (context->window == nullptr) {
         context->waiting = true;
-    } else if (!start_preview(context)) {
-        context->waiting = false;
-        jniThrowException(env, "java/io/IOException", what);
+        return true;
     }
+    if (start_preview(context)) return true;
+    context->waiting = false;
+    return false;
+}
+
+/// setPreviewTexture and setPreviewDisplay.
+void SetPreviewWindow(JNIEnv *env, jobject thiz, ANativeWindow *window, const char *what) {
+    const std::lock_guard<std::mutex> change(gStreamLock);
+    Context *context;
+    {
+        const std::lock_guard<std::mutex> hold(gLock);
+        context = live(env, thiz);
+        if (context == nullptr || !held(*context)) {
+            if (window != nullptr) ANativeWindow_release(window);
+            if (context != nullptr) jniThrowException(env, "java/io/IOException", what);
+            return;
+        }
+    }
+    if (!take_window(context, window)) jniThrowException(env, "java/io/IOException", what);
 }
 
 void SetPreviewTexture(JNIEnv *env, jobject thiz, jobject texture) {
@@ -692,10 +852,11 @@ void SetPreviewSurface(JNIEnv *env, jobject thiz, jobject surface) {
 
 /// startPreview: refused during a capture; without a window it waits for one, as Camera2Client's startPreviewL.
 void StartPreview(JNIEnv *env, jobject thiz) {
+    const std::lock_guard<std::mutex> change(gStreamLock);
     const std::lock_guard<std::mutex> hold(gLock);
     Context *context = live(env, thiz);
-    if (context == nullptr || context->previewing) return;
-    if (context->capturing) {
+    if (context == nullptr || (context->previewing && held(*context))) return;
+    if (context->capturing || context->unlocked) {
         jniThrowRuntimeException(env, "startPreview failed");
         return;
     }
@@ -707,13 +868,17 @@ void StartPreview(JNIEnv *env, jobject thiz) {
 }
 
 void StopPreview(JNIEnv *env, jobject thiz) {
+    const std::lock_guard<std::mutex> change(gStreamLock);
     Context *context;
     {
         const std::lock_guard<std::mutex> hold(gLock);
         context = live(env, thiz);
-        if (context != nullptr) context->waiting = false;
+        if (context == nullptr || context->unlocked) return;
+        context->waiting = false;
     }
-    if (context != nullptr) stop_preview(context);
+    stop_preview(context);
+    const std::lock_guard<std::mutex> hold(gLock);
+    drop_video(context);  // Camera2Client's STOPPED: a recording gets no more frames
 }
 
 jboolean PreviewEnabled(JNIEnv *env, jobject thiz) {
@@ -740,7 +905,7 @@ void AutoFocus(JNIEnv *env, jobject thiz) {
     const std::lock_guard<std::mutex> hold(gLock);
     Context *context = live(env, thiz);
     if (context == nullptr) return;
-    if (!context->previewing && !context->capturing) {
+    if (context->unlocked || (!context->previewing && !context->capturing)) {
         jniThrowRuntimeException(env, "autoFocus failed");
         return;
     }
@@ -841,18 +1006,51 @@ void *picture_thread(void *argument) {
     return nullptr;
 }
 
-/// takePicture: only while the preview runs, which stops for the picture, and not during another capture, as
-/// Camera2Client's.
+/// The controls of a picture, the preview's with the parameters' JPEG quality and rotation.
+apkrt_camera_controls picture_controls(const Context &context) {
+    apkrt_camera_controls controls = controls_of(context);
+    int quality = 90, rotation = 0;
+    std::sscanf(value_of(context.parameters, "jpeg-quality").c_str(), "%d", &quality);
+    std::sscanf(value_of(context.parameters, "rotation").c_str(), "%d", &rotation);
+    controls.jpeg_quality = static_cast<uint8_t>(quality);
+    controls.jpeg_orientation = rotation;
+    controls.quiet = context.shutter_sound ? 0 : 1;
+    return controls;
+}
+
+/// takePicture while a MediaRecorder records: one JPEG from the running streams, which go on; gLock held. False
+/// without the JPEG stream or while one is still to come (Camera2Client's VIDEO_SNAPSHOT).
+bool take_photo(Context *context, jint messages) {
+    if (!context->photos || context->photo) return false;
+    apkrt_camera_controls controls = picture_controls(*context);
+    set_rate(*context, context->video_rate, &controls);
+    apkrt_camera request{};
+    request.id = context->id;
+    request.data = reinterpret_cast<uintptr_t>(&controls);
+    request.targets = 8;
+    request.number = kPictureRequest;
+    if (camera_call(APKRT_CAMERA_REQUEST, &request) != 0) return false;
+    context->photo = true;
+    context->photo_messages = messages;
+    return true;
+}
+
+/// takePicture: only while the preview runs, which stops for the picture but in a recording, and not during another
+/// capture, as Camera2Client's.
 void TakePicture(JNIEnv *env, jobject thiz, jint messages) {
+    const std::lock_guard<std::mutex> change(gStreamLock);
     Context *context;
     {
         const std::lock_guard<std::mutex> hold(gLock);
         context = live(env, thiz);
         if (context == nullptr) return;
-        if (!context->previewing || context->evicted || context->capturing) {
+        const bool recording = context->video != nullptr;
+        if (!context->previewing || !held(*context) || context->capturing ||
+            (recording && !take_photo(context, messages))) {
             jniThrowRuntimeException(env, "takePicture failed");
             return;
         }
+        if (recording) return;
         context->capturing = true;  // from here on, as Camera2Client's STILL_CAPTURE
     }
     stop_preview(context);
@@ -867,18 +1065,12 @@ void TakePicture(JNIEnv *env, jobject thiz, jint messages) {
     call.id = context->id;
     call.count = 1;
     call.data = reinterpret_cast<uintptr_t>(streams);
-    apkrt_camera_controls controls = controls_of(*context);
-    int quality = 90, rotation = 0;
-    std::sscanf(value_of(context->parameters, "jpeg-quality").c_str(), "%d", &quality);
-    std::sscanf(value_of(context->parameters, "rotation").c_str(), "%d", &rotation);
-    controls.jpeg_quality = static_cast<uint8_t>(quality);
-    controls.jpeg_orientation = rotation;
-    controls.quiet = context->shutter_sound ? 0 : 1;
+    apkrt_camera_controls controls = picture_controls(*context);
     apkrt_camera request{};
     request.id = context->id;
     request.data = reinterpret_cast<uintptr_t>(&controls);
     request.targets = 1;
-    request.number = 3;
+    request.number = kPictureRequest;
     auto *picture = new Picture{context, messages};
     if (camera_call(APKRT_CAMERA_CONFIGURE, &call) != 0 || camera_call(APKRT_CAMERA_REQUEST, &request) != 0 ||
         pthread_create(&context->picture, nullptr, picture_thread, picture) != 0) {
@@ -894,7 +1086,7 @@ void SetHasPreviewCallback(JNIEnv *env, jobject thiz, jboolean installed, jboole
     const std::lock_guard<std::mutex> hold(gLock);
     Context *context = live(env, thiz);
     if (context == nullptr) return;
-    context->callback = installed;
+    if (held(*context)) context->callback = installed && context->video == nullptr;  // none while it records
     context->manual = manual;
     if (!installed) {  // JNICameraContext::setCallbackMode clears the buffers
         for (jobject buffer : context->buffers) env->DeleteGlobalRef(buffer);
@@ -1018,6 +1210,54 @@ const JNINativeMethod gCameraMethods[] = {
         {"getAudioRestriction", "()I", reinterpret_cast<void *>(GetAudioRestriction)},
 };
 
+/// The recording's context, with gStreamLock held; null for none.
+Context *recording_context(int64_t recording) {
+    for (Context *context : gRecordings) {
+        if (context->recording == recording) return context;
+    }
+    return nullptr;
+}
+
+/// CameraSource's configureCamera: the video size, one of the camera's, and the frame rate in the parameters, which are
+/// written as CameraParameters' flatten does, each key once and in the keys' order; gLock held.
+bool set_video(Context *context, int32_t width, int32_t height, int32_t rate) {
+    const std::string size = std::to_string(width) + "x" + std::to_string(height), fps = std::to_string(rate);
+    std::string sizes = value_of(context->parameters, "video-size-values");
+    const char *key = "video-size";
+    if (sizes.empty()) sizes = value_of(context->parameters, "preview-size-values"), key = "preview-size";
+    if (("," + sizes + ",").find("," + size + ",") == std::string::npos) {
+        ALOGE("Video dimension (%dx%d) is unsupported", width, height);
+        return false;
+    }
+    // Anywhere in the list's text, as its strstr; and, other than there, a rate within one of the camera's ranges: ours
+    // lists only 30, where the phones an app was tried on list 15 and 24 too, and it runs at those as well.
+    const std::string rates = value_of(context->parameters, "preview-frame-rate-values");
+    const std::vector<int32_t> &ranges = context->facts.info.fps_ranges;
+    bool taken = rates.find(fps) != std::string::npos;
+    for (size_t n = 0; n + 1 < ranges.size(); n += 2) taken |= rate >= ranges[n] && rate <= ranges[n + 1];
+    if (rate < 1 || !taken) {
+        ALOGE("Requested frame rate (%d) is not supported: %s", rate, rates.c_str());
+        return false;
+    }
+    std::map<std::string, std::string> entries;
+    for (size_t at = 0; at < context->parameters.size();) {
+        const size_t end = std::min(context->parameters.find(';', at), context->parameters.size());
+        const size_t equals = context->parameters.find('=', at);
+        if (equals < end) {
+            entries[context->parameters.substr(at, equals - at)] =
+                    context->parameters.substr(equals + 1, end - equals - 1);
+        }
+        at = end + 1;
+    }
+    entries[key] = size;
+    entries["preview-frame-rate"] = fps;
+    std::string flattened;
+    for (const auto &[name, value] : entries) flattened += (flattened.empty() ? "" : ";") + name + "=" + value;
+    if (!take_parameters(context, flattened)) return false;
+    context->video_width = width, context->video_height = height, context->video_rate = rate;
+    return true;
+}
+
 }  // namespace
 
 int register_android_hardware_Camera(JNIEnv *env) {
@@ -1031,6 +1271,92 @@ int register_android_hardware_Camera(JNIEnv *env) {
     gFields.orientation = GetFieldIDOrDie(env, info, "orientation", "I");
     gFields.can_disable_shutter_sound = GetFieldIDOrDie(env, info, "canDisableShutterSound", "Z");
     return RegisterMethodsOrDie(env, "android/hardware/Camera", gCameraMethods, NELEM(gCameraMethods));
+}
+
+// MARK: - A MediaRecorder's recording
+
+bool camera_recording::usable(JNIEnv *env, jobject camera) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    return live(env, camera) != nullptr;
+}
+
+int64_t camera_recording::prepare(JNIEnv *env, jobject camera, int32_t width, int32_t height, int32_t rate,
+                                  ANativeWindow *preview) {
+    const std::lock_guard<std::mutex> change(gStreamLock);
+    Context *context = nullptr;
+    if (camera == nullptr) {
+        context = open_context(env, 0, nullptr);
+    } else {
+        const std::lock_guard<std::mutex> hold(gLock);
+        context = reinterpret_cast<Context *>(env->GetLongField(camera, gFields.context));
+        if (context != nullptr && (!context->unlocked || context->evicted || context->recording != 0)) {
+            ALOGE("the camera is not unlocked for the MediaRecorder");
+            context = nullptr;
+        }
+    }
+    bool set = context != nullptr;
+    if (set) {
+        const std::lock_guard<std::mutex> hold(gLock);
+        set = set_video(context, width, height, rate);
+    }
+    if (!set) {
+        if (preview != nullptr) ANativeWindow_release(preview);
+    } else if (preview != nullptr) {
+        set = take_window(context, preview);
+    }
+    if (!set) {
+        if (context != nullptr && camera == nullptr) close_context(env, context);
+        return 0;
+    }
+    context->recording = ++gRecordingCount;
+    gRecordings.push_back(context);
+    return context->recording;
+}
+
+bool camera_recording::start(int64_t recording, ANativeWindow *video) {
+    const std::lock_guard<std::mutex> change(gStreamLock);
+    Context *context = recording_context(recording);
+    const WindowFunctions *functions = window_functions();
+    if (context == nullptr || functions == nullptr) return false;
+    bool running;
+    {
+        const std::lock_guard<std::mutex> hold(gLock);
+        if (context->evicted || context->capturing || context->window == nullptr) return false;
+        running = context->previewing;
+    }
+    if (functions->claim(video) != 0) return false;
+    ANativeWindow_acquire(video);
+    stop_preview(context);
+    const std::lock_guard<std::mutex> hold(gLock);
+    context->video = video;
+    context->callback = false;
+    if (start_preview(context)) {
+        context->unlocked = false;  // Camera::RecordingProxy's reconnect: the app's again
+        return true;
+    }
+    drop_video(context);
+    if (running) start_preview(context);
+    return false;
+}
+
+void camera_recording::end(JNIEnv *env, int64_t recording) {
+    const std::lock_guard<std::mutex> change(gStreamLock);
+    Context *context = recording_context(recording);
+    if (context == nullptr) return;
+    gRecordings.erase(std::remove(gRecordings.begin(), gRecordings.end(), context), gRecordings.end());
+    context->recording = 0;
+    if (context->weak == nullptr) {
+        close_context(env, context);
+        return;
+    }
+    {
+        const std::lock_guard<std::mutex> hold(gLock);
+        if (context->video == nullptr) return;  // never started, or the app stopped the preview
+    }
+    stop_preview(context);
+    const std::lock_guard<std::mutex> hold(gLock);
+    drop_video(context);
+    if (!context->evicted && !start_preview(context)) ALOGE("the preview did not go on after the recording");
 }
 
 }  // namespace android

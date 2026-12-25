@@ -10,13 +10,16 @@
 // grant and a camera as the source without CAMERA's fail; a remote submix or the radio tuner needs a system
 // permission). One call at a time, as under the service's lock: a release waits for a stop on another thread. The
 // limits (setMaxDuration, setMaxFileSize) end the recording's input as MPEG4Writer's do and tell the OnInfoListener.
-// Not written, so logged once: setCamera and setProfile, the OnErrorListener, routing, metrics and the
-// next output file; the camera as a source fails at the start. Every output format and encoder other than MPEG-4 or
-// 3GPP with H.264 and AAC fails at prepare, as Android's does for a combination it cannot record. The hidden members
-// are those the taken AOSP files call (AudioAttributes and AudioRecordingConfiguration name a source; EncoderProfiles
-// names the annotations).
+// A camera as the source is the legacy Camera of setCamera, which its app has unlocked, or without one camera 0,
+// opened for the recording and shown on setPreviewDisplay's surface; the camera is set up at the start, not at prepare,
+// as StagefrightRecorder does, and draws into the video encoder's input surface (camera_recording.h).
+// Not written, so logged once: the OnErrorListener, routing, metrics and the next output file. Every output format and
+// encoder other than MPEG-4 or 3GPP with H.264 and AAC fails at prepare, as Android's does for a combination it cannot
+// record. The hidden members are those the taken AOSP files call (AudioAttributes and AudioRecordingConfiguration name
+// a source; EncoderProfiles names the annotations).
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.hardware.Camera;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
@@ -55,6 +58,16 @@ class MediaRecorder {
     private static final int OUTPUT_FORMAT_AUDIO_ONLY_END = OutputFormat.AAC_ADTS + 1;
 
     private static final int DEFAULT_FRAME_RATE = 30;
+    /**
+     * What a camera's recording is clipped to, as media_profiles.xml bounds Android's H.264 encoder: the sizes of
+     * camera_parameters.h's kVideoBounds, and the frame rates between a phone's usual least and the cameras' most.
+     */
+    private static final int MIN_CAMERA_FRAME_RATE = 15;
+    private static final int MAX_CAMERA_FRAME_RATE = 30;
+    private static final int MIN_CAMERA_WIDTH = 176;
+    private static final int MAX_CAMERA_WIDTH = 1920;
+    private static final int MIN_CAMERA_HEIGHT = 144;
+    private static final int MAX_CAMERA_HEIGHT = 1080;
     /** StagefrightRecorder's kMaxHighSpeedFps. */
     private static final int MAX_FRAME_RATE = 1000;
 
@@ -86,6 +99,9 @@ class MediaRecorder {
     /** Latitude and longitude. */
     private float[] mLocation;
     private Surface mPersistentSurface;
+    /** setCamera's, for the next start; setPreviewDisplay's. */
+    private Camera mCamera;
+    private Surface mPreviewDisplay;
     private int mMaxDurationMs;
     private long mMaxFileSize;
     private boolean mReleased;
@@ -97,8 +113,9 @@ class MediaRecorder {
     private FileDescriptor mFd;
     /** The service's copy of the output (MediaRecorderClient dups it), from prepare until stop, reset or release. */
     private FileDescriptor mOutput;
-    /** The native recording, 0 when none runs. */
+    /** The native recording and its camera's side, each 0 when none runs. */
     private long mNative;
+    private long mNativeCamera;
     /** The largest sample from the last getMaxAmplitude to the stop, for the next one. */
     private int mLastAmplitude;
 
@@ -304,8 +321,39 @@ class MediaRecorder {
         mLocation = new float[] {latitude, longitude};
     }
 
-    /** Where a camera would show its preview; as on Android, a surface source has no use for it. */
+    /** Where the camera shows its preview, from the start on; a surface source has no use for it. */
     public void setPreviewDisplay(Surface sv) {
+        mPreviewDisplay = sv;
+    }
+
+    /** The camera to record from, which the app unlocks before the start; for one recording. */
+    @Deprecated
+    public synchronized void setCamera(Camera c) {
+        if (c == null) {
+            throw new NullPointerException("camera object is a NULL pointer");
+        }
+        nativeCheckCamera(c);
+        alive();
+        if (mState != STATE_IDLE) {
+            throw new IllegalStateException();
+        }
+        mCamera = c;
+    }
+
+    /** As AOSP's: each of the profile's values with its own call, a time lapse's without the sound's. */
+    public void setProfile(CamcorderProfile profile) {
+        setOutputFormat(profile.fileFormat);
+        setVideoFrameRate(profile.videoFrameRate);
+        setVideoSize(profile.videoFrameWidth, profile.videoFrameHeight);
+        setVideoEncodingBitRate(profile.videoBitRate);
+        setVideoEncoder(profile.videoCodec);
+        if (profile.quality < CamcorderProfile.QUALITY_TIME_LAPSE_LOW
+                || profile.quality > CamcorderProfile.QUALITY_TIME_LAPSE_QVGA) {
+            setAudioEncodingBitRate(profile.audioBitRate);
+            setAudioChannels(profile.audioChannels);
+            setAudioSamplingRate(profile.audioSampleRate);
+            setAudioEncoder(profile.audioCodec);
+        }
     }
 
     public synchronized void setInputSurface(Surface surface) {
@@ -421,6 +469,14 @@ class MediaRecorder {
             throw new IOException("No valid output file");
         }
         alive();
+        if (mPreviewDisplay != null) {
+            if (!mPreviewDisplay.isValid()) {
+                throw new IOException("invalid preview surface");
+            }
+            if ((mState & STATE_DATASOURCE_CONFIGURED) == 0 || !mVideoSourceSet) {
+                throw new IllegalStateException();  // the client's setPreviewSurface
+            }
+        }
         if ((mState & STATE_DATASOURCE_CONFIGURED) == 0 || mAudioSourceSet != mAudioEncoderSet
                 || mVideoSourceSet != mVideoEncoderSet) {
             throw new IllegalStateException();
@@ -465,12 +521,25 @@ class MediaRecorder {
         }
         final boolean camera = mVideoSourceSet && mVideoSource != VideoSource.SURFACE;
         if (camera) {
-            Log.w(TAG, "Minato records video from getSurface or setInputSurface only, not from the camera");
+            if (mCaptureRate <= 0) {
+                // StagefrightRecorder's checkVideoEncoderCapabilities, for a camera's normal recording alone.
+                mVideoFrameRate = Math.max(MIN_CAMERA_FRAME_RATE, Math.min(mVideoFrameRate, MAX_CAMERA_FRAME_RATE));
+                mVideoWidth = Math.max(MIN_CAMERA_WIDTH, Math.min(mVideoWidth, MAX_CAMERA_WIDTH));
+                mVideoHeight = Math.max(MIN_CAMERA_HEIGHT, Math.min(mVideoHeight, MAX_CAMERA_HEIGHT));
+            }
+            mNativeCamera = nativeTakeCamera(mCamera, mVideoWidth, mVideoHeight, mVideoFrameRate, mPreviewDisplay);
+            mCamera = null;
         }
-        final int status = camera || (mNative == 0 && !makeRecording()) ? -1 : nativeStart(mNative);
+        int status = (camera && mNativeCamera == 0) || (mNative == 0 && !makeRecording()) ? -1
+                : nativeStart(mNative);
+        if (status == 0 && camera && !nativeStartCamera(mNativeCamera, mNative)) {
+            nativeRelease(mNative);
+            status = -1;
+        }
         if (status != 0) {
             // No grant, a rate or channels the encoder refuses, or no encoder: Android's start failure.
             mNative = 0;
+            endCamera();
             mState = STATE_ERROR;
             throw new RuntimeException("start failed.");
         }
@@ -485,6 +554,7 @@ class MediaRecorder {
         mLastAmplitude = Math.max(0, nativeMaxAmplitude(mNative));
         final int status = nativeStop(mNative);
         mNative = 0;
+        endCamera();
         if (status < 0) {
             Log.e(TAG, "stop failed: " + status);
             mState = STATE_ERROR;
@@ -532,6 +602,7 @@ class MediaRecorder {
             nativeRelease(mNative);
             mNative = 0;
         }
+        endCamera();
         if (mEventHandler != null) {
             mEventHandler.removeCallbacksAndMessages(null);  // as AOSP's: no news of the recording that is gone
         }
@@ -561,6 +632,8 @@ class MediaRecorder {
             nativeRelease(mNative);
             mNative = 0;
         }
+        endCamera();
+        mCamera = null;
         cleanUp();
         mReleased = true;
     }
@@ -622,6 +695,14 @@ class MediaRecorder {
         mOutputFileSet = true;
     }
 
+    /** The recording's end for its camera, whose preview goes on, once the encoder takes no more pictures. */
+    private void endCamera() {
+        if (mNativeCamera != 0) {
+            nativeEndCamera(mNativeCamera);
+            mNativeCamera = 0;
+        }
+    }
+
     /**
      * The service's own check at setAudioSource (MediaRecorderClient: recordingAllowed, and the system permissions of
      * the remote submix and the radio tuner, which no app holds on Minato).
@@ -664,6 +745,21 @@ class MediaRecorder {
 
     /** The video encoder's input surface; null for none or a persistent one. */
     private native Surface nativeGetSurface(long handle);
+
+    /** Throws a released camera's RuntimeException. */
+    private static native void nativeCheckCamera(Camera camera);
+
+    /**
+     * Sets {@code camera} up, or for null camera 0, opened for the recording: a number for the calls below, or 0 when
+     * it is not unlocked, does not open or lacks the size or the rate. {@code preview} may be null.
+     */
+    private static native long nativeTakeCamera(Camera camera, int width, int height, int frameRate, Surface preview);
+
+    /** The camera's pictures into the recording from now on; false when the camera refuses it. */
+    private static native boolean nativeStartCamera(long camera, long handle);
+
+    /** The camera without the recording. */
+    private static native void nativeEndCamera(long camera);
 
     /** Opens the microphone and records: 0, or a negative errno, with which the handle is gone. */
     private native int nativeStart(long handle);

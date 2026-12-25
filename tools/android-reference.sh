@@ -880,7 +880,8 @@ run_app() {
       limit=120
       ;;
     # media-recorder-video-test: what a Canvas draws recorded with MediaRecorder, with RECORD_AUDIO and without CAMERA.
-    media-recorder-video-test)
+    # media-recorder-camera-test: the cameras recorded with MediaRecorder, with CAMERA and RECORD_AUDIO.
+    media-recorder-video-test | media-recorder-camera-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       limit=180
       ;;
@@ -1618,7 +1619,7 @@ run_app() {
     run cmd window user-rotation lock 0 >/dev/null
   fi
   if [[ "$app" == mic-test-granted || "$app" == audio-input-test-granted || "$app" == media-recorder-test-granted ||
-        "$app" == media-recorder-video-test ||
+        "$app" == media-recorder-video-test || "$app" == media-recorder-camera-test ||
         "$app" == visualizer-test-granted || "$app" == audiofx-response-test ]]; then
     run pm grant "$package" android.permission.RECORD_AUDIO
   fi
@@ -1634,7 +1635,7 @@ run_app() {
         "$app" == camera-legacy-test ||
         "$app" == camera-preview-test || "$app" == camera-picture-test || "$app" == camera2-test-granted ||
         "$app" == camera2-controls-test || "$app" == camera2-sessions-test ||
-        "$app" == camera2-ndk-test-granted ]]; then
+        "$app" == camera2-ndk-test-granted || "$app" == media-recorder-camera-test ]]; then
     run pm grant "$package" android.permission.CAMERA
   fi
   if [[ "$app" == permission-request-test-notifications || "$app" == notify-test-granted ||

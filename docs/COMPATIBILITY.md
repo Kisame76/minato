@@ -208,9 +208,9 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   has a decoder for them (AV1 on the A17 Pro and later chips; VP9 needs iOS 26.2 at least); VP8 has no decoder. The
   video decoders follow a stream that changes its size at a key frame (adaptive playback); a VP9 stream that changes it
   elsewhere ends in a codec error, on which players fall back, and so may one of an odd width or height.
-  `MediaRecorder` records the microphone (AAC) and what an app draws into the recorder's surface (H.264) to MPEG-4 or
-  3GPP files, with pause, level, limits, slow motion and time lapse; the camera as its source and other formats are
-  not in.
+  `MediaRecorder` records the microphone (AAC) and, as H.264, the camera (`setCamera`, or Camera2 into the recorder's
+  surface) or what an app draws into that surface to MPEG-4 or 3GPP files, with pause, level, limits, slow motion and
+  time lapse; other formats are not in.
   `MediaMuxer` (and the NDK's `AMediaMuxer`) writes H.264, HEVC and AAC tracks into MPEG-4 and 3GPP files; WebM, Ogg
   and HEIF files, other track types and appending to a file are not in.
 - Runtimes that need a JIT: the import names the engine and refuses an app whose engine library cannot run, and
@@ -261,7 +261,7 @@ In plain terms, as a user meets it:
 - The camera in a purely native app: one without Java code runs without a Java runtime and sees no camera.
 - Camera2's deferred and shared surfaces, which are refused. Camera extensions, high speed video, HDR and RAW are
   reported as not supported.
-- Recording the camera's video, or a format other than H.264 and AAC in MPEG-4 or 3GPP, with `MediaRecorder`.
+- Recording a format other than H.264 and AAC in MPEG-4 or 3GPP with `MediaRecorder`.
 - PDFs: `PdfRenderer` opens, measures and draws pages, but text search, selection, links and form fields in a PDF
   are not there yet; an app gets the answers of a page without text, links or a form.
 - The microphone, the camera and location are new and not yet checked on the iPhone.
