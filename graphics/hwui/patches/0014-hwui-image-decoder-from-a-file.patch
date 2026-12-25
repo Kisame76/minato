@@ -1,0 +1,18 @@
+hwui's ImageDecoder from a file descriptor on the host flavor, as Android decodes it (ThumbnailUtils, S2).
+
+ImageDecoder_nCreateFd takes layoutlib's branch on every host (#ifndef __ANDROID__, a test of Windows' missing
+F_DUPFD_CLOEXEC), so ImageDecoder.createSource(File), a ContentResolver's or an AssetFileDescriptor's source threw
+DecodeException "Only supported on Android". Darwin has F_DUPFD_CLOEXEC and fdopen, so the test becomes _WIN32, as
+BitmapFactory's nativeDecodeFileDescriptor has it in the same tree, and the host builds Android's code.
+
+--- a/frameworks/base/libs/hwui/jni/ImageDecoder.cpp
++++ b/frameworks/base/libs/hwui/jni/ImageDecoder.cpp
+@@ -162,7 +162,7 @@
+ 
+ static jobject ImageDecoder_nCreateFd(JNIEnv* env, jobject /*clazz*/,
+         jobject fileDescriptor, jlong length, jboolean preferAnimation, jobject source) {
+-#ifndef __ANDROID__ // LayoutLib for Windows does not support F_DUPFD_CLOEXEC
++#ifdef _WIN32 // LayoutLib for Windows does not support F_DUPFD_CLOEXEC
+     return throw_exception(env, kSourceException, "Only supported on Android", nullptr, source);
+ #else
+     int descriptor = jniGetFDFromFileDescriptor(env, fileDescriptor);

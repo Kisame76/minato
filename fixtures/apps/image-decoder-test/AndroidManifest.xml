@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test of ImageDecoder's sources that open a file descriptor (image-decoder-test): a File, a file and a content
+     Uri through the ContentResolver, a raw resource's Uri, an asset's and a file's AssetFileDescriptor through a
+     Callable, and an animated GIF from a File, each decoded as an app decodes it. Its provider hands out its own files,
+     as a FileProvider does.
+     The launcher activity is the framework's own android.app.Activity, so that `am start` starts the process on
+     Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.imagedecoder" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="35"/>
+  <application android:label="@string/app_name"
+      android:name="io.github.kisame76.minato.test.imagedecoder.ImageDecoderApplication">
+    <provider android:name="io.github.kisame76.minato.test.imagedecoder.ImagesProvider"
+        android:authorities="io.github.kisame76.minato.test.imagedecoder.images" android:exported="false"/>
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

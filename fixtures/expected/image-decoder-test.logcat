@@ -1,0 +1,15 @@
+I/image-decoder-test: File: 8x8, pixels right true
+I/image-decoder-test: File, the same source again: 8x8, pixels right true
+I/image-decoder-test: File at half size: 4x4, pixels right true
+I/image-decoder-test: file Uri: 8x8, pixels right true
+I/image-decoder-test: content Uri: 8x8, pixels right true
+I/image-decoder-test: raw resource Uri: 8x8, pixels right true
+I/image-decoder-test: asset descriptor: 8x8, pixels right true
+I/image-decoder-test: descriptor with an offset and a length: 8x8, pixels right true
+I/image-decoder-test: descriptor closed by the app after the header: closed true, 8x8, pixels right true
+I/image-decoder-test: animated GIF from a File: AnimatedImageDrawable, 2x2, repeat count -1, file deleted true, first frame FFFF0000
+I/image-decoder-test: animated GIF from a File: running after start true, after stop false, frame FFFF0000
+I/image-decoder-test: animated GIF through a descriptor the app then closed: AnimatedImageDrawable, 2x2, first frame FFFF0000
+I/image-decoder-test: missing file: java.io.FileNotFoundException
+I/image-decoder-test: not an image: android.graphics.ImageDecoder$DecodeException, error 3
+I/image-decoder-test: done

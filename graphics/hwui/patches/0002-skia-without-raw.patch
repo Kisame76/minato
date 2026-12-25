@@ -4,6 +4,11 @@ The host flavor's Skia decodes RAW images through dng_sdk and piex, which Minato
 BitmapFactory decodes no RAW either); hwui-plan.py leaves SkRawCodec.cpp and both libraries out, and the config stops
 asking for the codec.
 
+Android's Skia tries its RAW codec last, for any data no other codec claims, and that answers unimplemented for data
+without a TIFF header. SkCodec::MakeFromStream answers unimplemented too, also for data shorter than its sniffing
+buffer, where it answered incomplete input: ImageDecoder then throws its malformed-data error (3) and AImageDecoder
+answers ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT for a short text, as on Android, not incomplete.
+
 --- a/external/skia/linux/include/config/SkUserConfig.h
 +++ b/external/skia/linux/include/config/SkUserConfig.h
 @@ -23,10 +23,6 @@
@@ -17,3 +22,22 @@ asking for the codec.
  #ifndef SK_CODEC_DECODES_WBMP
  #define SK_CODEC_DECODES_WBMP
  #endif
+--- a/external/skia/src/codec/SkCodec.cpp
++++ b/external/skia/src/codec/SkCodec.cpp
+@@ -227,11 +227,11 @@
+         return rawFallback(std::move(stream), outResult, nullptr);
+     }
+ 
+-    if (bytesRead < bytesToRead) {
+-        *outResult = kIncompleteInput;
+-    } else {
+-        *outResult = kUnimplemented;
+-    }
++    // Without the RAW codec, answer what Android's Skia answers for data no other codec claims: its RAW codec is
++    // tried last for everything and answers unimplemented for data without a TIFF header, whatever its length,
++    // where this answered incomplete input below bytesToRead. Data with a TIFF header goes on to its DNG reader,
++    // which is not built here: it is answered unimplemented too.
++    *outResult = kUnimplemented;
+     return nullptr;
+ }
+ 
