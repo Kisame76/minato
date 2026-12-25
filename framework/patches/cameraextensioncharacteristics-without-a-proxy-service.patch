@@ -1,0 +1,26 @@
+Minato's patch to frameworks/base's core/java/android/hardware/camera2/CameraExtensionCharacteristics.java at
+android-15.0.0_r1 (Apache-2.0), ADR-0073: no wait for an extensions service that is not there.
+
+Why: a phone's camera extensions (bokeh, night and so on) come from its system app com.android.cameraextensions, which
+Minato has not. bindService answers false at once and no connection is ever reported, but AOSP waits for one, 2 s for
+each extension: an app's first getSupportedExtensions would stand still for 10 s before its empty list. Without a
+service the answer is the same, only at once.
+
+--- a/core/java/android/hardware/camera2/CameraExtensionCharacteristics.java
++++ b/core/java/android/hardware/camera2/CameraExtensionCharacteristics.java
+@@ -358,10 +358,14 @@
+                         initFuture.setStatus(true);
+                     }
+                 };
+-                ctx.bindService(intent, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT |
++                boolean bound = ctx.bindService(intent,
++                        Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT |
+                         Context.BIND_ABOVE_CLIENT | Context.BIND_NOT_VISIBLE,
+                         android.os.AsyncTask.THREAD_POOL_EXECUTOR, connection);
+                 mConnectionManager.setConnection(extension, connection);
++                if (!bound) {
++                    return;
++                }
+ 
+                 try {
+                     initFuture.get(PROXY_SERVICE_DELAY_MS, TimeUnit.MILLISECONDS);

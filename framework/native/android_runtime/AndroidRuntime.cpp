@@ -61,6 +61,7 @@ extern int register_android_media_MediaPlayer(JNIEnv *env);
 extern int register_android_media_CamcorderProfile(JNIEnv *env);
 extern int register_android_hardware_camera2_utils_SurfaceUtils(JNIEnv *env);
 extern int register_android_hardware_camera2_CameraMetadata(JNIEnv *env);
+extern int register_android_hardware_camera2_DngCreator(JNIEnv *env);
 extern int register_android_hardware_LocalCameraService(JNIEnv *env);
 extern int register_android_hardware_LocalCameraDevice(JNIEnv *env);
 extern int register_android_hardware_display_DisplayService(JNIEnv *env);
@@ -204,6 +205,7 @@ int register_framework_natives(JNIEnv *env) {
           register_android_media_ImageWriter, register_android_media_MediaCodec, register_android_media_MediaExtractor,
           register_android_media_MediaPlayer, register_android_media_CamcorderProfile,
           register_android_hardware_camera2_utils_SurfaceUtils, register_android_hardware_camera2_CameraMetadata,
+          register_android_hardware_camera2_DngCreator,
           register_android_hardware_LocalCameraService, register_android_hardware_LocalCameraDevice,
           register_android_opengl_classes,
           register_android_app_ActivityThread, register_android_animation_PropertyValuesHolder,

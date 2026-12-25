@@ -3474,6 +3474,8 @@ frameworks_base/core/java/android/hardware/camera2/utils/ExtensionSessionStatsAg
 frameworks_base/core/java/android/hardware/camera2/params/SessionConfiguration.java
 frameworks_base/core/java/android/hardware/camera2/CameraOfflineSession.java
 frameworks_base/core/java/android/hardware/camera2/CameraConstrainedHighSpeedCaptureSession.java
+# DngCreator, over natives of ours (android_hardware_camera2_DngCreator.cpp): no camera offers RAW.
+frameworks_base/core/java/android/hardware/camera2/DngCreator.java
 frameworks_base/core/java/com/android/internal/util/function/pooled/ArgumentPlaceholder.java
 frameworks_base/core/java/com/android/internal/util/function/pooled/OmniFunction.java
 frameworks_base/core/java/com/android/internal/util/function/pooled/PooledLambda.java

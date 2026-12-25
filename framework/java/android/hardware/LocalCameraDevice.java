@@ -30,6 +30,8 @@ package android.hardware;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
 import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CameraMetadata;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.ICameraDeviceCallbacks;
@@ -37,6 +39,7 @@ import android.hardware.camera2.ICameraDeviceUser;
 import android.hardware.camera2.impl.CameraMetadataNative;
 import android.hardware.camera2.impl.CaptureResultExtras;
 import android.hardware.camera2.impl.PhysicalCaptureResultInfo;
+import android.hardware.camera2.params.DynamicRangeProfiles;
 import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
@@ -106,6 +109,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     private Ready mCurrent;  // the frame between onFrame and onDelivered
     private int mRotation;  // the display's, which the windows' streams are drawn for
     private boolean mIdle = true;
+    private int mAudioRestriction = CameraDevice.AUDIO_RESTRICTION_NONE;
     private boolean mLost;  // the host lost the camera: every call but the close answers as for an evicted client
     private final ThreeA mThreeA = new ThreeA();
 
@@ -246,12 +250,71 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         }
     }
 
+    /** The app's wish for quiet around a recording: kept and answered, as Minato has no sound of its own to mute. */
+    @Override
+    public void setCameraAudioRestriction(int mode) {
+        if (mode != CameraDevice.AUDIO_RESTRICTION_NONE && mode != CameraDevice.AUDIO_RESTRICTION_VIBRATION
+                && mode != CameraDevice.AUDIO_RESTRICTION_VIBRATION_SOUND) {
+            throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT,
+                    "Camera " + mCameraId + ": invalid audio restriction mode " + mode);
+        }
+        synchronized (mLock) {
+            ensureOpen();
+            mAudioRestriction = mode;
+        }
+    }
+
+    @Override
+    public int getGlobalAudioRestriction() {
+        synchronized (mLock) {
+            ensureOpen();
+            return mAudioRestriction;
+        }
+    }
+
+    /**
+     * Why this camera cannot take an output, or null: what its characteristics do not list (a physical camera, a
+     * dynamic range profile, a colour space, a stream use case), which cameraserver's createStream refuses too, and
+     * ADR-0073's named limits (deferred and shared surfaces), so that no output is taken and then stays black.
+     */
+    private static String refusal(OutputConfiguration output) {
+        List<Surface> surfaces = output.getSurfaces();
+        if (surfaces.isEmpty() || surfaces.get(0) == null) {
+            return "deferred surfaces are not supported (ADR-0073, a named limit)";
+        }
+        if (surfaces.size() > 1) {
+            return "shared surfaces are not supported (ADR-0073, a named limit)";
+        }
+        String physical = output.getPhysicalCameraId();
+        if (physical != null && !physical.isEmpty()) {
+            return "Camera doesn't support physicalCameraId " + physical;
+        }
+        if (output.getDynamicRangeProfile() != DynamicRangeProfiles.STANDARD) {
+            return "Dynamic range profile 0x" + Long.toHexString(output.getDynamicRangeProfile())
+                    + " not supported";
+        }
+        if (output.getColorSpace() != null) {
+            return "Color space " + output.getColorSpace() + " not supported";
+        }
+        if (output.getStreamUseCase() != CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_DEFAULT) {
+            return "Stream use case " + output.getStreamUseCase() + " not supported";
+        }
+        return null;
+    }
+
+    /** Surface sharing: a surface added to a configured output. A named limit, as in {@link #refusal}. */
+    @Override
+    public void updateOutputConfiguration(int streamId, OutputConfiguration configuration) {
+        throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "updateOutputConfiguration: Camera "
+                + mCameraId + ": shared surfaces are not supported (ADR-0073, a named limit)");
+    }
+
     @Override
     public int createStream(OutputConfiguration configuration) {
-        List<Surface> surfaces = configuration.getSurfaces();
-        if (surfaces.isEmpty() || surfaces.get(0) == null) {
+        String refused = refusal(configuration);
+        if (refused != null) {
             throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT,
-                    "createStream: deferred surfaces are not supported (ADR-0073, a named limit)");
+                    "createStream: Camera " + mCameraId + ": " + refused);
         }
         synchronized (mLock) {
             ensureOpen();
@@ -396,8 +459,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         }
         List<Stream> streams = new ArrayList<>();
         for (OutputConfiguration output : configuration.getOutputConfigurations()) {
-            List<Surface> surfaces = output.getSurfaces();
-            if (surfaces.isEmpty() || surfaces.get(0) == null) {
+            if (refusal(output) != null) {
                 return false;
             }
             streams.add(new Stream(-1, output));

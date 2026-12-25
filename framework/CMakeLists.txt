@@ -369,6 +369,7 @@ add_library(android_runtime SHARED ${android_runtime_sources} ${gles_sources} ${
             native/android_runtime/opus_wav.cpp native/android_runtime/vorbis_wav.cpp
             native/android_runtime/android_hardware_camera2_utils_SurfaceUtils.cpp
             native/android_runtime/android_hardware_camera2_CameraMetadata.cpp
+            native/android_runtime/android_hardware_camera2_DngCreator.cpp
             native/android_runtime/android_hardware_LocalCameraService.cpp
             native/android_runtime/android_hardware_LocalCameraDevice.cpp
             native/android_runtime/camera_characteristics.cpp

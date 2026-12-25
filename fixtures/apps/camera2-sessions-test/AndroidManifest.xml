@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ADR-0073's camera2 sessions test (camera2-sessions-test), with CAMERA, which the harness grants before the start:
+     a session asked about first and opened with session parameters, and what a camera refuses that it does not list
+     (extensions, offline processing, high speed, HLG10, DNG files), each checked as a rule that holds for any camera.
+     The launcher activity is the framework's own android.app.Activity, so that `am start` starts the process on
+     Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.camera2sessions" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <application android:label="Camera2 Sessions Test"
+      android:name="io.github.kisame76.minato.test.camera2sessions.Camera2SessionsApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

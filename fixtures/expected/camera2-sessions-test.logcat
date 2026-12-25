@@ -1,0 +1,29 @@
+I/camera2-sessions-test: CAMERA granted: true
+I/camera2-sessions-test: a back camera: true
+I/camera2-sessions-test: extensions: their list within 5 s true
+I/camera2-sessions-test: extensions: one that is not listed has no sizes, IllegalArgumentException true
+I/camera2-sessions-test: recording profiles: the lowest and the highest quality there true
+I/camera2-sessions-test: recording profiles: the highest at least as large as the lowest, the same from getAll true
+I/camera2-sessions-test: recording profiles, quality 99: there false, get IllegalArgumentException, a camera that is no number null
+I/camera2-sessions-test: mandatory stream combinations: there true
+I/camera2-sessions-test: a new MediaRecorder: prepare IOException, start IllegalStateException, stop IllegalStateException, pause IllegalStateException, resume IllegalStateException
+I/camera2-sessions-test: camera device setup: given where supported, UnsupportedOperationException where not true
+I/camera2-sessions-test: opened: true
+I/camera2-sessions-test: SessionConfiguration: its values the given ones true
+I/camera2-sessions-test: regular session: supported true
+I/camera2-sessions-test: regular session: configured true
+I/camera2-sessions-test: regular session: a result true, a frame true
+I/camera2-sessions-test: offline processing: switchToOffline refused where not supported, IllegalArgumentException true
+I/camera2-sessions-test: DngCreator without arguments: IllegalArgumentException
+I/camera2-sessions-test: DngCreator: made, its setters return it true
+I/camera2-sessions-test: DngCreator, orientation 99: IllegalArgumentException
+I/camera2-sessions-test: DngCreator, a YUV image: IllegalArgumentException
+I/camera2-sessions-test: DngCreator, an app's own bytes: refused by a camera without RAW, IllegalArgumentException, nothing written true
+I/camera2-sessions-test: high speed session: refused where not listed, IllegalArgumentException true
+I/camera2-sessions-test: extension session: refused where not listed, UnsupportedOperationException true
+I/camera2-sessions-test: HLG10 output: refused where not listed, onConfigureFailed true
+I/camera2-sessions-test: regular session after the refusals: configured true
+I/camera2-sessions-test: audio restriction: read back true
+I/camera2-sessions-test: audio restriction 2: IllegalArgumentException
+I/camera2-sessions-test: closed: onClosed true
+I/camera2-sessions-test: done

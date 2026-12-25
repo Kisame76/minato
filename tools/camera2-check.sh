@@ -9,7 +9,9 @@
 # 15 camera answers them. The model's two cameras do not run together, as the iPhone's, which the emulator's one cannot
 # show: the granted twin's device lines must say that another camera's open takes the camera from its device
 # (onDisconnected, no error), twice. Then camera2-controls-test with the grant: the zoom ratio and the torch, through a
-# request and through CameraManager, each as a rule of the camera's flash unit and zoom range.
+# request and through CameraManager, each as a rule of the camera's flash unit and zoom range. Then
+# camera2-sessions-test with the grant: a session with session parameters, and the refusals of what a camera does not
+# list (extensions, offline processing, high speed, HLG10, DNG files), each as a rule for any camera.
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/camera2-check.sh
 set -euo pipefail
@@ -30,12 +32,15 @@ tools/build-framework.sh >/dev/null
 # still come before the session's onReady.
 export MINATO_CAMERA_MODEL_DRAW_MS=20
 status=0
-for app in camera2-test camera2-test-granted camera2-controls-test; do
+for app in camera2-test camera2-test-granted camera2-controls-test camera2-sessions-test; do
   tools/build-java-test-app.sh "$app" >/dev/null
   grant=denied package=io.github.kisame76.minato.test.camera2 class=$package.Camera2Application
   if [[ "$app" == camera2-test-granted ]]; then grant=granted package=${package}granted; fi
   if [[ "$app" == camera2-controls-test ]]; then
     grant=granted package=io.github.kisame76.minato.test.camera2controls class=$package.Camera2ControlsApplication
+  fi
+  if [[ "$app" == camera2-sessions-test ]]; then
+    grant=granted package=io.github.kisame76.minato.test.camera2sessions class=$package.Camera2SessionsApplication
   fi
   MINATO_GRANT_CAMERA=$grant MINATO_ANGLE="$ANGLE" python3 framework/tests/java_app_run.py "$app" "$package" "$class" \
     build/art build/bionic/lib build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
