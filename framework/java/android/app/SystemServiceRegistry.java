@@ -54,11 +54,13 @@ import android.os.BatteryStats;
 import android.os.DropBoxManager;
 import android.os.IBatteryPropertiesRegistrar;
 import android.os.IPowerManager;
+import android.os.ISecurityStateManager;
 import android.os.IThermalService;
 import android.os.IUserManager;
 import android.os.Looper;
 import android.os.PowerExemptionManager;
 import android.os.PowerManager;
+import android.os.SecurityStateManager;
 import android.os.ServiceManager;
 import android.os.ServiceManager.ServiceNotFoundException;
 import android.os.SystemVibrator;
@@ -324,6 +326,9 @@ final class SystemServiceRegistry {
         // Health Connect is reported as absent, as on a phone without the module: androidx's HealthConnectClient then
         // answers SDK_UNAVAILABLE (getSdkStatus asks for this service), and apps take their path without it.
         cached(Context.HEALTHCONNECT_SERVICE, android.health.connect.HealthConnectManager.class, ctx -> null);
+        cached(Context.SECURITY_STATE_SERVICE, SecurityStateManager.class,
+                ctx -> new SecurityStateManager(ISecurityStateManager.Stub.asInterface(
+                        ServiceManager.getServiceOrThrow(Context.SECURITY_STATE_SERVICE))));
         cached(Context.MEDIA_COMMUNICATION_SERVICE, android.media.MediaCommunicationManager.class,
                 ctx -> new android.media.MediaCommunicationManager(ctx.getOuterContext()));
         // Services bundle C part 1 (service inventory): the IPsec, VPN management and connectivity diagnostics managers.

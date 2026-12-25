@@ -3503,6 +3503,11 @@ frameworks_base/core/java/com/android/internal/util/function/UndecConsumer.java
 frameworks_base/core/java/com/android/internal/util/function/UndecFunction.java
 frameworks_base/core/java/com/android/internal/util/function/UndecPredicate.java
 
+# The security state service (SecurityStateManager over Minato's SecurityStateService): the patch levels and kernel
+# version an app reads from getGlobalSecurityState.
+frameworks_base/core/java/android/os/ISecurityStateManager.aidl
+frameworks_base/core/java/android/os/SecurityStateManager.java
+
 # PdfRenderer and the pdf module's API 35 family (framework-pdf at the tag, framework-v's PdfRenderer), over
 # libpdfclient.so's natives (framework/native/pdfclient) and our Flags and PdfStatsLog (framework/java).
 pdf_java/pdf/framework-v/java/android/graphics/pdf/PdfRenderer.java

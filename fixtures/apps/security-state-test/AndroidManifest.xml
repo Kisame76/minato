@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test of android.os.SecurityStateManager (security-state-test): the global security state's keys and values
+     as an app reads them. The launcher activity is the framework's own android.app.Activity, so that `am start`
+     starts the process on Android; the probes run in the application's onCreate. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.securitystate" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <queries>
+    <package android:name="com.android.modulemetadata"/>
+    <package android:name="com.android.webview"/>
+    <package android:name="com.google.android.webview"/>
+  </queries>
+  <application android:label="security-state-test"
+      android:name="io.github.kisame76.minato.test.securitystate.StateApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

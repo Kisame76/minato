@@ -1,0 +1,11 @@
+I/security-state-test: service by name: true
+I/security-state-test: service by class: true
+I/security-state-test: keys: [com.android.modulemetadata, com.android.webview, kernel_version, system_spl, vendor_spl]
+I/security-state-test: value com.android.modulemetadata: "15"
+I/security-state-test: value com.android.webview: "124.0.6367.219"
+I/security-state-test: value kernel_version: "6.6.30"
+I/security-state-test: value system_spl: "2024-09-05"
+I/security-state-test: value vendor_spl: ""
+I/security-state-test: system patch level is Build.VERSION.SECURITY_PATCH: true
+I/security-state-test: os.version starts with the kernel version: true
+I/security-state-test: done
