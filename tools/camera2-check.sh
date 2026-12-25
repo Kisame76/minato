@@ -8,7 +8,8 @@
 # triggers, stills, the stop, a new session and a second device on the same surfaces and the closes, as every Android
 # 15 camera answers them. The model's two cameras do not run together, as the iPhone's, which the emulator's one cannot
 # show: the granted twin's device lines must say that another camera's open takes the camera from its device
-# (onDisconnected, no error), twice.
+# (onDisconnected, no error), twice. Then camera2-controls-test with the grant: the zoom ratio and the torch, through a
+# request and through CameraManager, each as a rule of the camera's flash unit and zoom range.
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/camera2-check.sh
 set -euo pipefail
@@ -29,12 +30,14 @@ tools/build-framework.sh >/dev/null
 # still come before the session's onReady.
 export MINATO_CAMERA_MODEL_DRAW_MS=20
 status=0
-for app in camera2-test camera2-test-granted; do
+for app in camera2-test camera2-test-granted camera2-controls-test; do
   tools/build-java-test-app.sh "$app" >/dev/null
-  grant=denied package=io.github.kisame76.minato.test.camera2
+  grant=denied package=io.github.kisame76.minato.test.camera2 class=$package.Camera2Application
   if [[ "$app" == camera2-test-granted ]]; then grant=granted package=${package}granted; fi
-  MINATO_GRANT_CAMERA=$grant MINATO_ANGLE="$ANGLE" python3 framework/tests/java_app_run.py "$app" "$package" \
-    io.github.kisame76.minato.test.camera2.Camera2Application \
+  if [[ "$app" == camera2-controls-test ]]; then
+    grant=granted package=io.github.kisame76.minato.test.camera2controls class=$package.Camera2ControlsApplication
+  fi
+  MINATO_GRANT_CAMERA=$grant MINATO_ANGLE="$ANGLE" python3 framework/tests/java_app_run.py "$app" "$package" "$class" \
     build/art build/bionic/lib build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
     "$NATIVE/importer/converter/apk-convert" "$NATIVE/graphics/tests/graphics-run" "build/$app-check" \
     build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \

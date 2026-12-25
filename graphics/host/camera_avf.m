@@ -51,6 +51,7 @@ enum {
     linux_eagain = 11,
     linux_enomem = 12,
     linux_eacces = 13,
+    linux_ebusy = 16,
     linux_enodev = 19,
     linux_einval = 22,
     linux_enospc = 28,
@@ -322,7 +323,9 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
     MinatoAVFFrame *frame = [MinatoAVFFrame new];
     if (frame != nil) {
         describe_frame(self, frame, &request, timestamp);
-        frame->frame.states = last_states;
+        // Lit while the torch is (FLASH_MODE_TORCH, which camera2 reports as FLASH_STATE_FIRED); the 3A states carry
+        // the flash's charge.
+        frame->frame.states = last_states | (device.torchActive ? APKRT_CAMERA_STATE_FLASH_FIRED : 0u);
         give_image(self, frame, request.targets, image);
         frame->single = single;
         [captured addObject:frame];
@@ -440,14 +443,17 @@ static dispatch_queue_t stand_downs(void) {
 /* A lost camera's device stands down: its session stops, which keeps iOS from running it again once an interruption
    ends, and the torch, a device setting of the camera's, goes off; on the stand-downs' queue, so that a loss's and a
    close's never overlap. stopRunning blocks; never on the session's own queue. */
-static void stand_down_now(MinatoAVFCamera *camera) {
-    if (camera->session.running) [camera->session stopRunning];
-    AVCaptureDevice *device = devices[camera->index];
+static void torch_off(AVCaptureDevice *device) {
     NSError *error = nil;
     if (device.torchActive && [device lockForConfiguration:&error]) {
         device.torchMode = AVCaptureTorchModeOff;
         [device unlockForConfiguration];
     }
+}
+
+static void stand_down_now(MinatoAVFCamera *camera) {
+    if (camera->session.running) [camera->session stopRunning];
+    torch_off(devices[camera->index]);
 }
 
 static void stand_down(MinatoAVFCamera *camera) {
@@ -463,6 +469,11 @@ static int open_camera(void *context, uint32_t index, uint64_t *handle) {
     if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo] != AVAuthorizationStatusAuthorized) {
         return -linux_eacces;
     }
+    // A torch set without a session (APKRT_CAMERA_TORCH) goes off, as Android turns it off when an app opens the
+    // camera; from now on the camera's requests own it.
+    dispatch_sync(stand_downs(), ^{
+      torch_off(devices[index]);
+    });
     @autoreleasepool {
         MinatoAVFCamera *camera = [MinatoAVFCamera new];
         if (camera == nil) return -linux_enomem;
@@ -844,9 +855,33 @@ static void close_camera(void *context, uint64_t handle) {
     }
 }
 
+/* The torch without an open camera (APKRT_CAMERA_TORCH, CameraManager.setTorchMode): iOS lets an app set a device's
+   torch without a session. An open camera's own requests own its torch (the runtime answers -EBUSY for it first), its
+   open and its close turn it off; on the stand-downs' queue, so that a torch and a stand-down never overlap. -EBUSY
+   when iOS keeps the device's configuration for another app (Android's CAMERA_IN_USE). */
+static int torch(void *context, uint32_t camera, int on) {
+    (void)context;
+    find_cameras();
+    if (camera >= device_count || (on != 0 && on != 1)) return -linux_einval;
+    AVCaptureDevice *device = devices[camera];
+    const AVCaptureTorchMode mode = on ? AVCaptureTorchModeOn : AVCaptureTorchModeOff;
+    if (!device.hasTorch || ![device isTorchModeSupported:mode]) return -linux_enodev;
+    __block int answer = 0;
+    dispatch_sync(stand_downs(), ^{
+      NSError *error = nil;
+      if (![device lockForConfiguration:&error]) {
+          answer = -linux_ebusy;
+          return;
+      }
+      device.torchMode = mode;
+      [device unlockForConfiguration];
+    });
+    return answer;
+}
+
 static const struct apkrt_cameras functions = {count,    facts,  open_camera, configure, request,
                                                stop_repeating,   peek,        pop,       render,
-                                               discard,  render_window, flush,  close_camera, NULL};
+                                               discard,  render_window, flush,  close_camera, NULL, torch};
 
 int minato_graphics_set_cameras(void) {
     if (count(NULL) == 0) return minato_graphics_set_camera_model();

@@ -382,7 +382,12 @@ static BOOL capture(MinatoModelCamera *camera, const struct apkrt_camera_control
         camera->exposing--;
         frame->frame.states |= APKRT_CAMERA_STATE_EXPOSING;
     }
-    if (models[camera->index].flash) frame->frame.states |= APKRT_CAMERA_STATE_FLASH_READY;
+    // A flash unit is charged, and lit for a frame whose request has the torch on (FLASH_MODE_TORCH), which camera2
+    // reports as FLASH_STATE_FIRED.
+    if (models[camera->index].flash) {
+        const BOOL torch = controls->flash_mode == 2;
+        frame->frame.states |= torch ? APKRT_CAMERA_STATE_FLASH_FIRED : APKRT_CAMERA_STATE_FLASH_READY;
+    }
     frame->frame.focus_distance = autofocus ? 1.0f : 0.0f;
     for (uint32_t n = 0; n < camera->stream_count; n++) {
         if ((targets & (1u << n)) == 0) continue;
@@ -517,9 +522,17 @@ static void close_camera(void *context, uint64_t handle) {
     pthread_mutex_unlock(&state_lock);
 }
 
+/* The torch without an open camera (APKRT_CAMERA_TORCH, CameraManager.setTorchMode): the back camera's flash unit
+   takes it, the front camera has none. The model has no lamp, so a torch is set once the camera has a flash unit. */
+static int torch(void *context, uint32_t camera, int on) {
+    (void)context;
+    if (camera >= 2 || (on != 0 && on != 1)) return -linux_einval;
+    return models[camera].flash ? 0 : -linux_enodev;
+}
+
 static const struct apkrt_cameras functions = {count,    facts,  open_camera, configure, request,
                                                stop_repeating,   peek,        pop,       render,
-                                               discard,  render_window, flush,  close_camera, NULL};
+                                               discard,  render_window, flush,  close_camera, NULL, torch};
 
 const struct apkrt_cameras *minato_graphics_camera_model(void) {
     return &functions;

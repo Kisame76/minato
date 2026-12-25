@@ -1,0 +1,24 @@
+I/camera2-controls-test: CAMERA granted: true
+I/camera2-controls-test: a back camera: true
+I/camera2-controls-test: zoom ratio range: listed true, from at most 1 to at least 1 true
+I/camera2-controls-test: torch callback at its registration: off with a flash unit, nothing without: true
+I/camera2-controls-test: setTorchMode on: heard on with a flash unit, IllegalArgumentException without: true
+I/camera2-controls-test: setTorchMode off: heard off with a flash unit, IllegalArgumentException without: true
+I/camera2-controls-test: opened: true
+I/camera2-controls-test: torch while the camera is open: unavailable with a flash unit, nothing new without: true
+I/camera2-controls-test: session configured: true
+I/camera2-controls-test: first result within 5 s true
+I/camera2-controls-test: zoom ratio at the range's most: its result the same true
+I/camera2-controls-test: zoom ratio beyond the range: the request refused, or its result within the range true
+I/camera2-controls-test: zoom ratio at the range's least: its result the same true
+I/camera2-controls-test: the digital zoom's most: listed true, at least 1 true
+I/camera2-controls-test: a crop region of half the array: its result's the same true, the zoom ratio 1 true
+I/camera2-controls-test: a crop region in a corner, and one beside the center: the result's holds it, or is centered true true
+I/camera2-controls-test: a crop region of half the array beside a zoom ratio of 2: its result's the whole array true, the zoom ratio 2 true
+I/camera2-controls-test: torch request: its result's flash mode TORCH true, its flash state fired with a flash unit, unavailable without true
+I/camera2-controls-test: torch off by request: its result's flash state no longer fired true
+I/camera2-controls-test: closed: onClosed within 3 s true
+I/camera2-controls-test: torch after the close: off again with a flash unit, nothing new without: true
+I/camera2-controls-test: still 1 beside a preview: frames before true, within 5 s true, size as asked true, starts as a JPEG true, its result in the sensor's orientation true, frames after true, closed true
+I/camera2-controls-test: still 2 beside a preview: frames before true, within 5 s true, size as asked true, starts as a JPEG true, its result in the sensor's orientation true, frames after true, closed true
+I/camera2-controls-test: done

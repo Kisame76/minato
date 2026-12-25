@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ADR-0073 step d's camera2 controls test (camera2-controls-test), with CAMERA, which the harness grants before the
+     start: the zoom ratio and the torch, through a capture request and through CameraManager's setTorchMode and
+     TorchCallback, each checked as a rule that holds for any camera's flash unit and zoom range. The launcher
+     activity is the framework's own android.app.Activity, so that `am start` starts the process on Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.camera2controls" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <application android:label="Camera2 Controls Test"
+      android:name="io.github.kisame76.minato.test.camera2controls.Camera2ControlsApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

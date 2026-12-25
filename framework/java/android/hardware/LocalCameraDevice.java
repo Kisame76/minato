@@ -27,6 +27,7 @@
 package android.hardware;
 
 import android.graphics.ImageFormat;
+import android.graphics.Rect;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
@@ -78,6 +79,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     private final ICameraDeviceCallbacks mCallbacks;
     private final CameraCharacteristics mCharacteristics;
     private final long mLongestReadout;  // SENSOR_ROLLING_SHUTTER_SKEW of every result, see longestReadout
+    private final Rect mArray;  // the active array, whose size the crop and metering regions are in
     private final CameraMetadataNative mCharacteristicsMetadata;
     private final ExecutorService mCallbackThread;
     private final Object mLock = new Object();
@@ -125,6 +127,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         boolean admitted;  // its frame is between onFrame and onDelivered
         ThreeA.Controls controls;
         float zoom;
+        boolean zoomByCrop;  // its zoom ratio is 1: the crop region zooms
     }
 
     /** A frame to deliver, or a single capture that failed. */
@@ -146,6 +149,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         mCharacteristicsMetadata = characteristics;
         mCharacteristics = new CameraCharacteristics(new CameraMetadataNative(characteristics));
         mLongestReadout = longestReadout(mCharacteristics);
+        mArray = mCharacteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
         mCallbackThread = Executors.newSingleThreadExecutor(r -> new Thread(r, "CameraCallbacks " + cameraId));
     }
 
@@ -419,16 +423,41 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         return false;
     }
 
-    private static void region(MeteringRectangle[] regions, int[] into, int at) {
+    /** The first region in the zoomed picture's coordinates: {@code zoom} is the crop region's, else 1. */
+    private void region(MeteringRectangle[] regions, float zoom, int[] into, int at) {
         if (regions == null || regions.length == 0 || regions[0].getMeteringWeight() == 0) {
             return;
         }
         MeteringRectangle region = regions[0];
-        into[at] = region.getX();
-        into[at + 1] = region.getY();
-        into[at + 2] = region.getX() + region.getWidth();
-        into[at + 3] = region.getY() + region.getHeight();
+        into[at] = zoomed(region.getX(), mArray.width(), zoom);
+        into[at + 1] = zoomed(region.getY(), mArray.height(), zoom);
+        into[at + 2] = zoomed(region.getX() + region.getWidth(), mArray.width(), zoom);
+        into[at + 3] = zoomed(region.getY() + region.getHeight(), mArray.height(), zoom);
         into[at + 4] = region.getMeteringWeight();
+    }
+
+    private static int zoomed(int at, int size, float zoom) {
+        if (zoom == 1f) {
+            return at;
+        }
+        return Math.max(0, Math.min(size, Math.round((at - size / 2f) * zoom + size / 2f)));
+    }
+
+    /**
+     * The zoom ratio a crop region stands for when the request's ratio is 1, the only zoom of apps from before Android
+     * 11, on a camera that zooms about the center: the most that keeps the whole region in the picture, as Android's
+     * ZoomRatioMapper derives it, so 1 for a region in a corner or wholly on one side of the center.
+     */
+    private float zoomOf(Rect crop) {
+        float x = mArray.width() / 2f;
+        float y = mArray.height() / 2f;
+        return Math.min(Math.min(zoomTo(x - crop.left, x), zoomTo(crop.right - x, x)),
+                Math.min(zoomTo(y - crop.top, y), zoomTo(crop.bottom - y, y)));
+    }
+
+    /** The zoom at which an edge {@code away} from the center is the picture's, {@code half} its size without. */
+    private static float zoomTo(float away, float half) {
+        return Math.max(half / away, 1f);
     }
 
     /** A request's host controls, each within what the camera lists, as natives' nativeRequest packs them. */
@@ -475,11 +504,14 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         }
         v[12] = fps != null ? fps.getLower() : 0;
         v[13] = fps != null ? fps.getUpper() : 0;
-        region(request.get(CaptureRequest.CONTROL_AF_REGIONS), v, 14);
-        region(request.get(CaptureRequest.CONTROL_AE_REGIONS), v, 19);
         Range<Float> zooms = c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
         Float zoom = request.get(CaptureRequest.CONTROL_ZOOM_RATIO);
-        pending.zoom = zooms == null ? 1f : zooms.clamp(zoom != null ? zoom : 1f);
+        Rect crop = request.get(CaptureRequest.SCALER_CROP_REGION);
+        pending.zoomByCrop = zoom == null || zoom == 1f;
+        float asked = !pending.zoomByCrop ? zoom : crop != null && !crop.isEmpty() ? zoomOf(crop) : 1f;
+        pending.zoom = zooms == null ? 1f : zooms.clamp(asked);
+        region(request.get(CaptureRequest.CONTROL_AF_REGIONS), pending.zoomByCrop ? pending.zoom : 1f, v, 14);
+        region(request.get(CaptureRequest.CONTROL_AE_REGIONS), pending.zoomByCrop ? pending.zoom : 1f, v, 19);
         ThreeA.Controls controls = new ThreeA.Controls();
         controls.afMode = v[0];
         controls.afTrigger = v[1];
@@ -867,7 +899,14 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
                 : (ready.hostStates & 16) != 0 ? CaptureResult.FLASH_STATE_FIRED
                 : (ready.hostStates & 32) != 0 ? CaptureResult.FLASH_STATE_READY : CaptureResult.FLASH_STATE_CHARGING;
         result.set(CaptureResult.FLASH_STATE, flashState);
-        result.set(CaptureResult.CONTROL_ZOOM_RATIO, ready.zoom);
+        // What was cropped, in the coordinates of the request: a crop region's zoom as the region, beside a ratio of 1.
+        boolean byCrop = ready.pending.zoomByCrop;
+        int width = byCrop ? Math.round(mArray.width() / ready.zoom) : mArray.width();
+        int height = byCrop ? Math.round(mArray.height() / ready.zoom) : mArray.height();
+        int left = (mArray.width() - width) / 2;
+        int top = (mArray.height() - height) / 2;
+        result.set(CaptureResult.SCALER_CROP_REGION, new Rect(left, top, left + width, top + height));
+        result.set(CaptureResult.CONTROL_ZOOM_RATIO, byCrop ? 1f : ready.zoom);
         result.set(CaptureResult.REQUEST_PIPELINE_DEPTH, (byte) 2);
         result.set(CaptureResult.STATISTICS_SCENE_FLICKER, CaptureResult.STATISTICS_SCENE_FLICKER_NONE);
         return result;

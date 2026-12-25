@@ -5,10 +5,12 @@
  * vendor tags. A camera's characteristics are built by the natives from its facts as a LIMITED device lists them
  * (camera_characteristics.cpp); without the app's CAMERA grant the keys that need it are left out, as cameraservice
  * leaves them out for such a client [read: CameraService.cpp at android-15.0.0_r1]. An ID that is not a camera is
- * refused with cameraservice's ILLEGAL_ARGUMENT and its message. The torch without an open device (setTorchMode) is
- * refused, as the camera call has none yet; a request's FLASH_MODE lights it. Every other call is AIDL's Default
- * answer. Not under com.android.minato, whose classes tools/framework-host-check.sh compiles on the host without
- * android.*.
+ * refused with cameraservice's ILLEGAL_ARGUMENT and its message. The torch of a camera with a flash unit
+ * (setTorchMode, the camera call's TORCH): its status goes to every listener on a thread of their own, as
+ * cameraservice's oneway calls arrive: AVAILABLE_OFF for each such camera once a listener is added, AVAILABLE_ON or
+ * AVAILABLE_OFF at a change, NOT_AVAILABLE while a device holds the camera (a torch that was on goes off before the
+ * device opens) and AVAILABLE_OFF after its close. Every other call is AIDL's Default answer. Not under
+ * com.android.minato, whose classes tools/framework-host-check.sh compiles on the host without android.*.
  */
 package android.hardware;
 
@@ -29,14 +31,24 @@ import android.os.ServiceSpecificException;
 
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class LocalCameraService extends ICameraService.Default {
-    private static final int EACCES = 13, EBUSY = 16;
+    private static final int EACCES = 13, EBUSY = 16, ENODEV = 19;
 
     private final Binder mBinder = new Binder();
     /** The open devices by camera index. */
     private final java.util.Map<Integer, LocalCameraDevice> mOpen = new java.util.HashMap<>();
+    /** The listeners of addListener. */
+    private final List<ICameraServiceListener> mListeners = new CopyOnWriteArrayList<>();
+    /** The torch statuses (ICameraServiceListener.TORCH_STATUS_*) by camera index; AVAILABLE_OFF when not here. */
+    private final java.util.Map<Integer, Integer> mTorch = new java.util.HashMap<>();
+    /** The listeners' thread, made at the first status to tell. */
+    private ExecutorService mNotifier;
 
     private LocalCameraService() {
         mBinder.attachInterface(this, ICameraService.Stub.DESCRIPTOR);
@@ -57,6 +69,9 @@ public final class LocalCameraService extends ICameraService.Default {
 
     /** Camera {@code index}'s characteristics as a compact camera_metadata buffer, or null when its facts fail. */
     private static native byte[] nativeCharacteristics(int index, boolean granted);
+
+    /** The camera call's TORCH: 0 once camera {@code index}'s torch is on or off, else the call's -errno. */
+    private static native int nativeTorch(int index, boolean on);
 
     /** The camera's index for an ID of ours ("0", "1"...), or -1. */
     static int indexOf(String cameraId) {
@@ -118,6 +133,24 @@ public final class LocalCameraService extends ICameraService.Default {
         return features;
     }
 
+    private static volatile boolean[] sFlashUnits;
+
+    /** Which cameras have a flash unit (FLASH_INFO_AVAILABLE), by index. Read once per process. */
+    static boolean[] flashUnits() {
+        boolean[] units = sFlashUnits;
+        if (units != null) {
+            return units;
+        }
+        units = new boolean[nativeCount()];
+        for (int index = 0; index < units.length; index++) {
+            byte[] bytes = nativeCharacteristics(index, false);
+            units[index] = bytes != null && Boolean.TRUE.equals(
+                    new CameraCharacteristics(metadata(bytes)).get(CameraCharacteristics.FLASH_INFO_AVAILABLE));
+        }
+        sFlashUnits = units;
+        return units;
+    }
+
     /** A camera_metadata buffer in through the metadata's parcel form, one byte array of it (its natives). */
     static CameraMetadataNative metadata(byte[] bytes) {
         Parcel parcel = Parcel.obtain();
@@ -147,18 +180,108 @@ public final class LocalCameraService extends ICameraService.Default {
             status.deviceId = 0;
             statuses[index] = status;
         }
+        if (listener != null) {
+            mListeners.add(listener);
+            // cameraservice sends its torch map to a new listener at once: each camera with a flash unit.
+            boolean[] flash = flashUnits();
+            for (int index = 0; index < flash.length; index++) {
+                if (flash[index]) {
+                    tell(listener, torchStatus(index), index);
+                }
+            }
+        }
         return statuses;
+    }
+
+    @Override
+    public void removeListener(ICameraServiceListener listener) {
+        mListeners.remove(listener);
     }
 
     @Override
     public void setTorchMode(String cameraId, boolean enabled, IBinder clientBinder, int deviceId,
             int devicePolicy) {
-        if (indexOf(cameraId) < 0) {
+        int index = indexOf(cameraId);
+        if (index < 0) {
             throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "setTorchMode:2996: Camera ID \"" + cameraId
                     + "\" is a not valid camera ID");
         }
-        throw new ServiceSpecificException(ERROR_INVALID_OPERATION, "setTorchMode: Camera \"" + cameraId
-                + "\": no torch without an open camera");
+        if (!flashUnits()[index]) {
+            throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "setTorchMode: Camera \"" + cameraId
+                    + "\" does not have a flash unit");
+        }
+        int answer;
+        synchronized (mTorch) {
+            answer = torchStatus(index) == ICameraServiceListener.TORCH_STATUS_NOT_AVAILABLE
+                    ? -EBUSY : nativeTorch(index, enabled);
+            if (answer == 0) {
+                mTorch.put(index, enabled ? ICameraServiceListener.TORCH_STATUS_AVAILABLE_ON
+                        : ICameraServiceListener.TORCH_STATUS_AVAILABLE_OFF);
+            }
+        }
+        if (answer == -EBUSY) {
+            throw new ServiceSpecificException(ERROR_CAMERA_IN_USE, "setTorchMode: Torch for camera \""
+                    + cameraId + "\" is not available due to an existing camera user");
+        } else if (answer == -ENODEV) {
+            throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "setTorchMode: Camera \"" + cameraId
+                    + "\" does not have a flash unit");
+        } else if (answer != 0) {
+            throw new ServiceSpecificException(ERROR_INVALID_OPERATION, "setTorchMode: Camera \"" + cameraId
+                    + "\": the host could not set its torch (" + answer + ")");
+        }
+        tellAll(index, enabled ? ICameraServiceListener.TORCH_STATUS_AVAILABLE_ON
+                : ICameraServiceListener.TORCH_STATUS_AVAILABLE_OFF);
+    }
+
+    /** Camera {@code index}'s torch status. */
+    private int torchStatus(int index) {
+        synchronized (mTorch) {
+            Integer status = mTorch.get(index);
+            return status != null ? status : ICameraServiceListener.TORCH_STATUS_AVAILABLE_OFF;
+        }
+    }
+
+    /** A camera's torch status changes: every listener hears it, once the camera has a flash unit. */
+    private void torchChanged(int index, int status) {
+        boolean[] flash = flashUnits();
+        if (index >= flash.length || !flash[index]) {
+            return;
+        }
+        synchronized (mTorch) {
+            mTorch.put(index, status);
+        }
+        tellAll(index, status);
+    }
+
+    private void tellAll(int index, int status) {
+        for (ICameraServiceListener listener : mListeners) {
+            tell(listener, status, index);
+        }
+    }
+
+    /**
+     * Tells one listener a torch status on the listeners' thread, after the call that caused it, as cameraservice's
+     * oneway calls arrive, and never under a lock of this service's (CameraManager's listener takes its own).
+     */
+    private void tell(ICameraServiceListener listener, int status, int index) {
+        notifier().execute(() -> {
+            try {
+                listener.onTorchStatusChanged(status, Integer.toString(index), 0);
+            } catch (android.os.RemoteException e) {
+                // A listener in this process does not throw it.
+            }
+        });
+    }
+
+    private synchronized ExecutorService notifier() {
+        if (mNotifier == null) {
+            mNotifier = Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "CameraServiceListeners");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+        return mNotifier;
     }
 
     @Override
@@ -205,7 +328,17 @@ public final class LocalCameraService extends ICameraService.Default {
         }
         LocalCameraDevice device = new LocalCameraDevice(this, index, cameraId, callbacks,
                 getCameraCharacteristics(cameraId, targetSdkVersion, rotationOverride, deviceId, devicePolicy));
+        // cameraservice turns a camera's torch off before a device opens it. The host's open does it too (for every
+        // opener, the legacy Camera's as well); here first, so that the status is right when the open fails.
+        boolean torchWasOn;
+        synchronized (mTorch) {
+            torchWasOn = torchStatus(index) == ICameraServiceListener.TORCH_STATUS_AVAILABLE_ON
+                    && nativeTorch(index, false) == 0;
+        }
         int opened = device.open();
+        if (opened != 0 && torchWasOn) {
+            torchChanged(index, ICameraServiceListener.TORCH_STATUS_AVAILABLE_OFF);
+        }
         if (opened == -EACCES) {
             throw new ServiceSpecificException(ERROR_PERMISSION_DENIED, "connectDevice: Camera \"" + cameraId
                     + "\": the camera is not allowed for this app");
@@ -219,13 +352,18 @@ public final class LocalCameraService extends ICameraService.Default {
         synchronized (mOpen) {
             mOpen.put(index, device);
         }
+        torchChanged(index, ICameraServiceListener.TORCH_STATUS_NOT_AVAILABLE);
         return device;
     }
 
-    /** A device's close: the camera is no longer its. */
+    /** A device's close: the camera is no longer its, and its torch is available again (off, as the close left it). */
     void closed(int index, LocalCameraDevice device) {
+        boolean was;
         synchronized (mOpen) {
-            mOpen.remove(index, device);
+            was = mOpen.remove(index, device);
+        }
+        if (was) {
+            torchChanged(index, ICameraServiceListener.TORCH_STATUS_AVAILABLE_OFF);
         }
     }
 

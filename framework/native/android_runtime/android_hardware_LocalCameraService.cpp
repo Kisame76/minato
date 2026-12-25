@@ -1,7 +1,7 @@
 // The natives of Minato's local camera service (android.hardware.LocalCameraService, ADR-0073 decision 5): the host's
-// cameras through the camera call (guest_interface.h), and a camera's camera2 characteristics built from its facts
+// cameras through the camera call (guest_interface.h), a camera's camera2 characteristics built from its facts
 // (camera_characteristics.h) as one compact camera_metadata buffer, the bytes CameraMetadataNative's parcel form
-// holds.
+// holds, and the torch of a camera no device holds (TORCH).
 #define LOG_TAG "LocalCameraService"
 
 #include <errno.h>
@@ -65,9 +65,19 @@ jbyteArray LocalCameraService_characteristics(JNIEnv *env, jclass, jint index, j
     return array;
 }
 
+// The camera call's TORCH: camera index's torch on or off while no device holds it; 0 or the call's -errno.
+jint LocalCameraService_torch(JNIEnv *, jclass, jint index, jboolean on) {
+    if (index < 0) return -EINVAL;
+    apkrt_camera call{};
+    call.camera = static_cast<uint32_t>(index);
+    call.count = on ? 1u : 0u;
+    return static_cast<jint>(camera_call(APKRT_CAMERA_TORCH, &call));
+}
+
 const JNINativeMethod gMethods[] = {
         {"nativeCount", "()I", (void *)LocalCameraService_count},
         {"nativeCharacteristics", "(IZ)[B", (void *)LocalCameraService_characteristics},
+        {"nativeTorch", "(IZ)I", (void *)LocalCameraService_torch},
 };
 
 }  // namespace
