@@ -97,7 +97,8 @@ constexpr int64_t kForever = INT64_MAX;
 constexpr int32_t kMostChannels = 28;  // Android's FCC_LIMIT; the runtime takes APKRT_AUDIO_CHANNELS
 
 aaudio_policy_t mmap_policy = AAUDIO_UNSPECIFIED;
-aaudio_session_id_t last_session_id = 0;
+// The process's audio sessions (minato_AAudio_newSessionId): the last one's number, without its use bits.
+uint32_t last_session = 0;
 
 int64_t now(clockid_t clock) {
     timespec time;
@@ -712,10 +713,11 @@ aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder* builder, AAu
     }
 
     const bool input = builder->direction == AAUDIO_DIRECTION_INPUT;
-    // The stream's session: an asked-for one, or one allocated here; the runtime plays an output stream through the
-    // effects of that session (audio_effect). A negative one (NONE) is no session.
+    // The stream's session: an asked-for one, or a new one of the process's (minato_AAudio_newSessionId); the
+    // runtime plays an output stream through the effects of that session (audio_effect). A negative one (NONE) is no
+    // session.
     const aaudio_session_id_t session = builder->session_id == AAUDIO_SESSION_ID_ALLOCATE
-                                            ? __atomic_add_fetch(&last_session_id, 1, __ATOMIC_RELAXED)
+                                            ? minato_AAudio_newSessionId()
                                             : builder->session_id;
     apkrt_audio_config config = {builder->sample_rate, channels, builder->performance_mode, 0, 0,
                                  input ? builder->buffer_capacity : 0, 0, input ? 1 : 0, session > 0 ? session : 0};
@@ -1036,6 +1038,16 @@ bool AAudioStream_isPrivacySensitive(AAudioStream* stream) {
 void minato_AAudioStream_setCallbackFrames(AAudioStream* stream, int32_t frames) {
     if (stream == nullptr || !on_own_thread(stream)) return;
     stream->given = frames < 0 ? 0 : frames;
+}
+
+int32_t minato_AAudio_newSessionId(void) {
+    // AudioFlinger::nextUniqueId(AUDIO_UNIQUE_ID_USE_SESSION): steps of AUDIO_UNIQUE_ID_USE_MAX (8), the use (1) in the
+    // low three bits, skipping 0 and -1 when the counter wraps.
+    uint32_t id;
+    do {
+        id = ((__atomic_add_fetch(&last_session, 1, __ATOMIC_RELAXED)) << 3) | 1;
+    } while (id == 1 || id == 0xfffffff9u);
+    return static_cast<int32_t>(id);
 }
 
 void minato_AAudioStream_claimCallbackFrames(AAudioStream* stream) {

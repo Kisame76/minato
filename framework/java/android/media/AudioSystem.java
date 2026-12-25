@@ -2,7 +2,8 @@
 // stub (Android 15's natives return the limits, android_media_AudioSystem.cpp [read]), and the plain
 // Java of AOSP's AudioSystem that names devices: the error codes, the native device types and their names, as
 // android-15.0.0_r1 has them, verbatim from "Error codes" to the device names. The natives of the audio server are
-// not here; the audio manager step owns them.
+// not here; the audio manager step owns them. newAudioSessionId is the one native: libaaudio's session counter,
+// registered with AudioTrack's natives (android_media_AudioTrack.cpp).
 package android.media;
 
 import android.annotation.IntDef;
@@ -42,6 +43,14 @@ public class AudioSystem {
      */
     /** @hide */
     public static final int AUDIO_SESSION_ALLOCATE = 0;  // MediaPlayer's (ADR-0060 e2e1)
+
+    /**
+     * A new audio session id, as the audio server gives one to any player or recorder: positive, its low three bits
+     * 1, larger than the one before. AudioManager.generateAudioSessionId and AudioTrack's and AudioRecord's
+     * AUDIO_SESSION_ID_GENERATE take theirs here, MediaPlayer and AAudio from the same counter in libaaudio.
+     * @hide
+     */
+    public static native int newAudioSessionId();
 
     /** @hide */
     public static final int SUCCESS            = 0;

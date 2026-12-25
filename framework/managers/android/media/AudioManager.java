@@ -41,6 +41,20 @@ class AudioManager {
         return sService;
     }
 
+    /**
+     * AOSP's: a new audio session id from the process's one counter (AudioSystem.newAudioSessionId), which
+     * AudioTrack, AudioRecord, MediaPlayer and AAudio share, so that an effect on it shapes only what plays in it.
+     */
+    public int generateAudioSessionId() {
+        int session = AudioSystem.newAudioSessionId();
+        if (session > 0) {
+            return session;
+        } else {
+            Log.e(TAG, "Failure to generate a new audio session ID");
+            return ERROR;
+        }
+    }
+
     /** AOSP's: a new Spatializer over the audio service, which has none (LocalAudioService). */
     public @NonNull Spatializer getSpatializer() {
         return new Spatializer(this);

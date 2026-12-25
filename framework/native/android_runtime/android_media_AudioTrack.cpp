@@ -114,6 +114,13 @@ void set_callback_frames(AAudioStream *stream, int32_t frames) {
     if (set != nullptr) set(stream, frames);
 }
 
+/// AudioSystem.newAudioSessionId: a new session of the process's one counter, libaaudio's (guest_interface.h), which
+/// MediaPlayer and AAudio's AAUDIO_SESSION_ID_ALLOCATE share; through dlsym, once, as above. ERROR (-1) without it.
+jint new_audio_session_id(JNIEnv *, jclass) {
+    static const auto next = reinterpret_cast<int32_t (*)()>(dlsym(RTLD_DEFAULT, "minato_AAudio_newSessionId"));
+    return next != nullptr ? next() : -1;
+}
+
 aaudio_data_callback_result_t pull(AAudioStream *stream, void *user, void *audio, int32_t count) {
     Track &track = *static_cast<Track *>(user);
     float *out = static_cast<float *>(audio);
@@ -371,9 +378,15 @@ const JNINativeMethod kMethods[] = {
     {"nativeSetVolume", "(JFF)V", reinterpret_cast<void *>(set_volume)},
 };
 
+const JNINativeMethod kSystemMethods[] = {
+    {"newAudioSessionId", "()I", reinterpret_cast<void *>(new_audio_session_id)},
+};
+
 }  // namespace
 
 int register_android_media_AudioTrack(JNIEnv *env) {
+    // AudioSystem's one native too: the session counter that AudioTrack's AUDIO_SESSION_ID_GENERATE takes.
+    RegisterMethodsOrDie(env, "android/media/AudioSystem", kSystemMethods, NELEM(kSystemMethods));
     return RegisterMethodsOrDie(env, "android/media/AudioTrack", kMethods, NELEM(kMethods));
 }
 

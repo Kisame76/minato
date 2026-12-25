@@ -1130,8 +1130,11 @@ private:
 class MediaPlayer : public Listener, public std::enable_shared_from_this<MediaPlayer> {
 public:
     explicit MediaPlayer(JavaVM *vm) : mVm(vm) {
-        static std::atomic<int> sessions{0};
-        mAudioSessionId = (++sessions << 3) | 1;  // AudioSystem::newAudioUniqueId(AUDIO_UNIQUE_ID_USE_SESSION)
+        // AudioSystem::newAudioUniqueId(AUDIO_UNIQUE_ID_USE_SESSION): the process's one counter, libaaudio's
+        // (guest_interface.h), which AudioTrack, AudioRecord and AAudio share. The NDK's stub has no such name, so it
+        // comes through dlsym, once.
+        static const auto next = reinterpret_cast<int32_t (*)()>(dlsym(RTLD_DEFAULT, "minato_AAudio_newSessionId"));
+        mAudioSessionId = next != nullptr ? next() : 0;
     }
 
     void setListener(std::shared_ptr<JNIMediaPlayerListener> listener) {

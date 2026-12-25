@@ -2126,6 +2126,13 @@ void minato_AAudioStream_claimCallbackFrames(struct AAudioStreamStruct *stream);
 /// With 0 the thread waits a millisecond before it asks again. From another thread it does nothing.
 void minato_AAudioStream_setCallbackFrames(struct AAudioStreamStruct *stream, int32_t frames);
 
+/// In libaaudio.so: a new audio session id of the process, as Android's audio server gives one to every player and
+/// recorder of any app (AudioSystem::newAudioUniqueId(AUDIO_UNIQUE_ID_USE_SESSION)): positive, its low three bits 1,
+/// each one larger than the one before (9, 17, 25, ...). AAudio's AAUDIO_SESSION_ID_ALLOCATE, MediaPlayer and
+/// android.media.AudioSystem.newAudioSessionId (AudioManager.generateAudioSessionId, AudioTrack's and AudioRecord's
+/// AUDIO_SESSION_ID_GENERATE) take theirs from it, so that no two of them share a session and its effects.
+int32_t minato_AAudio_newSessionId(void);
+
 #ifdef __cplusplus
 }
 #endif

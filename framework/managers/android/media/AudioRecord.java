@@ -8,11 +8,9 @@ import android.annotation.NonNull;
 import android.util.Log;
 
 import java.nio.ByteBuffer;
-import java.util.concurrent.atomic.AtomicInteger;
 
 class AudioRecord {
     private static final String TAG = "android.media.AudioRecord";
-    private static final AtomicInteger sNextSession = new AtomicInteger(1);
 
     private final Object mRecordingStateLock = new Object();
     private int mState = STATE_UNINITIALIZED;
@@ -71,8 +69,10 @@ class AudioRecord {
             Log.e(TAG, "Error code -20 when initializing native AudioRecord object.");
             return;
         }
+        // A new session from the process's one counter (AudioSystem.newAudioSessionId), as AudioRecord::set takes
+        // one from the audio server for AUDIO_SESSION_ALLOCATE.
         mSessionId = sessionId != AudioManager.AUDIO_SESSION_ID_GENERATE ? sessionId
-                : (sNextSession.getAndIncrement() << 3) | 2;
+                : AudioSystem.newAudioSessionId();
         mState = STATE_INITIALIZED;
     }
 

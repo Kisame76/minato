@@ -24,7 +24,6 @@ import android.util.Log;
 
 import java.nio.ByteBuffer;
 import java.nio.NioUtils;
-import java.util.concurrent.atomic.AtomicInteger;
 
 class AudioTrack {
     private static final String TAG = "android.media.AudioTrack";
@@ -33,7 +32,6 @@ class AudioTrack {
     private static final float GAIN_MIN = 0.0f;
     private static final float GAIN_MAX = 1.0f;
     /** AudioSystem's AUDIO_UNIQUE_ID_USE_SESSION in a new ID's low bits, as the audio server makes session IDs. */
-    private static final AtomicInteger sNextSession = new AtomicInteger(1);
 
     private final Object mPlayStateLock = new Object();
     private int mState = STATE_UNINITIALIZED;
@@ -116,9 +114,11 @@ class AudioTrack {
         if (mDataLoadMode == MODE_STREAM) {
             frames = Math.max(frames, minFrameCount(mSampleRate));
         }
-        // The session comes first: the native stream plays through that session's audio effects.
+        // The session comes first: the native stream plays through that session's audio effects. A new one comes
+        // from the process's one counter (AudioSystem.newAudioSessionId), as AudioTrack::set takes one from the audio
+        // server for AUDIO_SESSION_ALLOCATE.
         final int session = sessionId != AudioManager.AUDIO_SESSION_ID_GENERATE ? sessionId
-                : (sNextSession.getAndIncrement() << 3) | 1;
+                : AudioSystem.newAudioSessionId();
         mNative = nativeCreate(mSampleRate, mChannelCount, mAudioFormat, frames, mDataLoadMode == MODE_STATIC,
                 performanceMode == PERFORMANCE_MODE_LOW_LATENCY, session);
         if (mNative == 0) {

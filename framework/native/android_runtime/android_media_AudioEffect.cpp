@@ -149,10 +149,35 @@ int instanceOf(JNIEnv *env, jobject thiz) {
     return static_cast<int>(env->GetLongField(thiz, gFields.nativeInstance));
 }
 
+/// Whether the app holds MODIFY_AUDIO_SETTINGS (its process's ActivityThread application), which Android's audio server
+/// asks of an effect on session 0, the whole output (AudioFlinger::createEffect: "no permission for
+/// AUDIO_SESSION_OUTPUT_MIX"). A normal permission: the app holds it when its manifest asks for it.
+bool modifiesAudioSettings(JNIEnv *env) {
+    jclass threadClass = env->FindClass("android/app/ActivityThread");
+    bool granted = true;  // no application yet: the framework's own effect
+    if (threadClass != nullptr) {
+        jmethodID current = env->GetStaticMethodID(threadClass, "currentApplication", "()Landroid/app/Application;");
+        jobject application = current != nullptr ? env->CallStaticObjectMethod(threadClass, current) : nullptr;
+        if (application != nullptr) {
+            jclass contextClass = env->FindClass("android/content/Context");
+            jmethodID check = contextClass != nullptr
+                                  ? env->GetMethodID(contextClass, "checkSelfPermission", "(Ljava/lang/String;)I")
+                                  : nullptr;
+            jstring name = env->NewStringUTF("android.permission.MODIFY_AUDIO_SETTINGS");
+            if (check != nullptr && name != nullptr) granted = env->CallIntMethod(application, check, name) == 0;
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return granted;
+}
+
 jint setup(JNIEnv *env, jobject thiz, jobject weakThis, jstring type, jstring uuid, jint priority, jint session,
            jint, jstring, jintArray id, jobjectArray desc, jobject, jboolean probe) {
     if (env->GetLongField(thiz, gFields.nativeInstance) != 0) {
         return minato::audiofx::kInvalidOperation;  // set up already
+    }
+    if (session == 0 && !modifiesAudioSettings(env)) {
+        return minato::audiofx::kNoInit;  // as Android 15's AudioEffect reports the audio server's refusal
     }
     std::lock_guard<std::mutex> hold(gLock);
     gEnv = env;
