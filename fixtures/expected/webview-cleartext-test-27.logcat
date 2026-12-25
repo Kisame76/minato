@@ -1,0 +1,25 @@
+I/webview-cleartext-test-27: target 27, LAN address true
+I/webview-cleartext-test-27: round 1 events [finished LOCAL/page, started LOCAL/page]
+I/webview-cleartext-test-27: round 1 title "page", page image IP load, image LOCAL load, script LOCAL load 1, style LOCAL load, fetch IP got data, fetch LOCAL got data, ws IP open, ws LOCAL open
+I/webview-cleartext-test-27: round 2 events [finished IP/page, started IP/page]
+I/webview-cleartext-test-27: round 2 title "page", page image IP load, image LOCAL load, script LOCAL load 1, style LOCAL load, fetch IP got data, fetch LOCAL got data, ws IP open, ws LOCAL open
+I/webview-cleartext-test-27: round 3 events [finished LOCAL/page2, started LOCAL/page2]
+I/webview-cleartext-test-27: round 3 title "page2", page -
+I/webview-cleartext-test-27: round 4 events [finished https://secure.invalid/, started https://secure.invalid/]
+I/webview-cleartext-test-27: round 4 title "mixed", page secure true at https:, image load, script load 1, style load, fetch got data, iframe ran
+I/webview-cleartext-test-27: round 5 events [finished https://secure.invalid/, mode NEVER_ALLOW read back 1, started https://secure.invalid/]
+I/webview-cleartext-test-27: round 5 title "mixed", page secure true at https:, image error, script error, style error, fetch TypeError, iframe none
+I/webview-cleartext-test-27: round 6 events [finished https://secure.invalid/, mode COMPATIBILITY_MODE read back 2, started https://secure.invalid/]
+I/webview-cleartext-test-27: round 6 title "mixed", page secure true at https:, image error, script error, style error, fetch TypeError, iframe none
+I/webview-cleartext-test-27: round 7 events [finished https://secure.invalid/, mode ALWAYS_ALLOW read back 0, started https://secure.invalid/]
+I/webview-cleartext-test-27: round 7 title "mixed", page secure true at https:, image error, script load 1, style load, fetch got data, iframe ran
+I/webview-cleartext-test-27: round 8 events [finished LOCAL/page, started LOCAL/page]
+I/webview-cleartext-test-27: round 8 title "page", page image IP load, image LOCAL load, script LOCAL load 1, style LOCAL load, fetch IP got data, fetch LOCAL got data, ws IP open, ws LOCAL open
+I/webview-cleartext-test-27: round 9 events [finished IP/page, started IP/page]
+I/webview-cleartext-test-27: round 9 title "page", page image IP load, image LOCAL load, script LOCAL load 1, style LOCAL load, fetch IP got data, fetch LOCAL got data, ws IP open, ws LOCAL open
+I/webview-cleartext-test-27: round 10 events [finished LOCAL/page2, started LOCAL/page2]
+I/webview-cleartext-test-27: round 10 title "page2", page -
+I/webview-cleartext-test-27: round 11 events [finished LOCAL/intercepted, started LOCAL/intercepted]
+I/webview-cleartext-test-27: round 11 title "intercepted", page -
+I/webview-cleartext-test-27: served [IP/data, IP/frame, IP/img.png, IP/page, IP/script.js, IP/style.css, IP/to-local, IP/ws, LAN/data, LAN/frame, LAN/script.js, LAN/style.css, LOCAL/data, LOCAL/img.png, LOCAL/page, LOCAL/page2, LOCAL/script.js, LOCAL/style.css, LOCAL/ws]
+I/webview-cleartext-test-27: done

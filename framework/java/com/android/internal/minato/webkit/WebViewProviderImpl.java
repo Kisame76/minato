@@ -20,7 +20,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.print.PrintDocumentAdapter;
+import android.security.net.config.Domain;
+import android.security.net.config.ManifestConfigSource;
+import android.security.net.config.NetworkSecurityConfig;
 import android.util.Log;
+import android.util.Pair;
 import android.view.DragEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -77,6 +81,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -86,8 +91,9 @@ import java.util.concurrent.Executors;
  * One WebView's provider (ADR-0056 steps b1 and b2): what Chromium's WebViewChromium is to AOSP's facade, with the
  * page in the host. It keeps what the app sets (settings, clients, listeners, the background color) and sends the
  * loads, scripts and navigation to the host over its WebViewChannel, which it opens at the first load or at its attach,
- * whichever comes first: a CALL "make" first, with the package's data store, the scheme and the settings, then one
- * per call, with "settings" again before a load when they changed. URLs of the app's assets
+ * whichever comes first: a CALL "make" first, with the package's data store, the scheme, the settings and the app's
+ * cleartext policy (ADR-0079: its network security config as AOSP reads it), then one per call, with "settings" again
+ * before a load when they changed. URLs of the app's assets
  * and resources (file:///android_asset/, file:///android_res/) go to the host as minato-asset://asset/ and
  * minato-asset://res/, its other file:// URLs, which name the guest's files, as minato-asset://file/, and they come
  * back as the app gave them, in every URL the app sees. The host's records come back on
@@ -311,7 +317,8 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
                         schemes.put("https").put("http");
                     }
                     send(new JSONObject().put("call", "make").put("dataStore", dataStore)
-                            .put("schemes", schemes).put("settings", mSentSettings), null, 0);
+                            .put("schemes", schemes).put("settings", mSentSettings)
+                            .put("cleartext", cleartextPolicy(mWebView.getContext())), null, 0);
                     mWebView.postInvalidate();  // a pre-draw places the new view
                     boolean objects;
                     synchronized (mInterfaces) {
@@ -349,6 +356,43 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
         return false;
     }
 
+    private static JSONObject sCleartextPolicy;
+
+    /**
+     * The app's cleartext policy for the host (ADR-0079), as Chromium asks NetworkSecurityPolicy for each http URL's
+     * host: the network security config's default and every domain-config, read by AOSP's ManifestConfigSource, so that
+     * the manifest's usesCleartextTraffic and the target SDK's default count as on Android. A config AOSP cannot read
+     * refuses all cleartext (Android's app would fail at its first network use); the host refuses it too when this
+     * is missing or malformed.
+     */
+    static synchronized JSONObject cleartextPolicy(Context context) {
+        if (sCleartextPolicy == null) {
+            try {
+                ManifestConfigSource source = new ManifestConfigSource(context);
+                JSONArray domains = new JSONArray();
+                // Null without a config of the app's own (the platform default), as ApplicationConfig takes it.
+                Set<Pair<Domain, NetworkSecurityConfig>> configs = source.getPerDomainConfigs();
+                if (configs == null) configs = Collections.emptySet();
+                for (Pair<Domain, NetworkSecurityConfig> entry : configs) {
+                    domains.put(new JSONObject().put("host", entry.first.hostname)
+                            .put("subdomains", entry.first.subdomainsIncluded)
+                            .put("permitted", entry.second.isCleartextTrafficPermitted()));
+                }
+                sCleartextPolicy = new JSONObject()
+                        .put("permitted", source.getDefaultConfig().isCleartextTrafficPermitted())
+                        .put("domains", domains);
+            } catch (RuntimeException | JSONException e) {
+                Log.w(TAG, "the network security config does not read; the WebView refuses all cleartext", e);
+                try {
+                    sCleartextPolicy = new JSONObject().put("permitted", false).put("domains", new JSONArray());
+                } catch (JSONException impossible) {
+                    throw new IllegalStateException(impossible);
+                }
+            }
+        }
+        return sCleartextPolicy;
+    }
+
     /** What the host's view needs of the settings; a change applies from the next load. */
     private JSONObject settings() {
         try {
@@ -359,7 +403,8 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
                     .put("thirdPartyCookies", mSettings.getAcceptThirdPartyCookies())
                     .put("blockNetworkLoads", mSettings.getBlockNetworkLoads())
                     .put("textZoom", mSettings.getTextZoom())
-                    .put("wideViewPort", mSettings.getUseWideViewPort());
+                    .put("wideViewPort", mSettings.getUseWideViewPort())
+                    .put("mixedContent", mSettings.getMixedContentMode());
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }

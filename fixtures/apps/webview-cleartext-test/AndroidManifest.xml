@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WebView and Android's cleartext policy (ADR-0079 steps 1 and 2): a network security config that refuses cleartext
+     but for 127.0.0.1, and the app's own http server on the loopback, reached as 127.0.0.1 and as localhost; the
+     page's mixed content under each mode on a page of an https base URL. No network beyond the loopback. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.webviewcleartext" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <application android:label="@string/app_name" android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+      android:networkSecurityConfig="@xml/network_security_config">
+    <activity android:name="io.github.kisame76.minato.test.webviewcleartext.CleartextActivity"
+        android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

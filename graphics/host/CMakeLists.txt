@@ -12,7 +12,7 @@ if(EXISTS "${APK_GRAPHICS_GEN_DIR}/vulkan_names.inc" AND EXISTS "${APK_GRAPHICS_
     provoking.m drawable_probe.m background_commit_probe.m layer.m upscale.m window.m hardware_buffer.m image.m
     video_decoder.m
     video_parameters.c media_player.m webview.m network.m camera_model.m camera_rules.c camera_avf.m stall_work.c
-    pdf_document.m camera_picture.m)
+    pdf_document.m camera_picture.m webview_cleartext.c)
   # graphics/vulkan/host_protocol.h: what libvulkan and graphics/host agree on.
   target_include_directories(minato_graphics_host PUBLIC include PRIVATE "${APK_GRAPHICS_GEN_DIR}"
     "${PROJECT_SOURCE_DIR}/graphics/vulkan")
@@ -62,6 +62,8 @@ if(EXISTS "${APK_GRAPHICS_GEN_DIR}/vulkan_names.inc" AND EXISTS "${APK_GRAPHICS_
   # The guest's WebViews (ADR-0056 c1), WKWebView's, with ARC: their handler copies each request on the guest's
   # thread and carries it out on the main queue; naming WebKit for the link.
   set_source_files_properties(webview.m PROPERTIES COMPILE_OPTIONS "-fmodules;-fobjc-arc;${on_guest_stacks}")
+  # Their cleartext policy (ADR-0079), plain C for the Mac's tests.
+  set_source_files_properties(webview_cleartext.c PROPERTIES COMPILE_OPTIONS "${on_guest_stacks}")
   # The model cameras (ADR-0073 decision 10), with ARC: on the guest's thread inside its syscall, naming ImageIO for
   # the link.
   set_source_files_properties(camera_model.m PROPERTIES COMPILE_OPTIONS

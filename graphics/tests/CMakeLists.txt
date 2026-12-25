@@ -398,6 +398,12 @@ if(TARGET minato_graphics_host)
   target_link_libraries(graphics-camera-rules-test PRIVATE minato_graphics_host apkrt apk_defaults)
   add_test(NAME graphics.camera_rules COMMAND graphics-camera-rules-test)
   set_tests_properties(graphics.camera_rules PROPERTIES TIMEOUT 60)
+  # ADR-0079: the WebViews' cleartext policy (webview_cleartext.c): AOSP's host match, the rule list, what is reported.
+  add_executable(graphics-webview-cleartext-test webview_cleartext_test.c)
+  target_include_directories(graphics-webview-cleartext-test PRIVATE ../host)
+  target_link_libraries(graphics-webview-cleartext-test PRIVATE minato_graphics_host apkrt apk_defaults)
+  add_test(NAME graphics.webview_cleartext COMMAND graphics-webview-cleartext-test)
+  set_tests_properties(graphics.webview_cleartext PROPERTIES TIMEOUT 60)
   # ADR-0043, the text selection's loupe: graphics/host's buffers (window.m) read back as RGBA_8888.
   add_executable(graphics-window-readback-test window_readback_test.m)
   target_include_directories(graphics-window-readback-test PRIVATE ../host)

@@ -1298,6 +1298,14 @@ run_app() {
     webview-cookie-sites-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.SitesActivity
       ;;
+    # webview-cleartext-test (ADR-0079): Android's cleartext policy and mixed content modes in a WebView, with a server
+    # the app runs itself (127.0.0.1 permitted; localhost and the device's own network address refused).
+    # webview-cleartext-test-27 is its twin of target SDK 27, which permits cleartext without a flag. Each logs under
+    # its own name, takes up to about 40 s and ends with "done".
+    webview-cleartext-test | webview-cleartext-test-27)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.CleartextActivity
+      limit=60
+      ;;
     # network-test (ADR-0054 step d)): the active network, its NetworkInfo and capabilities, and the default network
     # callback's first calls, on the emulator's Wi-Fi: its mobile data, the default network otherwise, is off for the
     # run (mobile_data_off), as a Mac or an iPhone on Wi-Fi has it. It ends with "done".

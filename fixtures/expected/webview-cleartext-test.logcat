@@ -1,0 +1,25 @@
+I/webview-cleartext-test: target 35, LAN address true
+I/webview-cleartext-test: round 1 events [error main LOCAL/page -1 net::ERR_CLEARTEXT_NOT_PERMITTED, finished LOCAL/page, started LOCAL/page]
+I/webview-cleartext-test: round 1 title "Webpage not available", page -
+I/webview-cleartext-test: round 2 events [error sub LOCAL/data -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LOCAL/img.png -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LOCAL/script.js -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LOCAL/style.css -1 net::ERR_CLEARTEXT_NOT_PERMITTED, finished IP/page, started IP/page]
+I/webview-cleartext-test: round 2 title "page", page image IP load, image LOCAL error, script LOCAL error, style LOCAL error, fetch IP got data, fetch LOCAL TypeError, ws IP open, ws LOCAL error
+I/webview-cleartext-test: round 3 events [error main LOCAL/page2 -1 net::ERR_CLEARTEXT_NOT_PERMITTED, finished LOCAL/page2, started LOCAL/page2]
+I/webview-cleartext-test: round 3 title "Webpage not available", page -
+I/webview-cleartext-test: round 4 events [finished https://secure.invalid/, started https://secure.invalid/]
+I/webview-cleartext-test: round 4 title "mixed", page secure true at https:, image load, script load 1, style load, fetch got data, iframe ran
+I/webview-cleartext-test: round 5 events [finished https://secure.invalid/, mode NEVER_ALLOW read back 1, started https://secure.invalid/]
+I/webview-cleartext-test: round 5 title "mixed", page secure true at https:, image error, script error, style error, fetch TypeError, iframe none
+I/webview-cleartext-test: round 6 events [finished https://secure.invalid/, mode COMPATIBILITY_MODE read back 2, started https://secure.invalid/]
+I/webview-cleartext-test: round 6 title "mixed", page secure true at https:, image error, script error, style error, fetch TypeError, iframe none
+I/webview-cleartext-test: round 7 events [error sub LAN/data -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LAN/frame -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LAN/script.js -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LAN/style.css -1 net::ERR_CLEARTEXT_NOT_PERMITTED, finished https://secure.invalid/, mode ALWAYS_ALLOW read back 0, started https://secure.invalid/]
+I/webview-cleartext-test: round 7 title "mixed", page secure true at https:, image error, script error, style error, fetch TypeError, iframe none
+I/webview-cleartext-test: round 8 events [error main LOCAL/page -1 net::ERR_CLEARTEXT_NOT_PERMITTED, finished LOCAL/page, started LOCAL/page]
+I/webview-cleartext-test: round 8 title "Webpage not available", page -
+I/webview-cleartext-test: round 9 events [error sub LOCAL/data -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LOCAL/img.png -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LOCAL/script.js -1 net::ERR_CLEARTEXT_NOT_PERMITTED, error sub LOCAL/style.css -1 net::ERR_CLEARTEXT_NOT_PERMITTED, finished IP/page, started IP/page]
+I/webview-cleartext-test: round 9 title "page", page image IP load, image LOCAL error, script LOCAL error, style LOCAL error, fetch IP got data, fetch LOCAL TypeError, ws IP open, ws LOCAL error
+I/webview-cleartext-test: round 10 events [error main LOCAL/page2 -1 net::ERR_CLEARTEXT_NOT_PERMITTED, finished LOCAL/page2, started LOCAL/page2]
+I/webview-cleartext-test: round 10 title "Webpage not available", page -
+I/webview-cleartext-test: round 11 events [finished LOCAL/intercepted, started LOCAL/intercepted]
+I/webview-cleartext-test: round 11 title "intercepted", page -
+I/webview-cleartext-test: served [IP/data, IP/frame, IP/img.png, IP/page, IP/script.js, IP/style.css, IP/to-local, IP/ws]
+I/webview-cleartext-test: done

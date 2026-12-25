@@ -43,6 +43,18 @@
 //   within the origin goes on as the same answer and one to another origin fails (a named limit), so that no page
 //   reads another site's answer, fetched with that site's cookies, as its own. Named limits: HTTP/2 push and
 //   WebKit's own cache are not there (the fetch has its own memory cache).
+// - Cleartext (ADR-0079): the app's network security config, as the guest reads it at "make", decides each http://
+//   load as Android's does (webview_cleartext.c: the host's name as a string, never resolved). A refused main frame
+//   gives started, onReceivedError(-1, net::ERR_CLEARTEXT_NOT_PERMITTED), finished and the error page, a refused
+//   subframe that error alone; WebKit's own loads of a refused host (images, scripts, stylesheets, fetches,
+//   WebSockets) are blocked by a content rule list, and each block WebKit reports (a private delegate method) is
+//   reported as Chromium reports a refused subresource (mixed content of an https page is blocked or upgraded
+//   first, without the error).
+//   A view whose app answers requests itself checks in the scheme handler what the app passes, as Chromium checks
+//   only what shouldInterceptRequest leaves, and its list blocks WebSockets alone. The view's calls wait until its
+//   list is attached; a list WebKit does not compile gives way to one that blocks all cleartext, and without either
+//   the view loads nothing. Named difference: WebKit blocks an https page's active mixed content in every mixed
+//   content mode.
 // Not here (later steps): shouldOverrideUrlLoading, the JavaScript bridge, new windows, downloads and permissions.
 #import <Foundation/Foundation.h>
 #import <WebKit/WebKit.h>
@@ -51,6 +63,7 @@
 
 #include "APKRuntime/apkrt.h"
 #include "minato_graphics.h"
+#include "webview_cleartext.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -375,6 +388,125 @@ static NSMutableDictionary<NSNumber *, MinatoWebView *> *views(void) {
 }
 
 /// One guest WebView.
+/// The app's cleartext policy (ADR-0079) as the guest sent it at "make", for webview_cleartext.c. A policy that is
+/// missing or not of the guest's shape refuses all cleartext.
+@interface MinatoCleartext : NSObject
+- (instancetype)initWithPolicy:(id)policy;
+- (BOOL)permits:(NSURL *)url;  // whether `url` may load: any scheme but http, or a host the policy permits
+- (BOOL)reports:(NSURL *)url securePage:(BOOL)secure mixedMode:(int)mode load:(enum minato_cleartext_load)load;
+- (NSString *)ruleList:(BOOL)http;  // the content rule list's JSON (http:// and ws://, or ws:// alone), nil for none
+@end
+
+@implementation MinatoCleartext {
+    NSArray<NSData *> *_names;  // the hosts' bytes, each ending in a NUL, which the domains point into
+    NSData *_domains;
+    struct minato_cleartext_policy _policy;
+}
+
+- (instancetype)initWithPolicy:(id)policy {
+    if ((self = [super init]) == nil) return nil;
+    NSDictionary *given = [policy isKindOfClass:NSDictionary.class] ? policy : nil;
+    NSArray *domains = [given[@"domains"] isKindOfClass:NSArray.class] ? given[@"domains"] : nil;
+    BOOL valid = domains != nil && [given[@"permitted"] isKindOfClass:NSNumber.class];
+    NSMutableArray<NSData *> *names = [NSMutableArray new];
+    for (NSDictionary *entry in valid ? domains : @[]) {
+        NSString *host = [entry isKindOfClass:NSDictionary.class] ? entry[@"host"] : nil;
+        NSMutableData *name = [[host isKindOfClass:NSString.class] ? [host dataUsingEncoding:NSUTF8StringEncoding]
+                                                                   : nil mutableCopy];
+        if (name == nil || memchr(name.bytes, 0, name.length) != NULL ||
+            ![entry[@"subdomains"] isKindOfClass:NSNumber.class] ||
+            ![entry[@"permitted"] isKindOfClass:NSNumber.class]) {
+            valid = NO;
+            break;
+        }
+        [name appendBytes:"" length:1];
+        [names addObject:name];
+    }
+    if (!valid) [names removeAllObjects];
+    _names = names;
+    NSMutableData *list = [NSMutableData dataWithLength:names.count * sizeof(struct minato_cleartext_domain)];
+    struct minato_cleartext_domain *each = list.mutableBytes;
+    for (NSUInteger n = 0; n < names.count; n++) {
+        each[n].host = names[n].bytes;
+        each[n].subdomains = [domains[n][@"subdomains"] boolValue];
+        each[n].permitted = [domains[n][@"permitted"] boolValue];
+    }
+    _domains = list;
+    _policy.permitted = valid && [given[@"permitted"] boolValue];
+    _policy.domains = names.count > 0 ? _domains.bytes : NULL;
+    _policy.count = names.count;
+    return self;
+}
+
+- (BOOL)permits:(NSURL *)url {
+    if (![url.scheme.lowercaseString isEqualToString:@"http"]) return YES;
+    return minato_cleartext_permitted(&_policy, url.host.UTF8String) != 0;
+}
+
+- (BOOL)reports:(NSURL *)url securePage:(BOOL)secure mixedMode:(int)mode load:(enum minato_cleartext_load)load {
+    return [url.scheme.lowercaseString isEqualToString:@"http"] &&
+           minato_cleartext_reported(&_policy, url.host.UTF8String, secure, mode, load) != 0;
+}
+
+- (NSString *)ruleList:(BOOL)http {
+    const size_t length = minato_cleartext_rule_list(&_policy, http, NULL, 0);
+    if (length == 0) return nil;
+    NSMutableData *json = [NSMutableData dataWithLength:length + 1];
+    minato_cleartext_rule_list(&_policy, http, json.mutableBytes, length + 1);
+    return [[NSString alloc] initWithBytes:json.bytes length:length encoding:NSUTF8StringEncoding];
+}
+@end
+
+/// An error as the cleartext policy's refusal: iOS's own for App Transport Security's, which chromium_error names
+/// as Chromium's net::ERR_CLEARTEXT_NOT_PERMITTED.
+static NSError *cleartext_error(NSURL *url) {
+    return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorAppTransportSecurityRequiresSecureConnection
+                           userInfo:url != nil ? @{NSURLErrorFailingURLErrorKey : url} : nil];
+}
+
+/// Whether `url` (a navigation's, as WebKit gives it) is `base` as WebKit writes it: the scheme and host in lower
+/// case, the scheme's own port left out, an empty path "/", and the same query; a nil base is about:blank.
+static BOOL same_load(NSURL *url, NSURL *base) {
+    NSURL *expected = either(base, [NSURL URLWithString:@"about:blank"]);
+    NSString *scheme = url.scheme.lowercaseString;
+    if (scheme == nil || ![scheme isEqualToString:expected.scheme.lowercaseString]) return NO;
+    if (![either(url.host.lowercaseString, @"") isEqualToString:either(expected.host.lowercaseString, @"")]) return NO;
+    NSNumber *own = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"ws"] ? @80
+                    : [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"wss"] ? @443 : nil;
+    NSNumber *port = either(url.port, own), *wanted = either(expected.port, own);
+    if (!(port == wanted || [port isEqual:wanted])) return NO;
+    NSString *path = url.path.length > 0 ? url.path : @"/";
+    NSString *expectedPath = expected.path.length > 0 ? expected.path : @"/";
+    if (url.host != nil && ![path isEqualToString:expectedPath]) return NO;
+    return url.query == expected.query || [url.query isEqualToString:expected.query];
+}
+
+/// The compiled content rule list for `json`, once per process for each list (WebKit's store keeps it by the JSON's
+/// hash), on the main queue; nil when WebKit does not compile it.
+static void compiled_rule_list(NSString *json, void (^done)(WKContentRuleList *)) {
+    static NSMutableDictionary<NSString *, WKContentRuleList *> *lists;
+    if (lists == nil) lists = [NSMutableDictionary new];
+    WKContentRuleList *known = lists[json];
+    if (known != nil) {
+        done(known);
+        return;
+    }
+    uint64_t hash = 0xcbf29ce484222325u;  // FNV-1a over the JSON's bytes
+    for (const char *c = json.UTF8String; *c != '\0'; c++) hash = (hash ^ (uint8_t)*c) * 0x100000001b3u;
+    NSString *identifier = [NSString stringWithFormat:@"minato-cleartext-%016llx", (unsigned long long)hash];
+    void (^compiled)(WKContentRuleList *, NSError *) = ^(WKContentRuleList *list, NSError *error) {
+        if (list == nil) {
+            fprintf(stderr, "W/MinatoWebView: WebKit did not compile a cleartext rule list (code %ld)\n",
+                    (long)error.code);
+        }
+        if (list != nil) lists[json] = list;
+        done(list);
+    };
+    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:identifier
+                                                       encodedContentRuleList:json
+                                                            completionHandler:compiled];
+}
+
 @interface MinatoWebView : NSObject <WKNavigationDelegate, WKUIDelegate, WKURLSchemeHandler, WKScriptMessageHandler,
                                      WKHTTPCookieStoreObserver>
 @property(nonatomic, strong) WKHTTPCookieStore *cookieStore;      // the package's store's, once made
@@ -410,6 +542,13 @@ static NSMutableDictionary<NSNumber *, MinatoWebView *> *views(void) {
 @property(nonatomic) CGFloat cssWidth;                           // the viewport's device-width, 0 before a place
 @property(nonatomic) BOOL wideViewPort;                          // the setting useWideViewPort
 @property(nonatomic) BOOL ownHostsRewritten;                     // fallback B: the app's own hosts as minato-http(s)
+@property(nonatomic, strong) MinatoCleartext *cleartext;          // the app's cleartext policy (ADR-0079)
+@property(nonatomic) BOOL handlesHTTP;                            // http goes through the scheme handler
+@property(nonatomic, strong) NSMutableArray<NSArray *> *held;     // the calls that wait for the rule list
+@property(nonatomic) BOOL loadsRefused;                           // no rule list could be attached: nothing loads
+@property(nonatomic) BOOL dataLoad;                               // the next main-frame navigation is a data load
+@property(nonatomic, strong) NSURL *dataURL;                      // its base URL
+@property(nonatomic, strong) NSURL *errorURL;                     // the error page's base URL, the failed one
 @end
 
 /// The network for the pages' requests the apps do not answer: one session for the process, without cookies of its
@@ -717,6 +856,9 @@ static WKWebsiteDataStore *data_store(id identifier) {
                         "minato-http(s)\n");
     }
     self.settings = call[@"settings"];
+    self.cleartext = [[MinatoCleartext alloc] initWithPolicy:call[@"cleartext"]];
+    self.handlesHTTP = web && !refused;
+    NSString *rules = [self.cleartext ruleList:!self.handlesHTTP];
 #if TARGET_OS_IPHONE
     configuration.allowsInlineMediaPlayback = YES;
     configuration.mediaTypesRequiringUserActionForPlayback =
@@ -744,6 +886,45 @@ static WKWebsiteDataStore *data_store(id identifier) {
     self.view = view;
     [self applySettings];
     [self show];
+    if (rules != nil) [self attachRules:rules to:content];
+}
+
+/// The content rule list of the view's cleartext policy: the view's calls wait until it is attached, so that no page
+/// loads without it. A list WebKit does not compile gives way to the one that blocks all cleartext; without either
+/// the view loads nothing (fail closed, ADR-0079).
+- (void)attachRules:(NSString *)rules to:(WKUserContentController *)content {
+    self.held = [NSMutableArray new];
+    __weak MinatoWebView *weakSelf = self;
+    compiled_rule_list(rules, ^(WKContentRuleList *list) {
+        if (list != nil) {
+            [content addContentRuleList:list];
+            [weakSelf releaseHeld];
+            return;
+        }
+        NSString *closed = [[[MinatoCleartext alloc] initWithPolicy:nil] ruleList:!weakSelf.handlesHTTP];
+        compiled_rule_list(closed, ^(WKContentRuleList *fallback) {
+            if (fallback != nil) {
+                [content addContentRuleList:fallback];
+            } else {
+                weakSelf.loadsRefused = YES;
+                fprintf(stderr, "W/MinatoWebView: no cleartext rule list; the WebView loads nothing\n");
+            }
+            [weakSelf releaseHeld];
+        });
+    });
+}
+
+/// The calls that waited for the rule list, in their order.
+- (void)releaseHeld {
+    NSArray<NSArray *> *held = self.held;
+    self.held = nil;
+    for (NSArray *entry in held) [self perform:entry[0] requestId:[entry[1] unsignedLongLongValue]];
+}
+
+/// Android's mixed content mode of the view's settings (MIXED_CONTENT_NEVER_ALLOW, the default, without one).
+- (int)mixedMode {
+    id mode = self.settings[@"mixedContent"];
+    return [mode isKindOfClass:NSNumber.class] ? [mode intValue] : MINATO_MIXED_CONTENT_NEVER_ALLOW;
 }
 
 - (void)applySettings {
@@ -793,6 +974,16 @@ static WKWebsiteDataStore *data_store(id identifier) {
         [self make:call];
         return;
     }
+    if (self.held != nil) {  // the rule list is not attached yet
+        [self.held addObject:@[ call, @(requestId) ]];
+        return;
+    }
+    [self perform:call requestId:requestId];
+}
+
+/// A whole call other than "make".
+- (void)perform:(NSDictionary *)call requestId:(uint64_t)requestId {
+    NSString *name = call[@"call"];
     if ([name isEqualToString:@"settings"]) {
         self.settings = call[@"settings"];
         [self applySettings];
@@ -936,6 +1127,8 @@ static WKWebsiteDataStore *data_store(id identifier) {
     } else if (item.request != nil) {
         [self.view loadRequest:item.request];
     } else {
+        self.dataLoad = YES;  // its navigation is to the base URL, and loads nothing from there
+        self.dataURL = item.baseURL;
         [self.view loadData:item.data MIMEType:item.mime characterEncodingName:item.encoding baseURL:item.baseURL];
     }
 }
@@ -1448,6 +1641,10 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
         case NSURLErrorUnsupportedURL: *code = -10; *description = @"net::ERR_UNKNOWN_URL_SCHEME"; break;
         case NSURLErrorSecureConnectionFailed: *code = -11; *description = @"net::ERR_SSL_PROTOCOL_ERROR"; break;
         case NSURLErrorBadURL: *code = -12; *description = @"net::ERR_INVALID_URL"; break;
+        case NSURLErrorAppTransportSecurityRequiresSecureConnection:
+            *code = -1;
+            *description = @"net::ERR_CLEARTEXT_NOT_PERMITTED";
+            break;
         case NSURLErrorServerCertificateUntrusted:
         case NSURLErrorServerCertificateHasBadDate:
         case NSURLErrorServerCertificateHasUnknownRoot:
@@ -1472,6 +1669,10 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
         [webView loadRequest:request];
         return;
     }
+    if ([self refuses:action]) {
+        decision(WKNavigationActionPolicyCancel, preferences);
+        return;
+    }
     if (action.targetFrame.isMainFrame) {
         self.reload = action.navigationType == WKNavigationTypeReload;
         if (navigation_trace_on()) {
@@ -1487,6 +1688,101 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
         }
     }
     decision(WKNavigationActionPolicyAllow, preferences);
+}
+
+/// Whether the cleartext policy refuses `action` (ADR-0079), reported as Chromium reports it: a main frame with its
+/// error page, a subframe with onReceivedError alone, unless it is mixed content Chromium blocks first. The error
+/// page goes on, in a view without a rule list too; a data load and its reload go on in a view with one (each a
+/// main frame's navigation to its base URL, which loads nothing from there: matched by that URL, so that another
+/// navigation meanwhile is still decided); so does http for a view whose scheme handler checks it, after the app's
+/// shouldInterceptRequest. Without a rule list nothing else loads.
+- (BOOL)refuses:(WKNavigationAction *)action {
+    NSURL *url = action.request.URL;
+    WKFrameInfo *frame = action.targetFrame;
+    if (frame == nil) return NO;  // a new window's: not here
+    const BOOL main = frame.isMainFrame;
+    if (main && self.errorPage && same_load(url, self.errorURL)) return NO;
+    if (!self.loadsRefused) {
+        if (main && self.dataLoad && same_load(url, self.dataURL)) {
+            self.dataLoad = NO;
+            return NO;
+        }
+        MinatoWebItem *current = self.index >= 0 ? self.entries[(NSUInteger)self.index] : nil;
+        if (main && action.navigationType == WKNavigationTypeReload && current.data != nil &&
+            same_load(url, current.baseURL)) {
+            return NO;
+        }
+        if (self.handlesHTTP || [self.cleartext permits:url]) return NO;
+    }
+    if (main) self.dataLoad = NO;
+    [self tally:@"cleartext.refused"];
+    if (main) {
+        if (self.target < 0) {  // the entry coming: a link's, or a redirect's end
+            if (self.pending == nil) {
+                self.pending = [self entryFor:action.request];
+            } else {
+                self.pending.url = either(url.absoluteString, @"about:blank");
+                self.pending.viewURL = nil;
+            }
+        }
+        NSError *error = self.loadsRefused ? [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorUnknown
+                                                             userInfo:nil]
+                                           : cleartext_error(url);
+        NSString *failed = either(url.absoluteString, @"");
+        __weak MinatoWebView *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{  // after WebKit has the decision
+            MinatoWebView *view = weakSelf;
+            if (view == nil) return;
+            view.committing = YES;
+            view.startPosted = NO;
+            view.heldTitle = nil;
+            [view failed:error url:failed];
+        });
+    } else if (!self.loadsRefused &&
+               [self.cleartext reports:url
+                            securePage:[action.sourceFrame.securityOrigin.protocol isEqualToString:@"https"]
+                             mixedMode:[self mixedMode]
+                                  load:MINATO_CLEARTEXT_FRAME]) {
+        [self postCleartextError:url];
+    }
+    return YES;
+}
+
+/// WebKit's report of a content rule list's action: each load the cleartext list blocked, which WebKit gives for
+/// images, scripts, stylesheets, fetches and XMLHttpRequests but not for WebSockets (Mac probe), as Chromium reports a
+/// refused subresource with onReceivedError and a WebSocket only to the page. The page's scheme is the main frame's
+/// (Chromium asks the request's own frame, then the top one: differs for a frame of the other scheme). The report
+/// names no resource type, so it is asked as a load other than an image: an https page's http image never reaches
+/// the list, as WebKit upgrades it to https first.
+/// Private API: WKNavigationDelegatePrivate's method, which WebKit calls only on a delegate that implements it, as
+/// the scheme task's redirects are asked for. If a WebKit drops or renames it, the list still blocks every refused
+/// load and only these reports are gone (webview-app-check's cleartext apps then miss their "error sub" lines, so the
+/// check goes red); no fallback reports them in its place.
+- (void)_webView:(WKWebView *)webView
+    contentRuleListWithIdentifier:(NSString *)identifier
+                  performedAction:(id)action
+                           forURL:(NSURL *)url {
+    if (![identifier hasPrefix:@"minato-cleartext-"] || ![action respondsToSelector:@selector(blockedLoad)] ||
+        !((BOOL (*)(id, SEL))objc_msgSend)(action, @selector(blockedLoad))) {
+        return;
+    }
+    if ([self.cleartext reports:url
+                     securePage:[webView.URL.scheme.lowercaseString isEqualToString:@"https"]
+                      mixedMode:[self mixedMode]
+                           load:MINATO_CLEARTEXT_OTHER]) {
+        [self tally:@"cleartext.reported"];
+        [self postCleartextError:url];
+    }
+}
+
+/// A subresource's or a subframe's onReceivedError for a refused cleartext load.
+- (void)postCleartextError:(NSURL *)url {
+    post(self.token, APKRT_WEBVIEW_REC_ERROR, 0, @{
+        @"mainFrame" : @NO,
+        @"code" : @(-1),
+        @"description" : @"net::ERR_CLEARTEXT_NOT_PERMITTED",
+        @"url" : either(url.absoluteString, @"")
+    });
 }
 
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationResponse:(WKNavigationResponse *)response
@@ -1683,7 +1979,8 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
     entry.error = YES;
     self.pending = entry;
     self.errorPage = YES;
-    [self.view loadHTMLString:kErrorPage baseURL:[NSURL URLWithString:failed]];
+    self.errorURL = [NSURL URLWithString:failed];
+    [self.view loadHTMLString:kErrorPage baseURL:self.errorURL];
 }
 
 - (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation
@@ -1986,6 +2283,13 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
 - (void)pass:(uint64_t)rid {
     [self tally:@"resource.passed"];
     MinatoResource *resource = self.resources[@(rid)];
+    NSURL *target = network_url(resource.request.URL);
+    if (![self.cleartext permits:target]) {  // ADR-0079: checked after the app's shouldInterceptRequest, as Chromium's
+        [self tally:@"cleartext.refused"];
+        resource.passed = YES;
+        [self passEnded:resource error:cleartext_error(target)];
+        return;
+    }
     NSMutableURLRequest *request = [resource.request mutableCopy];
     request.URL = network_url(request.URL);
     request.HTTPShouldHandleCookies = NO;
