@@ -17,9 +17,10 @@ int minato_video_frame_render(CVPixelBufferRef image, const struct apkrt_video_t
                               VTPixelTransferSessionRef *transfer);
 
 /* The image drawn into the host window of ID `window`, presented at `time_ns` (CLOCK_UPTIME_RAW; 0 at once) and
-   scaled by `flags` (APKRT_VIDEO_DECODER_CROP or 0): 0; -EINVAL for other flags, a window without a Metal layer or
-   an image Metal cannot wrap; -ENODEV for a window that is not there; -EIO. `*cropped_window` is the window the
-   caller's last render left cropped, given back stretched at a switch to another and updated. */
+   scaled and turned by `flags` (APKRT_VIDEO_DECODER_CROP and APKRT_CAMERA_TRANSFORM's bits, or 0): 0; -EINVAL for
+   other flags, a window without a Metal layer or an image Metal cannot wrap; -ENODEV for a window that is not there;
+   -EIO. `*cropped_window` is the window the caller's last render left cropped, given back stretched at a switch to
+   another and updated. */
 int minato_video_frame_render_window(CVPixelBufferRef image, uint64_t window, int64_t time_ns, uint32_t flags,
                                      uint64_t *cropped_window);
 

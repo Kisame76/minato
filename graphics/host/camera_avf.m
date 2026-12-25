@@ -392,6 +392,8 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
     if (controls->ae_mode == 2) flash = AVCaptureFlashModeAuto;
     if (controls->ae_mode == 3 || (controls->ae_mode == 1 && controls->flash_mode == 1)) flash = AVCaptureFlashModeOn;
     if ([photo.supportedFlashModes containsObject:@(flash)]) settings.flashMode = flash;
+    // Not where the law asks for the sound: iOS then supports no suppression.
+    if (controls->quiet && photo.shutterSoundSuppressionSupported) settings.shutterSoundSuppressionEnabled = YES;
     AVCaptureConnection *connection = [photo connectionWithMediaType:AVMediaTypeVideo];
     const CGFloat angle = minato_camera_still_rotation(descriptions[index].facing, controls->jpeg_orientation);
     if ([connection isVideoRotationAngleSupported:angle]) connection.videoRotationAngle = angle;

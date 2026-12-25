@@ -399,7 +399,7 @@ bool allowed(const Facts &facts, const apkrt_camera_controls &controls) {
     }
     if (!in(facts.af_modes, controls.af_mode) || !in(facts.awb_modes, controls.awb_mode)) return false;
     if (controls.af_trigger > 2 || controls.ae_mode > 4 || controls.ae_lock > 1 || controls.ae_precapture > 2 ||
-        controls.awb_lock > 1 || controls.flash_mode > 2 || controls.face_detect > 2) {
+        controls.awb_lock > 1 || controls.flash_mode > 2 || controls.face_detect > 2 || controls.quiet > 1) {
         return false;
     }
     if (controls.jpeg_quality < 1 || controls.jpeg_quality > 100) return false;
@@ -541,13 +541,13 @@ long render(const apkrt_camera &asked) {
 }
 
 /// RENDER_WINDOW: the frame drawn into a host window, which the host finds by its ID. A window of ID 0, flags other
-/// than CROP or a time before 0 or past what nanoseconds hold end the token undrawn.
+/// than CROP and a turn's or a time before 0 or past what nanoseconds hold end the token undrawn.
 long render_window(const apkrt_camera &asked) {
     const auto camera = find(asked.id);
     if (camera == nullptr) return -linux_errno::ebadf;
     const std::lock_guard hold(camera->mutex);
     if (const long taken = take_token(camera, asked.data); taken != 0) return taken;
-    if ((asked.flags & ~APKRT_VIDEO_DECODER_CROP) != 0 || asked.time_ns < 0) {
+    if ((asked.flags & ~(APKRT_VIDEO_DECODER_CROP | APKRT_CAMERA_TRANSFORM_MASK)) != 0 || asked.time_ns < 0) {
         camera->table.discard(camera->table.context, camera->handle, asked.data);
         return -linux_errno::einval;
     }

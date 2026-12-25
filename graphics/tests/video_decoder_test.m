@@ -880,6 +880,69 @@ static uint64_t next_token(struct stream stream, uint64_t handle) {
     return frame.token;
 }
 
+#ifdef MINATO_VIDEO_DECODER_TESTING
+/* The first frame drawn into the window with a turn (APKRT_CAMERA_TRANSFORM), as BGRA pixels; nil without them. */
+static NSData *turned(struct stream stream, uint64_t window, uint32_t transform, size_t width, size_t height) {
+    uint64_t token = 0;
+    const uint64_t handle = first_frame(stream, &token, NULL);
+    const uint32_t flags = APKRT_CAMERA_TRANSFORM(transform);
+    const int answer = table->render_window(table->context, handle, token, window, 0, flags);
+    table->destroy(table->context, handle);
+    id<MTLTexture> drawn = minato_video_decoder_window_texture_for_testing();
+    if (answer != 0 || drawn.width != width || drawn.height != height) return nil;
+    NSMutableData *pixels = [NSMutableData dataWithLength:width * height * 4];
+    [drawn getBytes:pixels.mutableBytes
+         bytesPerRow:width * 4
+          fromRegion:MTLRegionMake2D(0, 0, width, height)
+         mipmapLevel:0];
+    return pixels;
+}
+
+/* A camera's frame in a host window, mirrored and turned as SurfaceFlinger composes a buffer with the transform: the
+   mirrors first, then the turn by 90 degrees clockwise, which makes a 320 x 180 frame a 180 x 320 drawable. Each
+   pixel is the unturned frame's from the place it came from. */
+static void aTurnedFrameIsTheFrameTurned(NSString *assets) {
+    const char *test = "a turned frame is the frame turned";
+    const struct stream stream = load(assets, @"baseline");
+    const size_t width = 320, height = 180;
+    CAMetalLayer *layer = [CAMetalLayer layer];
+    layer.framebufferOnly = NO;
+    const uint64_t window = apkrt_window_add((__bridge void *)layer, 1290, 2796);
+    NSData *plain = turned(stream, window, 0, width, height);
+    if (plain == nil) {
+        fail(test, @"no frame to compare with");
+        return;
+    }
+    const uint8_t *from = plain.bytes;
+    for (uint32_t transform = 1; transform < 8; transform++) {
+        const BOOL quarter = (transform & 4) != 0;
+        const size_t across = quarter ? height : width, down = quarter ? width : height;
+        NSData *drawn = turned(stream, window, transform, across, down);
+        if (drawn == nil || !CGSizeEqualToSize(layer.drawableSize, CGSizeMake((CGFloat)across, (CGFloat)down))) {
+            fail(test, [NSString stringWithFormat:@"transform %u: the drawable's size", transform]);
+            continue;
+        }
+        const uint8_t *to = drawn.bytes;
+        size_t wrong = 0;
+        for (size_t y = 0; y < height; y++) {
+            for (size_t x = 0; x < width; x++) {
+                const size_t mirrored_x = (transform & 1) != 0 ? width - 1 - x : x;
+                const size_t mirrored_y = (transform & 2) != 0 ? height - 1 - y : y;
+                const size_t at_x = quarter ? height - 1 - mirrored_y : mirrored_x;
+                const size_t at_y = quarter ? mirrored_x : mirrored_y;
+                for (size_t channel = 0; channel < 3; channel++) {
+                    const int difference = (int)from[(y * width + x) * 4 + channel] -
+                                           (int)to[(at_y * across + at_x) * 4 + channel];
+                    if (abs(difference) > 2) wrong++;
+                }
+            }
+        }
+        if (wrong != 0) fail(test, [NSString stringWithFormat:@"transform %u: %zu samples differ", transform, wrong]);
+    }
+    apkrt_window_remove(window);
+}
+#endif
+
 /* ADR-0060 e2c3: a surface decoder's frame into a host window (a SurfaceView's): drawn into the next drawable of the
    window's layer, of the frame's size, and presented, at once or at the time asked, the layer's gravity by the
    scaling mode (SCALE_TO_FIT stretches, WITH_CROPPING fills), the present counted for the window. The drawable's
@@ -1139,6 +1202,9 @@ int main(int argc, char **argv) {
         aNewSessionHandsOutTheOldOnesFramesFirst(assets, log);
         aSurfaceDecoderDrawsIntoAYuvBufferAsAndroidDecodes(assets, log);
         aSurfaceDecoderDrawsIntoAWindow(assets);
+#ifdef MINATO_VIDEO_DECODER_TESTING
+        aTurnedFrameIsTheFrameTurned(assets);
+#endif
         int cases = 12;
 #ifdef MINATO_VIDEO_DECODER_TESTING
         lostUnitsAndAnEndedSessionLeaveTheDecoderWorking(assets, log);

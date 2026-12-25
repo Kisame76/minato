@@ -703,7 +703,8 @@ struct apkrt_camera_capture {
 /// - stop_repeating: the repeating request ends after the frame in progress;
 /// - peek: 0 with the oldest captured frame, which stays; -EAGAIN while there is none;
 /// - pop: the frame peek gave goes; its tokens wait for render, render_window or discard;
-/// - render, discard, render_window: as the video decoders' (above), for a camera's tokens;
+/// - render, discard, render_window: as the video decoders' (above), for a camera's tokens; render_window's flags also
+///   hold APKRT_CAMERA_TRANSFORM's bits, the frame's turn;
 /// - flush: every waiting request and captured frame goes, the waiting tokens too;
 /// - close: last, once no call on the camera runs.
 /// Once the host lost a camera (iOS interrupted its capture, in the background or for another app, or another open

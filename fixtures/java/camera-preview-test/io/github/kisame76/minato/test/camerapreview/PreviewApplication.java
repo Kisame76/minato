@@ -31,10 +31,16 @@ import java.util.concurrent.atomic.AtomicLong;
  * Looper:
  * - previewEnabled before and after startPreview into a SurfaceTexture whose GL thread takes each frame
  *   (updateTexImage), frames that come at least 10 in 2 s with rising timestamps;
+ * - the picture's turn, which the frames carry for whoever draws them (SurfaceTexture.getTransformMatrix): none before
+ *   setDisplayOrientation, then the one asked, also while the preview runs; degrees that are no quarter turn fail;
+ *   enableShutterSound, which most camera libraries call beside it; a front camera's is mirrored first;
+ * - the calls few apps make: face detection, smooth zoom, the focus' movements;
  * - setPreviewCallback's frames: at least 10 in 2 s, each NV21's width x height x 3 / 2 bytes;
  * - setPreviewCallbackWithBuffer with three buffers: the frames come in those buffers and stop once all three are
  *   given out; setOneShotPreviewCallback: one frame;
  * - setParameters with another preview size while the preview runs, which fails;
+ * - setPreviewTexture with the texture it has already, before the start, while the preview runs and after the stop, as
+ *   apps do that set their surface in surfaceCreated and again in surfaceChanged: nothing changes;
  * - setPreviewTexture(null) while the preview runs, as a SurfaceView's surfaceDestroyed sets no display without a
  *   stopPreview: previewEnabled, no more frames into the first SurfaceTexture; then a second SurfaceTexture, whose
  *   frames come;
@@ -92,6 +98,7 @@ public class PreviewApplication extends Application {
         final AtomicInteger frames = new AtomicInteger();
         final AtomicLong lastTimestamp = new AtomicLong(-1);
         volatile boolean rising = true;
+        volatile String transform = "none";
         EGLDisplay display;
         EGLContext context;
         EGLSurface surface;
@@ -124,6 +131,9 @@ public class PreviewApplication extends Application {
                     long time = st.getTimestamp();
                     if (time <= lastTimestamp.get()) rising = false;
                     lastTimestamp.set(time);
+                    float[] matrix = new float[16];
+                    st.getTransformMatrix(matrix);
+                    transform = turn(matrix);
                     frames.incrementAndGet();
                 }, handler);
                 made.countDown();
@@ -142,6 +152,65 @@ public class PreviewApplication extends Application {
             });
             done.await(5, TimeUnit.SECONDS);
             thread.quitSafely();
+        }
+    }
+
+    /** The part of a texture's matrix that turns the picture: s' and t' in terms of s, t and 1. */
+    private static String turn(float[] matrix) {
+        StringBuilder text = new StringBuilder();
+        for (int index : new int[] {0, 4, 12, 1, 5, 13}) {
+            text.append(text.length() == 0 ? "" : " ").append(Math.round(matrix[index]));
+        }
+        return text.toString();
+    }
+
+    /** Each setDisplayOrientation while the preview runs, and the turn of a frame half a second later. */
+    private void turns(String what, Camera camera, GlTarget target) throws Exception {
+        for (int degrees : new int[] {90, 180, 270, 45, 0}) {
+            try {
+                camera.setDisplayOrientation(degrees);
+                Thread.sleep(500);
+                add(what + "setDisplayOrientation " + degrees + ": " + target.transform);
+            } catch (RuntimeException e) {
+                add(what + "setDisplayOrientation " + degrees + ": " + e.getClass().getName() + " " + e.getMessage());
+            }
+        }
+    }
+
+    /** A front camera's preview is mirrored, also without setDisplayOrientation; not every device has one. */
+    private void front(HandlerThread callbacks, GlTarget target) throws Exception {
+        int id = -1;
+        for (int n = 0; n < Camera.getNumberOfCameras(); n++) {
+            Camera.CameraInfo info = new Camera.CameraInfo();
+            Camera.getCameraInfo(n, info);
+            if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) id = n;
+        }
+        if (id < 0) add("device no front camera");
+        if (id < 0) return;
+        Camera[] opened = new Camera[1];
+        CountDownLatch ready = new CountDownLatch(1);
+        final int front = id;
+        new Handler(callbacks.getLooper()).post(() -> {
+            opened[0] = Camera.open(front);
+            ready.countDown();
+        });
+        ready.await(10, TimeUnit.SECONDS);
+        opened[0].setPreviewTexture(target.texture);
+        opened[0].startPreview();
+        Thread.sleep(2000);
+        add("device front: the picture's turn without setDisplayOrientation: " + target.transform);
+        turns("device front: ", opened[0], target);
+        opened[0].stopPreview();
+        opened[0].release();
+    }
+
+    /** The texture the camera has already, once more. */
+    private void again(String when, Camera camera, GlTarget target) {
+        try {
+            camera.setPreviewTexture(target.texture);
+            add("the same preview texture again " + when + ": no exception, preview enabled " + camera.previewEnabled());
+        } catch (IOException | RuntimeException e) {
+            add("the same preview texture again " + when + ": " + e.getClass().getName() + " " + e.getMessage());
         }
     }
 
@@ -164,19 +233,42 @@ public class PreviewApplication extends Application {
         parameters.setPreviewSize(smallest.width, smallest.height);
         camera.setParameters(parameters);
         final int frameBytes = smallest.width * smallest.height * 3 / 2;
+        Camera.CameraInfo info = new Camera.CameraInfo();
+        Camera.getCameraInfo(0, info);
+        add("device camera: facing " + info.facing + ", orientation " + info.orientation);
         add("device preview size " + smallest.width + "x" + smallest.height);
 
         GlTarget target = new GlTarget();
         target.start();
         camera.setPreviewTexture(target.texture);
+        again("before the start", camera, target);
         add("preview enabled before the start " + camera.previewEnabled());
         camera.startPreview();
         add("preview enabled after the start " + camera.previewEnabled());
+        again("while previewing", camera, target);
         Thread.sleep(2000);
         int frames = target.frames.get();
         add("frames into the SurfaceTexture: at least 10 in 2 s " + (frames >= 10) + ", their timestamps rising "
                 + target.rising);
         add("device frames into the SurfaceTexture in 2 s: " + frames);
+
+        add("the picture's turn without setDisplayOrientation: " + target.transform);
+        turns("", camera, target);
+        add("enableShutterSound: off " + camera.enableShutterSound(false) + ", on " + camera.enableShutterSound(true));
+
+        int faces = camera.getParameters().getMaxNumDetectedFaces();
+        add("device faces at once: " + faces);
+        try {
+            camera.startFaceDetection();
+            add("face detection: started, as faces are found " + (faces > 0));
+        } catch (RuntimeException e) {
+            add("device face detection: " + e.getClass().getName() + " " + e.getMessage());
+            add("face detection: started, as faces are found " + (faces == 0));
+        }
+        camera.stopFaceDetection();
+        camera.startSmoothZoom(0);
+        camera.stopSmoothZoom();
+        add("smooth zoom: started and stopped, supported " + camera.getParameters().isSmoothZoomSupported());
 
         AtomicInteger callbacksCount = new AtomicInteger();
         AtomicInteger wrongSize = new AtomicInteger();
@@ -251,11 +343,31 @@ public class PreviewApplication extends Application {
 
         camera.stopPreview();
         add("preview enabled after the stop " + camera.previewEnabled());
+        again("after the stop", camera, second);
         Thread.sleep(300);
         int stopped = second.frames.get();
         Thread.sleep(700);
         add("frames after the stop: none " + (second.frames.get() == stopped));
+        AtomicInteger moves = new AtomicInteger();
+        Camera.Parameters focus = camera.getParameters();
+        boolean continuous = focus.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+        if (continuous) focus.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+        camera.setParameters(focus);
+        camera.setAutoFocusMoveCallback((start, c) -> moves.incrementAndGet());
+        camera.startPreview();
+        Thread.sleep(2000);
+        camera.setAutoFocusMoveCallback(null);
+        camera.stopPreview();
+        add("focus moves: set and taken back");
+        add("device focus moves in 2 s: " + moves.get() + ", continuous focus " + continuous);
+        try {
+            camera.startFaceDetection();
+            add("face detection without a preview: started");
+        } catch (RuntimeException e) {
+            add("face detection without a preview: " + e.getClass().getName() + " " + e.getMessage());
+        }
         camera.release();
+        front(callbacks, second);
         target.end();
         second.end();
         callbacks.quitSafely();

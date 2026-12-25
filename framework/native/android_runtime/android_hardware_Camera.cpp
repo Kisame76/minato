@@ -35,7 +35,17 @@
 //   startPreview ("startPreview failed"), another takePicture ("takePicture failed") and a preview window (IOException)
 //   are refused, as Camera2Client answers INVALID_OPERATION; a release ends the capture, posts nothing after it and
 //   joins the thread before the Camera's references go.
-// autoFocus, cancelAutoFocus and takePicture are below; Camera's other natives (zoom, faces) stay unregistered.
+// - setDisplayOrientation turns the preview's picture as Camera2Client does, by the transform its frames carry
+//   (Parameters::degToTransform: mirrored first for a front camera, which is mirrored without a call too): a queue
+//   window's consumer reads it from the buffer (SurfaceTexture.getTransformMatrix), a host window is drawn with it. It
+//   holds from the next frame on; degrees that are no quarter turn throw RuntimeException("set display orientation
+//   failed"). The preview's callbacks and the pictures stay as the sensor gives them.
+// - _enableShutterSound answers true, and takePicture asks the host for a picture without the sound after a false.
+// - enableFocusMoveCallback posts the starts and ends of the lens' movements in the continuous focus modes. No host
+//   camera reports faces (max-num-detected-faces-hw 0), so _startFaceDetection fails as on a camera without them;
+//   startSmoothZoom and stopSmoothZoom do nothing, as in Camera2Client (smooth-zoom-supported is false); and the audio
+//   restriction, which cameraservice refuses for this API, throws. setPreviewCallbackSurface (hidden) takes only null.
+// autoFocus, cancelAutoFocus and takePicture are below.
 #include <errno.h>
 #include <jni.h>
 #include <log/log.h>
@@ -44,6 +54,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <cstdio>
 #include <cstring>
@@ -70,7 +81,7 @@ namespace {
 constexpr jint kFacingBack = 0, kFacingFront = 1;  // Camera.CameraInfo's
 
 constexpr jint kMessageShutter = 0x002, kMessageFocus = 0x004, kMessagePreviewFrame = 0x010;  // CAMERA_MSG_*
-constexpr jint kMessageRawImage = 0x080, kMessageCompressedImage = 0x100;
+constexpr jint kMessageRawImage = 0x080, kMessageCompressedImage = 0x100, kMessageFocusMove = 0x800;
 
 struct {
     jfieldID context;  // Camera.mNativeContext
@@ -156,6 +167,9 @@ struct Context {
     pthread_t thread{};
     bool thread_made = false;
     int32_t width = 0, height = 0;    // the preview's size
+    std::atomic<int32_t> transform{0};  // the preview frames' ANativeWindow transform, from the next frame on
+    bool shutter_sound = true;        // enableShutterSound's
+    std::atomic<bool> focus_moves{false};  // enableFocusMoveCallback's
     bool focusing = false, focus_seen = false;  // an autoFocus waits; its frames have shown FOCUSING
     uint64_t focus_number = 0;        // its request's number
     bool waiting = false;             // a preview asked for without a window (WAITING_FOR_PREVIEW_WINDOW)
@@ -216,6 +230,7 @@ void show(const Context &context, uint64_t token, int64_t timestamp_ns) {
     const WindowFunctions *functions = window_functions();
     if (context.window != nullptr && context.host_window != 0) {
         call.size = context.host_window;
+        call.flags = APKRT_CAMERA_TRANSFORM(context.transform.load());
         if (camera_call(APKRT_CAMERA_RENDER_WINDOW, &call) == 0) return;
         return;  // the token ended either way
     }
@@ -233,6 +248,7 @@ void show(const Context &context, uint64_t token, int64_t timestamp_ns) {
         minato_BufferQueue_settings settings{};
         settings.timestamp = timestamp_ns;
         settings.exact_time = 1;
+        settings.transform = context.transform;
         functions->queue(context.window, slot, &settings);
     } else {
         functions->cancel(context.window, slot);
@@ -290,6 +306,12 @@ void *preview_thread(void *argument) {
     AHardwareBuffer *target = nullptr;
     if (AHardwareBuffer_allocate(&description, &target) != 0) target = nullptr;
     std::vector<uint8_t> bytes;
+    const std::string focus = [&] {  // setParameters while the preview runs reaches the camera at its next start
+        const std::lock_guard<std::mutex> hold(gLock);
+        return value_of(context->parameters, "focus-mode");
+    }();
+    const bool continuous = focus == "continuous-video" || focus == "continuous-picture";
+    int moving = -1;  // whether the last frame's lens moved; -1 before the first
     for (;;) {
         bool stopping;
         {
@@ -309,6 +331,14 @@ void *preview_thread(void *argument) {
         }
         if (got != 0) break;
         if (frame.tokens[0] != 0) show(*context, frame.tokens[0], frame.timestamp_ns);
+        if (const int moves = (frame.states & APKRT_CAMERA_STATE_FOCUSING) != 0; continuous && moves != moving) {
+            moving = moves;
+            if (context->focus_moves) {
+                env->CallStaticVoidMethod(gFields.camera, gFields.post, context->weak, kMessageFocusMove, moves, 0,
+                                          nullptr);
+                if (env->ExceptionCheck()) env->ExceptionClear();
+            }
+        }
         {
             // autoFocus: done at the first frame that no longer focuses, after one that did (or the trigger's).
             bool done = false, success = false;
@@ -389,6 +419,16 @@ void stop_preview(Context *context) {
     camera_call(APKRT_CAMERA_FLUSH, &call);
 }
 
+/// A host window's ID; 0 for a queue's window or none.
+uint64_t host_window_of(ANativeWindow *window) {
+    const WindowFunctions *functions = window_functions();
+    minato_window_info info{};
+    return window != nullptr && functions != nullptr && functions->isQueue(window) == 0 &&
+                           functions->info(window, &info) == 0
+                   ? info.id
+                   : 0;
+}
+
 /// The preview's surface: `window` claimed as its producer in place of the one before (NULL: none).
 bool set_window(Context *context, ANativeWindow *window) {
     const WindowFunctions *functions = window_functions();
@@ -401,11 +441,7 @@ bool set_window(Context *context, ANativeWindow *window) {
         ANativeWindow_release(context->window);
     }
     context->window = window;
-    context->host_window = 0;
-    minato_window_info info{};
-    if (window != nullptr && functions->isQueue(window) == 0 && functions->info(window, &info) == 0) {
-        context->host_window = info.id;
-    }
+    context->host_window = host_window_of(window);
     return true;
 }
 
@@ -417,6 +453,21 @@ Context *live(JNIEnv *env, jobject thiz) {
     }
     return context;
 }
+
+/// Parameters::degToTransform: a quarter turn's transform, mirrored first for a front camera; -1 for other degrees.
+int32_t transform_of(jint degrees, bool front) {
+    switch (degrees) {
+        case 0: return front ? ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL : ANATIVEWINDOW_TRANSFORM_IDENTITY;
+        case 90: return ANATIVEWINDOW_TRANSFORM_ROTATE_90 | (front ? ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL : 0);
+        case 180: return front ? ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL : ANATIVEWINDOW_TRANSFORM_ROTATE_180;
+        case 270:
+            return front ? ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL | ANATIVEWINDOW_TRANSFORM_ROTATE_90
+                         : ANATIVEWINDOW_TRANSFORM_ROTATE_270;
+        default: return -1;
+    }
+}
+
+bool is_front(const Context &context) { return context.facts.facing != 1; }
 
 jint GetNumberOfCameras(JNIEnv *, jclass, jint, jint) {
     return static_cast<jint>(camera_count());
@@ -449,6 +500,7 @@ jint Setup(JNIEnv *env, jobject thiz, jobject weak_this, jint cameraId, jstring,
     context->initial = minato::camera::legacy_parameters(context->facts.info, minato::camera::kVideoBounds);
     context->parameters = context->initial;
     context->index = static_cast<uint32_t>(cameraId);
+    context->transform = transform_of(0, is_front(*context));
     const std::lock_guard<std::mutex> hold(gLock);
     if (context->initial.empty()) {
         delete context;
@@ -569,18 +621,22 @@ bool start_preview(Context *context) {
     return true;
 }
 
-/// setPreviewTexture and setPreviewDisplay, as Camera2Client's setPreviewWindowL: refused during a capture; while
-/// the preview runs its stream stops first (the thread joined, so it never draws into the window that goes), then the
-/// window is taken and the preview starts again, or waits for a window when it is none.
+/// setPreviewTexture and setPreviewDisplay, as Camera2Client's setPreviewWindowL: the window it has already changes
+/// nothing; refused during a capture; while the preview runs its stream stops first (the thread joined, so it never
+/// draws into the window that goes), then the window is taken and the preview starts again, or waits for a window when
+/// it is none.
 void SetPreviewWindow(JNIEnv *env, jobject thiz, ANativeWindow *window, const char *what) {
     Context *context;
     bool restart;
     {
         const std::lock_guard<std::mutex> hold(gLock);
         context = live(env, thiz);
-        if (context == nullptr || context->capturing) {
+        const uint64_t host = host_window_of(window);
+        const bool same = context != nullptr &&
+                          (window == context->window || (host != 0 && host == context->host_window));
+        if (context == nullptr || same || context->capturing) {
             if (window != nullptr) ANativeWindow_release(window);
-            if (context != nullptr) jniThrowException(env, "java/io/IOException", what);
+            if (context != nullptr && !same) jniThrowException(env, "java/io/IOException", what);
             return;
         }
         restart = context->previewing;
@@ -782,6 +838,7 @@ void TakePicture(JNIEnv *env, jobject thiz, jint messages) {
     std::sscanf(value_of(context->parameters, "rotation").c_str(), "%d", &rotation);
     controls.jpeg_quality = static_cast<uint8_t>(quality);
     controls.jpeg_orientation = rotation;
+    controls.quiet = context->shutter_sound ? 0 : 1;
     apkrt_camera request{};
     request.id = context->id;
     request.data = reinterpret_cast<uintptr_t>(&controls);
@@ -817,6 +874,83 @@ void AddCallbackBuffer(JNIEnv *env, jobject thiz, jbyteArray bytes, jint message
     context->buffers.push_back(env->NewGlobalRef(bytes));
 }
 
+void SetDisplayOrientation(JNIEnv *env, jobject thiz, jint degrees) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    Context *context = live(env, thiz);
+    if (context == nullptr) return;
+    const int32_t transform = transform_of(degrees, is_front(*context));
+    if (context->evicted || transform < 0) {
+        jniThrowRuntimeException(env, "set display orientation failed");
+        return;
+    }
+    context->transform = transform;
+}
+
+jboolean EnableShutterSound(JNIEnv *env, jobject thiz, jboolean enabled) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    Context *context = live(env, thiz);
+    if (context == nullptr) return JNI_FALSE;
+    if (context->evicted) {
+        jniThrowRuntimeException(env, "enable shutter sound failed");
+        return JNI_FALSE;
+    }
+    context->shutter_sound = enabled;
+    return JNI_TRUE;
+}
+
+void EnableFocusMoveCallback(JNIEnv *env, jobject thiz, jint enable) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    Context *context = live(env, thiz);
+    if (context == nullptr) return;
+    if (context->evicted) {
+        jniThrowRuntimeException(env, "enable focus move callback failed");
+        return;
+    }
+    context->focus_moves = enable == 1;
+}
+
+/// commandStartFaceDetectionL: the preview's state first, then whether the camera finds faces, which none of ours does.
+void StartFaceDetection(JNIEnv *env, jobject thiz, jint type) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    Context *context = live(env, thiz);
+    if (context == nullptr) return;
+    if (context->evicted || !context->previewing) {
+        jniThrowRuntimeException(env, "start face detection failed");
+        return;
+    }
+    char message[64];
+    std::snprintf(message, sizeof message, "invalid face detection type=%d", type);
+    jniThrowException(env, "java/lang/IllegalArgumentException", message);
+}
+
+/// stopFaceDetection and stopSmoothZoom: nothing runs that they would stop.
+void StopNothing(JNIEnv *env, jobject thiz, const char *message) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    Context *context = live(env, thiz);
+    if (context != nullptr && context->evicted) jniThrowRuntimeException(env, message);
+}
+
+void StopFaceDetection(JNIEnv *env, jobject thiz) { StopNothing(env, thiz, "stop face detection failed"); }
+void StartSmoothZoom(JNIEnv *env, jobject thiz, jint) { StopNothing(env, thiz, "start smooth zoom failed"); }
+void StopSmoothZoom(JNIEnv *env, jobject thiz) { StopNothing(env, thiz, "stop smooth zoom failed"); }
+
+void SetPreviewCallbackSurface(JNIEnv *env, jobject thiz, jobject surface) {
+    SetHasPreviewCallback(env, thiz, JNI_FALSE, JNI_FALSE);
+    if (surface != nullptr && !env->ExceptionCheck()) {
+        jniThrowException(env, "java/io/IOException", "setPreviewCallbackTarget failed");
+    }
+}
+
+void SetAudioRestriction(JNIEnv *env, jobject thiz, jint) {
+    const std::lock_guard<std::mutex> hold(gLock);
+    if (live(env, thiz) != nullptr) jniThrowRuntimeException(env, "Illegal argument or low-level eror");
+}
+
+jint GetAudioRestriction(JNIEnv *env, jobject thiz) {
+    SetAudioRestriction(env, thiz, 0);
+    return -1;
+}
+
 const JNINativeMethod gCameraMethods[] = {
         {"_getNumberOfCameras", "(II)I", reinterpret_cast<void *>(GetNumberOfCameras)},
         {"_getCameraInfo", "(IIIILandroid/hardware/Camera$CameraInfo;)V", reinterpret_cast<void *>(GetCameraInfo)},
@@ -837,6 +971,16 @@ const JNINativeMethod gCameraMethods[] = {
         {"lock", "()V", reinterpret_cast<void *>(Lock)},
         {"unlock", "()V", reinterpret_cast<void *>(Unlock)},
         {"reconnect", "()V", reinterpret_cast<void *>(Reconnect)},
+        {"setDisplayOrientation", "(I)V", reinterpret_cast<void *>(SetDisplayOrientation)},
+        {"_enableShutterSound", "(Z)Z", reinterpret_cast<void *>(EnableShutterSound)},
+        {"enableFocusMoveCallback", "(I)V", reinterpret_cast<void *>(EnableFocusMoveCallback)},
+        {"_startFaceDetection", "(I)V", reinterpret_cast<void *>(StartFaceDetection)},
+        {"_stopFaceDetection", "()V", reinterpret_cast<void *>(StopFaceDetection)},
+        {"startSmoothZoom", "(I)V", reinterpret_cast<void *>(StartSmoothZoom)},
+        {"stopSmoothZoom", "()V", reinterpret_cast<void *>(StopSmoothZoom)},
+        {"setPreviewCallbackSurface", "(Landroid/view/Surface;)V", reinterpret_cast<void *>(SetPreviewCallbackSurface)},
+        {"setAudioRestriction", "(I)V", reinterpret_cast<void *>(SetAudioRestriction)},
+        {"getAudioRestriction", "()I", reinterpret_cast<void *>(GetAudioRestriction)},
 };
 
 }  // namespace

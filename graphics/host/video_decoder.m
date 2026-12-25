@@ -741,9 +741,12 @@ static NSString *const conversion_source =
      "    out.write(float4(clamp(conversion.matrix * (ycbcr - conversion.offset), 0.0, 1.0), 1.0), at);\n"
      "}\n"
      "struct Placed { float4 position [[position]]; float2 place; };\n"
-     "vertex Placed minato_window_vertex(uint corner [[vertex_id]]) {\n"
+     "vertex Placed minato_window_vertex(uint corner [[vertex_id]], constant uint &transform [[buffer(0)]]) {\n"
      "    const float2 place = float2((corner << 1) & 2, corner & 2);\n"
-     "    return {float4(place * float2(2, -2) + float2(-1, 1), 0, 1), place};\n"
+     "    float2 from = (transform & 4) != 0 ? float2(place.y, 1 - place.x) : place;\n"  // turned 90 clockwise last
+     "    if ((transform & 1) != 0) from.x = 1 - from.x;\n"
+     "    if ((transform & 2) != 0) from.y = 1 - from.y;\n"
+     "    return {float4(place * float2(2, -2) + float2(-1, 1), 0, 1), from};\n"
      "}\n"
      "fragment float4 minato_window_fragment(Placed in [[stage_in]],\n"
      "                                       texture2d<float, access::sample> luma [[texture(0)]],\n"
@@ -923,8 +926,8 @@ static int draw_into(VTPixelTransferSessionRef *transfer, CVPixelBufferRef image
     return status == noErr ? 0 : -linux_eio;
 }
 
-/* The flags render_window takes: APKRT_VIDEO_DECODER_CROP alone. */
-static const uint32_t window_flags = APKRT_VIDEO_DECODER_CROP;
+/* The flags render_window takes: the crop and, for a camera's frame, its turn (the runtime refuses it elsewhere). */
+static const uint32_t window_flags = APKRT_VIDEO_DECODER_CROP | APKRT_CAMERA_TRANSFORM_MASK;
 
 #ifdef MINATO_VIDEO_DECODER_TESTING
 static id<MTLTexture> last_window_texture;  // the last window render's drawable, for the test to read back
@@ -950,7 +953,8 @@ static void set_up_layer(CAMetalLayer *layer, CGSize size, uint32_t flags) {
 }
 
 static int present_window(CVPixelBufferRef image, CAMetalLayer *layer, id<CAMetalDrawable> drawable,
-                          id<MTLTexture> luma, id<MTLTexture> chroma, uint64_t window, int64_t time_ns);
+                          id<MTLTexture> luma, id<MTLTexture> chroma, uint64_t window, int64_t time_ns,
+                          uint32_t transform);
 
 /* Gives the window back stretched, Core Animation's default, which the other producers take (their buffers bring no
    scaling mode of their own), when a render left it cropped: at the decoder's end or its switch to another window. */
@@ -976,13 +980,16 @@ static int draw_window(CVPixelBufferRef image, CAMetalLayer *layer, uint64_t win
     id<MTLTexture> luma = plane_texture(source, 0, MTLPixelFormatR8Unorm, MTLTextureUsageShaderRead);
     id<MTLTexture> chroma = plane_texture(source, 1, MTLPixelFormatRG8Unorm, MTLTextureUsageShaderRead);
     if (luma == nil || chroma == nil) return -linux_einval;
-    set_up_layer(layer, CGSizeMake((CGFloat)luma.width, (CGFloat)luma.height), flags);
+    const uint32_t transform = (flags & APKRT_CAMERA_TRANSFORM_MASK) >> 8;
+    const BOOL upright = (transform & 4) == 0;  // else width and height change places
+    set_up_layer(layer, CGSizeMake((CGFloat)(upright ? luma.width : luma.height),
+                                   (CGFloat)(upright ? luma.height : luma.width)), flags);
     id<CAMetalDrawable> drawable = [layer nextDrawable];
     if (drawable == nil) return -linux_eio;
     atomic_fetch_add(&renders_in_flight, 1);
     @try {
         if (apkrt_is_background()) return -linux_eio;
-        return present_window(image, layer, drawable, luma, chroma, window, time_ns);
+        return present_window(image, layer, drawable, luma, chroma, window, time_ns, transform);
     } @finally {
         atomic_fetch_sub(&renders_in_flight, 1);
     }
@@ -990,7 +997,8 @@ static int draw_window(CVPixelBufferRef image, CAMetalLayer *layer, uint64_t win
 
 /* draw_window's render pass and present, counted in flight. A hidden layer is shown at once, whatever the time. */
 static int present_window(CVPixelBufferRef image, CAMetalLayer *layer, id<CAMetalDrawable> drawable,
-                          id<MTLTexture> luma, id<MTLTexture> chroma, uint64_t window, int64_t time_ns) {
+                          id<MTLTexture> luma, id<MTLTexture> chroma, uint64_t window, int64_t time_ns,
+                          uint32_t transform) {
     // A drawable of the decoder's takes no record of the front libs' presents (ADR-0041 decision 11 c)).
     minato_present_unpaced((__bridge void *)drawable);
     id<MTLCommandBuffer> commands = [metal_queue commandBuffer];
@@ -1002,6 +1010,7 @@ static int present_window(CVPixelBufferRef image, CAMetalLayer *layer, id<CAMeta
     if (encoder == nil) return -linux_eio;
     const struct conversion conversion = conversion_of(image);
     [encoder setRenderPipelineState:window_pipeline];
+    [encoder setVertexBytes:&transform length:sizeof transform atIndex:0];
     [encoder setFragmentTexture:luma atIndex:0];
     [encoder setFragmentTexture:chroma atIndex:1];
     [encoder setFragmentBytes:&conversion length:sizeof conversion atIndex:0];

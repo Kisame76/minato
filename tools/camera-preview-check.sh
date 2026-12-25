@@ -5,7 +5,9 @@
 # libandroid_runtime.so (incremental), framework.jar and the app every time, so it never tests an old binary; then
 # camera-preview-test against Android 15's log (fixtures/expected/camera-preview-test.logcat, from
 # tools/android-reference.sh --app camera-preview-test): the preview's frames into a SurfaceTexture and its
-# callbacks, which every Android 15 camera gives alike.
+# callbacks, which every Android 15 camera gives alike, and the picture's turn. The front camera's turns are of the
+# device lines, as the emulator has no front camera by itself: with one (-camera-front emulated) Android's are those
+# below, mirrored first.
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/camera-preview-check.sh
 set -euo pipefail
@@ -30,4 +32,13 @@ MINATO_GRANT_CAMERA=granted MINATO_ANGLE="$ANGLE" python3 framework/tests/java_a
   build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
   "$NATIVE/importer/converter/apk-convert" "$NATIVE/graphics/tests/graphics-run" "build/$app-check" \
   build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
-  "build/$app/$app.apk" fixtures/expected/$app.logcat
+  "build/$app/$app.apk" fixtures/expected/$app.logcat | tee "build/$app-check.txt"
+for line in "the picture's turn without setDisplayOrientation: -1 0 1 0 -1 1" "setDisplayOrientation 90: 0 1 0 -1 0 1" \
+    "setDisplayOrientation 180: 1 0 0 0 1 0" "setDisplayOrientation 270: 0 -1 1 1 0 0" \
+    "setDisplayOrientation 45: java.lang.RuntimeException set display orientation failed" \
+    "setDisplayOrientation 0: -1 0 1 0 -1 1"; do
+  if ! grep -qxF "  device: I/$app-device: front: $line" "build/$app-check.txt"; then
+    echo "FAIL: no device line \"front: $line\""
+    exit 1
+  fi
+done

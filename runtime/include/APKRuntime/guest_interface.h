@@ -1853,7 +1853,8 @@ enum apkrt_camera_op {
     APKRT_CAMERA_FRAME,           // id and a struct apkrt_camera_frame at data in; the oldest captured frame out
     APKRT_CAMERA_RENDER,          // id, a frame's token (data) and a hardware buffer's ID (size): the frame drawn
     APKRT_CAMERA_RENDER_WINDOW,   // id, a token (data), a host window's ID (size), the present time (time_ns, 0 for
-                                  // at once) and the scaling (flags, APKRT_VIDEO_DECODER_CROP or 0): the frame drawn
+                                  // at once) and the scaling and turn (flags, APKRT_VIDEO_DECODER_CROP and
+                                  // APKRT_CAMERA_TRANSFORM or 0): the frame drawn
     APKRT_CAMERA_DISCARD,         // id and a token (data): the frame goes undrawn
     APKRT_CAMERA_FLUSH,           // id: every waiting request and captured frame goes, their tokens end
     APKRT_CAMERA_CLOSE,           // id: the camera goes, after the calls on it still running
@@ -1870,7 +1871,7 @@ struct apkrt_camera {
                          // RENDER_WINDOW's window, by ID
     uint64_t number;     // REQUEST: the guest's number of the request, which its frames carry
     uint32_t targets;    // REQUEST: the streams (bit n for CONFIGURE's stream n) it captures into
-    uint32_t flags;      // REQUEST: APKRT_CAMERA_REPEATING; RENDER_WINDOW: the scaling
+    uint32_t flags;      // REQUEST: APKRT_CAMERA_REPEATING; RENDER_WINDOW: the scaling and the turn
     int64_t time_ns;     // RENDER_WINDOW's present time, the guest's CLOCK_MONOTONIC
     uint64_t reserved;   // 0
 };
@@ -1878,6 +1879,11 @@ struct apkrt_camera {
 /// REQUEST's flag: the request repeats, in place of the repeating one before, until STOP_REPEATING or another;
 /// without it the request is one capture, which goes before the repeating one's next frame.
 #define APKRT_CAMERA_REPEATING 1u
+
+/// RENDER_WINDOW's turn: the frame is drawn as a buffer with this ANativeWindow transform (0 to 7: mirrored
+/// horizontally 1, vertically 2, then turned 90 degrees clockwise 4), as SurfaceFlinger composes a camera's.
+#define APKRT_CAMERA_TRANSFORM(transform) ((uint32_t)(transform) << 8)
+#define APKRT_CAMERA_TRANSFORM_MASK 0x700u
 
 /// A stream's formats, Android's (ImageFormat and HAL_PIXEL_FORMAT values): PRIVATE and YUV_420_888 by tokens, JPEG
 /// by bytes.
@@ -1900,7 +1906,8 @@ struct apkrt_camera_controls {
     uint8_t flash_mode;                     // FLASH_MODE_* (TORCH: the torch)
     uint8_t face_detect;                    // STATISTICS_FACE_DETECT_MODE_*
     uint8_t jpeg_quality;                   // 1 to 100
-    uint8_t reserved0[2];
+    uint8_t quiet;                          // 1: a JPEG without the system's shutter sound, where iOS allows that
+    uint8_t reserved0[1];
     int32_t ae_compensation;                // in the facts' AE_COMPENSATION steps
     int32_t jpeg_orientation;               // 0, 90, 180 or 270
     float zoom_ratio;                       // within the facts' ZOOM

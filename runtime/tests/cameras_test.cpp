@@ -77,6 +77,7 @@ struct Fake {
     std::vector<apkrt_camera_capture> captures;  // peek gives the first
     std::vector<unsigned char> jpeg;
     std::vector<std::uint64_t> discarded, rendered_windows;
+    std::uint32_t window_flags = 0;  // the last render_window's
     int closes = 0, flushes = 0, stops = 0, open_answer = 0;
 
     void reset() {
@@ -163,10 +164,11 @@ void fake_discard(void *context, std::uint64_t, std::uint64_t token) {
 }
 
 int fake_render_window(void *context, std::uint64_t, std::uint64_t token, std::uint64_t, std::int64_t,
-                       std::uint32_t) {
+                       std::uint32_t flags) {
     auto &self = *static_cast<Fake *>(context);
     const std::lock_guard hold(self.mutex);
     self.rendered_windows.push_back(token);
+    self.window_flags = flags;
     return 0;
 }
 
@@ -405,10 +407,11 @@ TEST(a_frame_gives_its_tokens_its_jpeg_and_its_boot_time) {
                               static_cast<std::int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) + uptime;
     CHECK(frame.timestamp_ns > boot - 1000000 && frame.timestamp_ns < boot + 1000000);
     CHECK(call(APKRT_CAMERA_FRAME, camera) == -eagain);
-    // The token waits: drawn once into a window, after which it is no more.
+    // The token waits: drawn once into a window, cropped and turned as asked, after which it is no more.
     apkrt_camera draw{};
-    draw.id = id, draw.data = 41, draw.size = 9;
+    draw.id = id, draw.data = 41, draw.size = 9, draw.flags = APKRT_VIDEO_DECODER_CROP | APKRT_CAMERA_TRANSFORM(7);
     CHECK(call(APKRT_CAMERA_RENDER_WINDOW, draw) == 0 && fake.rendered_windows.back() == 41);
+    CHECK(fake.window_flags == (APKRT_VIDEO_DECODER_CROP | APKRT_CAMERA_TRANSFORM(7)));
     CHECK(call(APKRT_CAMERA_RENDER_WINDOW, draw) == -einval);
     CHECK(call(APKRT_CAMERA_DISCARD, draw) == -einval);
     close_camera(id);
