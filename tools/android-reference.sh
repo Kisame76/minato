@@ -896,6 +896,11 @@ run_app() {
       apk="build/$app/$app.apk" build=tools/build-workmanager-test.sh last=done activity_class=.WorkActivity limit=240
       relaunch=kill
       ;;
+    # camerax-test: androidx.camera 1.7.0 binds a preview, photos and analysis images on the back camera, with CAMERA
+    # granted before the start, and ends with "done" (tools/build-camerax-test.sh).
+    camerax-test)
+      apk="build/$app/$app.apk" build=tools/build-camerax-test.sh last=done activity_class=.CameraXActivity limit=240
+      ;;
     # pad-test-core: the same app built against the monolithic play:core 1.10.3 alone (build-pad-test.sh --core).
     pad-test-core)
       apk="build/$app/$app-local.apks" build="tools/build-pad-test.sh --core" last=done activity_class=.PadActivity
@@ -1625,7 +1630,7 @@ run_app() {
       run pm grant "$package" "$permission"
     done
   fi
-  if [[ "$app" == camera-view-test || "$app" == camera-characteristics-test-granted ||
+  if [[ "$app" == camera-view-test || "$app" == camerax-test || "$app" == camera-characteristics-test-granted ||
         "$app" == camera-legacy-test ||
         "$app" == camera-preview-test || "$app" == camera-picture-test || "$app" == camera2-test-granted ||
         "$app" == camera2-controls-test || "$app" == camera2-sessions-test ||

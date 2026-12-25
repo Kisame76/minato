@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A CameraX test app (tools/build-camerax-test.sh): androidx.camera 1.7.0 with its closure, built by the fetched
+     libraries (tools/fetch-camerax-libraries.py), binds a preview, photos and analysis images, with CAMERA, which the
+     harness grants before the start. What the libraries' own manifests declare is merged in by hand below, as an app's
+     build merges it: camera-core's holder service, which is disabled and only carries camera-camera2's configuration,
+     and androidx.core's component factory. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.camerax" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <application android:label="camerax-test" android:appComponentFactory="androidx.core.app.CoreComponentFactory">
+    <activity android:name="io.github.kisame76.minato.test.camerax.CameraXActivity" android:exported="true"
+        android:screenOrientation="portrait" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <service android:name="androidx.camera.core.impl.MetadataHolderService" android:enabled="false"
+        android:exported="false">
+      <meta-data android:name="androidx.camera.core.impl.MetadataHolderService.DEFAULT_CONFIG_PROVIDER"
+          android:value="androidx.camera.camera2.Camera2Config$DefaultProvider"/>
+    </service>
+  </application>
+</manifest>

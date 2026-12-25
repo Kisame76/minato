@@ -1,0 +1,20 @@
+I/camerax-test: the view's surface true
+I/camerax-test: a back camera true
+I/camerax-test: bound: preview true, photos true, analysis true
+I/camerax-test: first binding: frames in the view true, analysis images true, their times rising true
+I/camerax-test: the preview's turn by the sensor's orientation true, with the camera's transform true, mirrored false
+I/camerax-test: analysis images YUV_420_888 true, three planes true, turned by the sensor's orientation true
+I/camerax-test: a photo: JPEG true, of its size true, its turn a quarter's true
+I/camerax-test: a photo in a file: decodes true, upright by its tag or its rows true
+I/camerax-test: zoom: kept, the state has it true
+I/camerax-test: zoom beyond the range: IllegalArgumentException
+I/camerax-test: tap to focus ends true
+I/camerax-test: torch as the flash unit says true
+I/camerax-test: the lifecycle's stop: closed true, no frames after it true
+I/camerax-test: the lifecycle's start: frames in the view true, analysis images true, their times rising true
+I/camerax-test: unbindAll: bound false, closed true, no frames after it true
+I/camerax-test: bound again: frames in the view true, analysis images true, their times rising true
+I/camerax-test: a photo after it: JPEG true, of its size true, its turn a quarter's true
+I/camerax-test: the preview's surfaces came back true
+I/camerax-test: camera errors none
+I/camerax-test: done
