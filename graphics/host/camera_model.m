@@ -2,8 +2,9 @@
    (apkrt_set_cameras, whose contract they keep) in place of the iPhone's AVFoundation cameras, so that the guest's
    camera code runs where there is no camera:
    - "0" back (facing 1, orientation 90, a 4032 x 3024 array, autofocus and a flash) and "1" front (facing 0,
-     orientation 270, 3088 x 2316, fixed focus, no flash), each with YUV and PRIVATE streams of 640 x 480, 1280 x 720
-     and 1920 x 1080 at 15 to 30 fps and a JPEG of its array's size, zoom 1 to 8 (back) or 1 to 4 (front);
+     orientation 270, 3088 x 2316, fixed focus, no flash), each with YUV and PRIVATE streams of 320 x 240, 640 x 480,
+     1280 x 720 and 1920 x 1080 at 15 to 30 fps and a JPEG of its array's size and of those, zoom 1 to 8 (back) or 1
+     to 4 (front);
    - frames made when the guest asks for one: a request's capture is due at the request's frame rate (fps_max) after
      the one before, a single capture at once and before the repeating one's; each is NV12 ('420v', IOSurface-backed)
      color bars with a white block that moves 16 pixels a frame, so that a test can check their order and content,
@@ -171,17 +172,24 @@ static NSData *facts_of(uint32_t index) {
     add(list, APKRT_CAMERA_KEY_AWB_MODES, APKRT_CAMERA_TYPE_I32, &awb, 1);
     add(list, APKRT_CAMERA_KEY_FACES, APKRT_CAMERA_TYPE_I32, &faces, 1);
     const int64_t frame_ns = 33333333;
-    int64_t streams[4 * 4];
-    const int64_t sizes[3][2] = {{640, 480}, {1280, 720}, {1920, 1080}};
-    for (int n = 0; n < 3; n++) {
-        streams[4 * n] = APKRT_CAMERA_FORMAT_YUV_420_888;
-        streams[4 * n + 1] = sizes[n][0], streams[4 * n + 2] = sizes[n][1], streams[4 * n + 3] = frame_ns;
+    // The sizes every Android camera lists, for YUV and as a JPEG, and the largest JPEG before them.
+    enum { size_count = 4, still_count = size_count + 1 };
+    const int64_t sizes[size_count][2] = {{1920, 1080}, {1280, 720}, {640, 480}, {320, 240}};
+    int64_t streams[4 * (size_count + still_count)], stalls[4 * still_count];
+    for (int n = 0; n < size_count; n++) {
+        const int64_t stream[4] = {APKRT_CAMERA_FORMAT_YUV_420_888, sizes[n][0], sizes[n][1], frame_ns};
+        memcpy(&streams[4 * n], stream, sizeof stream);
     }
-    streams[12] = APKRT_CAMERA_FORMAT_JPEG, streams[13] = model->width, streams[14] = model->height;
-    streams[15] = frame_ns;
-    add(list, APKRT_CAMERA_KEY_STREAMS, APKRT_CAMERA_TYPE_I64, streams, 16);
-    const int64_t stalls[4] = {APKRT_CAMERA_FORMAT_JPEG, model->width, model->height, 200000000};
-    add(list, APKRT_CAMERA_KEY_STALLS, APKRT_CAMERA_TYPE_I64, stalls, 4);
+    for (int n = 0; n < still_count; n++) {
+        const int64_t width = n == 0 ? model->width : sizes[n - 1][0];
+        const int64_t height = n == 0 ? model->height : sizes[n - 1][1];
+        const int64_t stream[4] = {APKRT_CAMERA_FORMAT_JPEG, width, height, frame_ns};
+        const int64_t stall[4] = {APKRT_CAMERA_FORMAT_JPEG, width, height, 200000000};
+        memcpy(&streams[4 * (size_count + n)], stream, sizeof stream);
+        memcpy(&stalls[4 * n], stall, sizeof stall);
+    }
+    add(list, APKRT_CAMERA_KEY_STREAMS, APKRT_CAMERA_TYPE_I64, streams, 4 * (size_count + still_count));
+    add(list, APKRT_CAMERA_KEY_STALLS, APKRT_CAMERA_TYPE_I64, stalls, 4 * still_count);
     return list;
 }
 

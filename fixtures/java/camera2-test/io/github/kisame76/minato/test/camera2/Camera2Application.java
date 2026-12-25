@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageFormat;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -68,13 +69,20 @@ import java.util.concurrent.atomic.AtomicReference;
  *   before a still; a JPEG still with JPEG_ORIENTATION 90 (whole JPEG, turned or marked by EXIF, its result);
  *   stopRepeating and onReady, no frames after it; a YUV still and the session's idle after it (onReady again); a
  *   capture submitted from inside another capture's result callback; a new session on the same surfaces, with frames
- *   again, and both sessions' onClosed; a second open of the camera while it is open (the first device's
- *   onDisconnected), its session on the first one's surfaces, and the device closes; then, for the device tag, another
- *   camera's open while the first is open, where the device has two that do not run together.
+ *   again, and both sessions' onClosed; the sizes every camera lists (SCALER_STREAM_CONFIGURATION_MAP's table), and a
+ *   session with a preview, YUV images and JPEGs at a recording's size together, as a camera library binds a preview, a
+ *   recording and stills (it refuses a camera without a JPEG that small); a second open of the camera while it is
+ *   open (the first device's onDisconnected), its session on the first one's surfaces, and the device closes; then,
+ *   for the device tag, another camera's open while the first is open, where the device has two that do not run
+ *   together.
  * Each wait is bounded; it logs with the app's tag and ends with "done".
  */
 public class Camera2Application extends Application {
     private String tag = "camera2-test";
+    /** The sizes of SCALER_STREAM_CONFIGURATION_MAP's table below the largest. */
+    private static final Size[] REQUIRED = {new Size(1920, 1080), new Size(1280, 720), new Size(640, 480),
+            new Size(320, 240)};
+
     private final List<String> lines = new ArrayList<>();
 
     @Override
@@ -616,8 +624,9 @@ public class Camera2Application extends Application {
         int stopped = target.frames.get();
         Thread.sleep(700);
         add("frames after the stop: none " + (target.frames.get() == stopped));
-        // onReady is the session's word that nothing comes any more, also for a frame being drawn at the stop.
-        add("results after the stop's onReady: none " + (captures.results.get() == resultsAtReady));
+        // For the device tag: cameraserver sends its idle word and the last result from two threads, so Android itself
+        // now and then gives a result after onReady; Minato never does (tools/camera2-check.sh asks for this line).
+        add("device results after the stop's onReady: none " + (captures.results.get() == resultsAtReady));
 
         synchronized (yuvTimestamps) {
             before = yuvTimestamps.size();
@@ -710,6 +719,9 @@ public class Camera2Application extends Application {
         if (next.session.get() != null) next.session.get().close();
         add("session closed: onClosed within 3 s " + next.closed.await(3, TimeUnit.SECONDS));
 
+        requiredSizes(map, characteristics);
+        smallStill(device, map, target, preview, handler, imageHandler);
+
         DeviceState second = new DeviceState();
         manager.openCamera(id, second, handler);
         boolean secondOpened = second.opened.await(5, TimeUnit.SECONDS);
@@ -728,6 +740,103 @@ public class Camera2Application extends Application {
         jpeg.close();
         target.end();
         imageThread.quitSafely();
+    }
+
+    /** Whether the camera lists the sizes that every camera whose array holds them does. */
+    private void requiredSizes(StreamConfigurationMap map, CameraCharacteristics characteristics) {
+        Rect array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        List<Size> jpeg = Arrays.asList(map.getOutputSizes(ImageFormat.JPEG));
+        List<Size> yuv = Arrays.asList(map.getOutputSizes(ImageFormat.YUV_420_888));
+        List<Size> texture = Arrays.asList(map.getOutputSizes(SurfaceTexture.class));
+        boolean inJpeg = true;
+        boolean inYuv = true;
+        boolean inTexture = true;
+        for (Size size : REQUIRED) {
+            if (size.getWidth() > array.width() || size.getHeight() > array.height()) continue;
+            inJpeg &= jpeg.contains(size);
+            inYuv &= yuv.contains(size);
+            inTexture &= texture.contains(size);
+        }
+        add("device output sizes: JPEG " + jpeg + ", YUV_420_888 " + yuv);
+        add("the sizes every camera lists: JPEG " + inJpeg + ", YUV_420_888 " + inYuv + ", SurfaceTexture "
+                + inTexture);
+    }
+
+    /**
+     * A preview, and YUV images and JPEGs at the largest required size the camera lists, in one session, and a still
+     * while the others run. A camera that lists no such JPEG gets 1920 x 1080, as an app that relies on it asks.
+     */
+    private void smallStill(CameraDevice device, StreamConfigurationMap map, GlTarget target, Surface preview,
+            Handler handler, Handler imageHandler) throws Exception {
+        List<Size> listed = Arrays.asList(map.getOutputSizes(ImageFormat.JPEG));
+        Size asked = REQUIRED[0];
+        for (int n = REQUIRED.length - 1; n >= 0; n--) {
+            if (listed.contains(REQUIRED[n])) asked = REQUIRED[n];
+        }
+        ImageReader yuv = ImageReader.newInstance(asked.getWidth(), asked.getHeight(), ImageFormat.YUV_420_888, 3);
+        AtomicInteger yuvImages = new AtomicInteger();
+        yuv.setOnImageAvailableListener(reader -> {
+            Image image = reader.acquireLatestImage();
+            if (image == null) return;
+            image.close();
+            yuvImages.incrementAndGet();
+        }, imageHandler);
+        ImageReader jpeg = ImageReader.newInstance(asked.getWidth(), asked.getHeight(), ImageFormat.JPEG, 2);
+        AtomicReference<Size> got = new AtomicReference<>();
+        CountDownLatch came = new CountDownLatch(1);
+        jpeg.setOnImageAvailableListener(reader -> {
+            Image image = reader.acquireNextImage();
+            if (image == null) return;
+            ByteBuffer buffer = image.getPlanes()[0].getBuffer();
+            byte[] bytes = new byte[buffer.remaining()];
+            buffer.get(bytes);
+            image.close();
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            got.set(new Size(bounds.outWidth, bounds.outHeight));
+            came.countDown();
+        }, imageHandler);
+        SessionState state = new SessionState();
+        String thrown = "none";
+        boolean configured = false;
+        int before = target.frames.get();
+        try {
+            List<OutputConfiguration> outputs = Arrays.asList(new OutputConfiguration(preview),
+                    new OutputConfiguration(yuv.getSurface()), new OutputConfiguration(jpeg.getSurface()));
+            Executor executor = handler::post;
+            device.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs,
+                    executor, state));
+            configured = state.configured.await(5, TimeUnit.SECONDS) && !state.failed.get();
+            if (configured) {
+                CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+                request.addTarget(preview);
+                request.addTarget(yuv.getSurface());
+                state.session.get().setRepeatingRequest(request.build(), null, handler);
+                for (int wait = 0; wait < 100 && (yuvImages.get() < 3 || target.frames.get() < before + 3); wait++) {
+                    Thread.sleep(50);
+                }
+                CaptureRequest.Builder still = device.createCaptureRequest(CameraDevice.TEMPLATE_VIDEO_SNAPSHOT);
+                still.addTarget(jpeg.getSurface());
+                still.addTarget(preview);
+                still.addTarget(yuv.getSurface());
+                state.session.get().capture(still.build(), null, handler);
+                came.await(5, TimeUnit.SECONDS);
+            }
+        } catch (CameraAccessException | RuntimeException e) {
+            thrown = thrown(e);
+        }
+        add("device a recording's size " + asked + ", its still " + got.get());
+        add("a preview, YUV images and JPEGs at a recording's size together: thrown " + thrown + ", configured "
+                + configured + ", 3 frames of each within 5 s "
+                + (yuvImages.get() >= 3 && target.frames.get() >= before + 3) + ", a still of that size "
+                + asked.equals(got.get()));
+        if (state.session.get() != null) {
+            state.session.get().close();
+            state.closed.await(3, TimeUnit.SECONDS);
+        }
+        yuv.close();
+        jpeg.close();
     }
 
     /** A session of the device on surfaces that a session before it had, whose repeating request fills the preview. */

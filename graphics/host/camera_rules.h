@@ -69,9 +69,17 @@ size_t minato_camera_facts(const struct minato_camera_device *device, uint8_t *o
    into width and height: 0, or -1 when there is none. */
 int minato_camera_still(const struct minato_camera_device *device, int32_t *width, int32_t *height);
 
+/* The photo of `format` that a JPEG of width x height is made from (camera_picture.h), into source_width and
+   source_height: 3 for one of that size, else the smallest larger one, within MINATO_CAMERA_MAX_STILL_PIXELS: 2 for one
+   with the JPEG's whole width of the camera's view (no wider an aspect than the JPEG's, as Android cuts a stream from
+   the sensor's array), 1 for one that loses some of it. 0 for none. */
+int minato_camera_still_source(const struct minato_camera_format *format, int32_t width, int32_t height,
+                               int32_t *source_width, int32_t *source_height);
+
 /* The format `streams` run on: one with the largest PRIVATE or YUV stream's size, else the smallest larger one of
-   its aspect, else the smallest larger one; at `fps` (0 for MINATO_CAMERA_MAX_FPS); taking a JPEG stream's size as a
-   still. Its index, or -1 when no format takes them. */
+   its aspect, else the smallest larger one; at `fps` (0 for MINATO_CAMERA_MAX_FPS); with a photo for a JPEG stream
+   (minato_camera_still_source), before all one that keeps the JPEG's view, last one of its size. Its index, or -1 when
+   no format takes them. */
 int minato_camera_choose_format(const struct minato_camera_device *device, const struct apkrt_camera_stream *streams,
                                 uint32_t count, int32_t fps);
 

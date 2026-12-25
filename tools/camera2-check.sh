@@ -43,6 +43,12 @@ for app in camera2-test camera2-test-granted camera2-controls-test; do
     build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
     "build/$app/$app.apk" "fixtures/expected/$app.logcat" | tee "build/$app-check.txt" || status=1
 done
+# Android's cameraserver now and then gives a result after onReady; Minato's sessions do not.
+if ! grep -qxF "  device: I/camera2-test-granted-device: results after the stop's onReady: none true" \
+    build/camera2-test-granted-check.txt; then
+  echo "FAIL: a result came after the stop's onReady"
+  status=1
+fi
 for round in 1 2; do
   for line in "round $round, the first camera: configured true, 3 frames within 5 s true" \
       "round $round, another camera's open: opened true, the first one's onDisconnected true, error -1, both closed true"; do

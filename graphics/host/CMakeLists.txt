@@ -12,7 +12,7 @@ if(EXISTS "${APK_GRAPHICS_GEN_DIR}/vulkan_names.inc" AND EXISTS "${APK_GRAPHICS_
     provoking.m drawable_probe.m background_commit_probe.m layer.m upscale.m window.m hardware_buffer.m image.m
     video_decoder.m
     video_parameters.c media_player.m webview.m network.m camera_model.m camera_rules.c camera_avf.m stall_work.c
-    pdf_document.m)
+    pdf_document.m camera_picture.m)
   # graphics/vulkan/host_protocol.h: what libvulkan and graphics/host agree on.
   target_include_directories(minato_graphics_host PUBLIC include PRIVATE "${APK_GRAPHICS_GEN_DIR}"
     "${PROJECT_SOURCE_DIR}/graphics/vulkan")
@@ -74,6 +74,8 @@ if(EXISTS "${APK_GRAPHICS_GEN_DIR}/vulkan_names.inc" AND EXISTS "${APK_GRAPHICS_
   # The guest's PDF documents (android.graphics.pdf), CoreGraphics' reader, with ARC: on the guest's thread inside its
   # syscall, naming CoreGraphics for the link.
   set_source_files_properties(pdf_document.m PROPERTIES COMPILE_OPTIONS "-fmodules;-fobjc-arc;${on_guest_stacks}")
+  # A photo at another size (ADR-0073 decision 10), with ARC: on the capture's own queue.
+  set_source_files_properties(camera_picture.m PROPERTIES COMPILE_OPTIONS "-fmodules;-fobjc-arc")
   # The host's network (ADR-0054 step d)), Network.framework's path monitor, with ARC, naming Network for the link.
   set_source_files_properties(network.m PROPERTIES COMPILE_OPTIONS "-fmodules;-fobjc-arc")
 endif()

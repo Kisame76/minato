@@ -9,7 +9,8 @@
      -EACCES while iOS has not granted the camera (the app asks for it, ADR-0073 decision 8).
    - Configure: one AVCaptureSession with the device's format camera_rules.c chooses for the streams, an
      AVCaptureVideoDataOutput in the format's own pixel format (NV12, no conversion) for the PRIVATE and YUV streams,
-     an AVCapturePhotoOutput for a JPEG stream at the still's size; the session runs from then on.
+     an AVCapturePhotoOutput for a JPEG stream, at the stream's size or, where the format has no such photo, a larger
+     one that camera_picture.m brings to it; the session runs from then on.
    - Requests: their controls applied to the device under lockForConfiguration when they change (focus, exposure,
      white balance, torch, zoom, frame rate), the AF trigger as one autofocus; a single request without a JPEG takes
      the next frame before the repeating one, one with a JPEG a photo (quality, flash, JPEG_ORIENTATION) whose frame
@@ -43,6 +44,7 @@
 
 #include "APKRuntime/apkrt.h"
 #include "APKRuntime/guest_interface.h"
+#import "camera_picture.h"
 #include "camera_rules.h"
 #include "video_frames.h"
 
@@ -190,7 +192,9 @@ struct single {
     struct apkrt_camera_stream streams[APKRT_CAMERA_MAX_STREAMS];
     uint32_t stream_count, video_streams;  // video_streams: the PRIVATE and YUV streams' bits
     int32_t jpeg_stream;                   // its index, or -1
-    int32_t still_width, still_height;
+    int32_t still_width, still_height;     // the JPEG stream's size
+    int32_t photo_width, photo_height;     // the photo it is made from
+    double photo_quality;                  // the quality of the photo in progress, 0 to 1
     BOOL repeating, lost, peeked, photo_busy;
     struct apkrt_camera_controls repeating_controls;
     uint64_t repeating_number;
@@ -339,6 +343,11 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
     (void)output;
     NSData *bytes = error == nil ? taken.fileDataRepresentation : nil;
     const int64_t timestamp = uptime_ns(session, taken.timestamp);
+    pthread_mutex_lock(&lock);
+    const int32_t width = still_width, height = still_height;
+    const double quality = photo_quality;
+    pthread_mutex_unlock(&lock);
+    if (bytes != nil) bytes = minato_camera_fit_jpeg(bytes, width, height, quality);
     BOOL next = NO;
     pthread_mutex_lock(&lock);
     photo_busy = NO;
@@ -380,13 +389,17 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
     [photos[0] getValue:&request];
     photo_busy = YES;
     photo_taken_epoch = photo_epoch;
-    const int32_t width = still_width, height = still_height;
+    const int32_t width = photo_width, height = photo_height;
+    const BOOL same = width == still_width && height == still_height;
+    photo_quality = request.controls.jpeg_quality / 100.0;
+    // A photo that is brought to another size is compressed once more: this first time at the best quality.
+    const double quality = same ? photo_quality : 1.0;
     pthread_mutex_unlock(&lock);
 
     const struct apkrt_camera_controls *controls = &request.controls;
     NSDictionary *settings_format = @{
         AVVideoCodecKey : AVVideoCodecTypeJPEG,
-        AVVideoCompressionPropertiesKey : @{AVVideoQualityKey : @(controls->jpeg_quality / 100.0)},
+        AVVideoCompressionPropertiesKey : @{AVVideoQualityKey : @(quality)},
     };
     AVCapturePhotoSettings *settings = [AVCapturePhotoSettings photoSettingsWithFormat:settings_format];
     settings.maxPhotoDimensions = (CMVideoDimensions){width, height};
@@ -605,11 +618,13 @@ static int configure(void *context, uint64_t handle, const struct apkrt_camera_s
             connection.automaticallyAdjustsVideoMirroring = NO;
             connection.videoMirrored = NO;  // Android's frames are the sensor's, not mirrored
         }
-        int32_t still_width = 0, still_height = 0;
+        int32_t still_width = 0, still_height = 0, photo_width = 0, photo_height = 0;
         if (jpeg_stream >= 0) {
             const struct apkrt_camera_stream *jpeg = &streams[(uint32_t)jpeg_stream];
             still_width = (int32_t)jpeg->width, still_height = (int32_t)jpeg->height;
-            camera->photo.maxPhotoDimensions = (CMVideoDimensions){still_width, still_height};
+            minato_camera_still_source(&descriptions[camera->index].formats[chosen], still_width, still_height,
+                                       &photo_width, &photo_height);  // the chosen format has one
+            camera->photo.maxPhotoDimensions = (CMVideoDimensions){photo_width, photo_height};
             AVCaptureConnection *still = [camera->photo connectionWithMediaType:AVMediaTypeVideo];
             if (still.supportsVideoMirroring) {
                 still.automaticallyAdjustsVideoMirroring = NO;
@@ -625,6 +640,7 @@ static int configure(void *context, uint64_t handle, const struct apkrt_camera_s
         camera->video_streams = video_streams;
         camera->jpeg_stream = jpeg_stream;
         camera->still_width = still_width, camera->still_height = still_height;
+        camera->photo_width = photo_width, camera->photo_height = photo_height;
         camera->has_applied = NO;
         pthread_mutex_unlock(&camera->lock);
         if (!session.running) [session startRunning];

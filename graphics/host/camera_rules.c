@@ -21,11 +21,26 @@ static int usable(const struct minato_camera_format *format, int32_t fps) {
     return format->yuv && format->fps_max + 0.5f >= (float)fps;
 }
 
-static int takes_still(const struct minato_camera_format *format, int32_t width, int32_t height) {
+int minato_camera_still_source(const struct minato_camera_format *format, int32_t width, int32_t height,
+                               int32_t *source_width, int32_t *source_height) {
+    int answer = 0;
+    int64_t best = 0;
     for (uint32_t n = 0; n < format->photo_count && n < MINATO_CAMERA_MAX_PHOTO_SIZES; n++) {
-        if (format->photo[n][0] == width && format->photo[n][1] == height) return 1;
+        const int32_t w = format->photo[n][0], h = format->photo[n][1];
+        const int64_t size = area(w, h);
+        int holds;
+        if (w == width && h == height) {
+            holds = 3;
+        } else if (w < width || h < height || size > MINATO_CAMERA_MAX_STILL_PIXELS) {
+            continue;
+        } else {
+            holds = (int64_t)w * height <= (int64_t)width * h ? 2 : 1;  // no wider than the JPEG: cut above and below
+        }
+        if (holds > answer || (holds == answer && size < best)) {
+            answer = holds, best = size, *source_width = w, *source_height = h;
+        }
     }
-    return 0;
+    return answer;
 }
 
 static uint32_t formats_of(const struct minato_camera_device *device) {
@@ -67,12 +82,15 @@ int minato_camera_choose_format(const struct minato_camera_device *device, const
             video_w = w, video_h = h;
         }
     }
-    int best = -1, best_rank = 3;
+    int best = -1, best_rank = 3, best_field = 0, best_exact = 0;
     int64_t best_area = 0;
     for (uint32_t f = 0; f < formats_of(device); f++) {
         const struct minato_camera_format *format = &device->formats[f];
         if (!usable(format, fps)) continue;
-        if (still_w != 0 && !takes_still(format, still_w, still_h)) continue;
+        int32_t w = 0, h = 0;
+        const int still = still_w != 0 ? minato_camera_still_source(format, still_w, still_h, &w, &h) : 3;
+        if (still == 0) continue;
+        const int field = still >= 2, exact = still == 3;
         int rank = 2;  // a still alone: any format with it
         if (video_w != 0) {
             if (format->width < video_w || format->height < video_h) continue;
@@ -83,8 +101,12 @@ int minato_camera_choose_format(const struct minato_camera_device *device, const
             }
         }
         const int64_t size = area(format->width, format->height);
-        if (rank < best_rank || (rank == best_rank && size < best_area)) {
-            best = (int)f, best_rank = rank, best_area = size;
+        const int better = field != best_field   ? field > best_field
+                           : rank != best_rank   ? rank < best_rank
+                           : exact != best_exact ? exact > best_exact
+                                                 : size < best_area;
+        if (best < 0 || better) {
+            best = (int)f, best_field = field, best_rank = rank, best_exact = exact, best_area = size;
         }
     }
     return best;
@@ -112,25 +134,45 @@ static int32_t clamp_i32(int32_t value, int32_t low, int32_t high) {
     return value < low ? low : value > high ? high : value;
 }
 
-/* The video sizes the facts list: each usable format's within the limit, once, largest first. */
-static uint32_t video_sizes(const struct minato_camera_device *device, int32_t sizes[][2], uint32_t most) {
+/* The sizes below the largest that every Android camera lists for a JPEG, and for YUV and PRIVATE up to the video's
+   largest (SCALER_STREAM_CONFIGURATION_MAP's table). A device's own formats need not have them: the frames and the
+   photo of a larger one are scaled. */
+static const int32_t required_sizes[][2] = {{1920, 1080}, {1280, 720}, {640, 480}, {320, 240}};
+enum { required_count = sizeof required_sizes / sizeof required_sizes[0] };
+
+/* Adds a size once, the largest first. */
+static uint32_t add_size(int32_t sizes[][2], uint32_t count, int32_t width, int32_t height) {
+    for (uint32_t n = 0; n < count; n++) {
+        if (sizes[n][0] == width && sizes[n][1] == height) return count;
+    }
+    uint32_t at = count;
+    while (at > 0 && area(sizes[at - 1][0], sizes[at - 1][1]) < area(width, height)) {
+        sizes[at][0] = sizes[at - 1][0], sizes[at][1] = sizes[at - 1][1];
+        at--;
+    }
+    sizes[at][0] = width, sizes[at][1] = height;
+    return count + 1;
+}
+
+/* The video sizes the facts list: each usable format's within the limit, and the required ones that one holds. */
+static uint32_t video_sizes(const struct minato_camera_device *device, int32_t sizes[][2]) {
     uint32_t count = 0;
     for (uint32_t f = 0; f < formats_of(device); f++) {
         const struct minato_camera_format *format = &device->formats[f];
-        const int64_t size = area(format->width, format->height);
-        if (!usable(format, MINATO_CAMERA_MAX_FPS) || size > MINATO_CAMERA_MAX_VIDEO_PIXELS || format->width <= 0
-            || format->height <= 0) {
+        if (!usable(format, MINATO_CAMERA_MAX_FPS) || format->width <= 0 || format->height <= 0
+            || area(format->width, format->height) > MINATO_CAMERA_MAX_VIDEO_PIXELS) {
             continue;
         }
-        int known = 0;
-        for (uint32_t n = 0; n < count; n++) known |= sizes[n][0] == format->width && sizes[n][1] == format->height;
-        if (known || count == most) continue;
-        uint32_t at = count++;
-        while (at > 0 && area(sizes[at - 1][0], sizes[at - 1][1]) < size) {
-            sizes[at][0] = sizes[at - 1][0], sizes[at][1] = sizes[at - 1][1];
-            at--;
+        count = add_size(sizes, count, format->width, format->height);
+    }
+    for (uint32_t n = 0; n < required_count; n++) {
+        const int32_t w = required_sizes[n][0], h = required_sizes[n][1];
+        int held = 0;
+        for (uint32_t f = 0; f < formats_of(device) && !held; f++) {
+            const struct minato_camera_format *format = &device->formats[f];
+            held = usable(format, MINATO_CAMERA_MAX_FPS) && format->width >= w && format->height >= h;
         }
-        sizes[at][0] = format->width, sizes[at][1] = format->height;
+        if (held) count = add_size(sizes, count, w, h);
     }
     return count;
 }
@@ -184,25 +226,23 @@ size_t minato_camera_facts(const struct minato_camera_device *device, uint8_t *o
     add(&list, APKRT_CAMERA_KEY_AWB_MODES, APKRT_CAMERA_TYPE_I32, &awb, 1);
     add(&list, APKRT_CAMERA_KEY_FACES, APKRT_CAMERA_TYPE_I32, &faces, 1);
 
-    // YUV at the video sizes; a JPEG at the largest still, and at the largest of each other aspect they have.
-    int32_t sizes[MINATO_CAMERA_MAX_FORMATS][2];
-    const uint32_t video = video_sizes(device, sizes, MINATO_CAMERA_MAX_FORMATS);
-    int32_t stills[MINATO_CAMERA_MAX_FORMATS][2] = {{still_w, still_h}};
+    // YUV at the video sizes; a JPEG at the largest still, at the largest of each other aspect the video sizes have and
+    // at the required sizes.
+    int32_t sizes[MINATO_CAMERA_MAX_FORMATS + required_count][2];
+    const uint32_t video = video_sizes(device, sizes);
+    int32_t stills[MINATO_CAMERA_MAX_FORMATS + 1 + 2 * required_count][2] = {{still_w, still_h}};
     uint32_t still_count = 1;
     for (uint32_t n = 0; n < video; n++) {
         int32_t w = 0, h = 0;
         if (largest_still(device, sizes[n][0], sizes[n][1], &w, &h) != 0) continue;
-        int known = 0;
-        for (uint32_t s = 0; s < still_count; s++) known |= stills[s][0] == w && stills[s][1] == h;
-        if (known) continue;
-        uint32_t at = still_count++;
-        while (at > 0 && area(stills[at - 1][0], stills[at - 1][1]) < area(w, h)) {
-            stills[at][0] = stills[at - 1][0], stills[at][1] = stills[at - 1][1];
-            at--;
-        }
-        stills[at][0] = w, stills[at][1] = h;
+        still_count = add_size(stills, still_count, w, h);
     }
-    int64_t streams[4 * 2 * MINATO_CAMERA_MAX_FORMATS], stalls[4 * MINATO_CAMERA_MAX_FORMATS];
+    for (uint32_t n = 0; n < required_count; n++) {
+        if (required_sizes[n][0] > still_w || required_sizes[n][1] > still_h) continue;
+        still_count = add_size(stills, still_count, required_sizes[n][0], required_sizes[n][1]);
+    }
+    int64_t streams[4 * (sizeof sizes / sizeof sizes[0] + sizeof stills / sizeof stills[0])];
+    int64_t stalls[4 * (sizeof stills / sizeof stills[0])];
     uint32_t entries = 0;
     for (uint32_t n = 0; n < video; n++, entries++) {
         streams[4 * entries] = APKRT_CAMERA_FORMAT_YUV_420_888;

@@ -2,18 +2,22 @@
    minato_graphics_set_camera_model gives the runtime, without the runtime: the two cameras' facts, one open each, a
    repeating capture at its rate with the frame numbers, tokens and times it gives, a single JPEG capture before the
    repeating one's next frame whose picture decodes to the bars and the block, the AF trigger's FOCUSING frames, the
-   waiting tokens' discard and flush, a burst of as many single captures as wait, none lost, and the close.
+   waiting tokens' discard and flush, a burst of as many single captures as wait, none lost, and the close; and the
+   iPhone's photo at another size (camera_picture.m).
    Usage: graphics-camera-model-test. Exits 1 after the cases when one failed. */
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "APKRuntime/apkrt.h"
 #include "APKRuntime/guest_interface.h"
+#import "camera_picture.h"
 #include "minato_graphics.h"
 
 enum { linux_eagain = 11, linux_ebusy = 16, linux_einval = 22, linux_enospc = 28 };
@@ -173,12 +177,75 @@ static void burst_whole(void) {
     table->close(table->context, handle);
 }
 
+/* A JPEG of width x height, blue in its top and bottom tenths and red between them, with EXIF orientation 6. */
+static NSData *banded(size_t width, size_t height) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context =
+        CGBitmapContextCreate(NULL, width, height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(space);
+    CGContextSetRGBFillColor(context, 0, 0, 1, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height));
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    CGContextFillRect(context, CGRectMake(0, (CGFloat)height / 10, (CGFloat)width, (CGFloat)height * 4 / 5));
+    CGImageRef picture = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    NSMutableData *bytes = [NSMutableData data];
+    CGImageDestinationRef destination =
+        CGImageDestinationCreateWithData((__bridge CFMutableDataRef)bytes, CFSTR("public.jpeg"), 1, NULL);
+    NSDictionary *options = @{
+        (id)kCGImagePropertyOrientation : @6,
+        (id)kCGImagePropertyExifDictionary : @{(id)kCGImagePropertyExifFNumber : @1.75},
+    };
+    CGImageDestinationAddImage(destination, picture, (__bridge CFDictionaryRef)options);
+    EXPECT(CGImageDestinationFinalize(destination));
+    CFRelease(destination);
+    CGImageRelease(picture);
+    return bytes;
+}
+
+/* The JPEG's size, EXIF orientation and f-number as expected, and red in its corners: the blue bands cut away. */
+static void expect_fitted(NSData *jpeg, size_t width, size_t height) {
+    EXPECT(jpeg != nil);
+    if (jpeg == nil) return;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)jpeg, NULL);
+    CGImageRef picture = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    EXPECT(CGImageGetWidth(picture) == width && CGImageGetHeight(picture) == height);
+    EXPECT([properties[(id)kCGImagePropertyOrientation] intValue] == 6);
+    NSDictionary *exif = properties[(id)kCGImagePropertyExifDictionary];
+    EXPECT(fabs([exif[(id)kCGImagePropertyExifFNumber] doubleValue] - 1.75) < 0.01);
+    EXPECT([exif[(id)kCGImagePropertyExifPixelXDimension] unsignedLongValue] == width);
+    uint8_t *pixels = calloc(width * height, 4);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context =
+        CGBitmapContextCreate(pixels, width, height, 8, width * 4, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGContextDrawImage(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height), picture);
+    const size_t corners[2] = {0, (width * height - 1) * 4};
+    for (int n = 0; n < 2; n++) EXPECT(pixels[corners[n]] > 200 && pixels[corners[n] + 2] < 60);
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+    free(pixels);
+    CGImageRelease(picture);
+    CFRelease(source);
+}
+
+/* The iPhone's 4:3 photo as the 16:9 JPEG a stream asks for: cut above and below, scaled, its metadata kept. */
+static void photo_fitted(void) {
+    NSData *photo = banded(1920, 1440);
+    expect_fitted(minato_camera_fit_jpeg(photo, 1280, 720, 0.9), 1280, 720);
+    EXPECT(minato_camera_fit_jpeg(photo, 1920, 1440, 0.5) == photo);
+    EXPECT(minato_camera_fit_jpeg(photo, 1440, 1920, 0.5) == photo);
+    expect_fitted(minato_camera_fit_jpeg(banded(1440, 1080), 640, 360, 0.9), 640, 360);
+    EXPECT(minato_camera_fit_jpeg([@"no picture" dataUsingEncoding:NSUTF8StringEncoding], 640, 480, 0.9) == nil);
+}
+
 int main(void) {
     @autoreleasepool {
         table = minato_graphics_camera_model();
         facts_of_both();
         captures_in_order();
         burst_whole();
+        photo_fitted();
         EXPECT(minato_graphics_set_camera_model() == 0);
     }
     if (failures == 0) printf("graphics.camera_model: ok\n");

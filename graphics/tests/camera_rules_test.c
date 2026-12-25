@@ -144,14 +144,18 @@ static void back_facts(void) {
     EXPECT(i32s(bytes, size, APKRT_CAMERA_KEY_AF_MODES, af, 4));
     EXPECT(i32s(bytes, size, APKRT_CAMERA_KEY_AWB_MODES, &awb, 1));
     EXPECT(i32s(bytes, size, APKRT_CAMERA_KEY_FACES, &faces, 1));
-    // YUV at the 8-bit formats' sizes within 1080p's pixels and 30 fps, largest first; a JPEG at the largest still
+    // YUV at the 8-bit formats' sizes within 1080p's pixels and 30 fps and at the sizes every Android camera lists
+    // (320 x 240 is no format's), largest first; a JPEG at these too, and before them at the largest still
     // of each aspect within 12 MP.
     const int64_t frame = 33333333, yuv = APKRT_CAMERA_FORMAT_YUV_420_888, jpeg = APKRT_CAMERA_FORMAT_JPEG;
     const int64_t streams[] = {yuv,  1920, 1080, frame, yuv,  1440, 1080, frame, yuv,  1280, 720, frame,
-                               yuv,  640,  480,  frame, jpeg, 4032, 3024, frame, jpeg, 4032, 2268, frame};
-    EXPECT(i64s(bytes, size, APKRT_CAMERA_KEY_STREAMS, streams, 24));
-    const int64_t stalls[] = {jpeg, 4032, 3024, 200000000, jpeg, 4032, 2268, 200000000};
-    EXPECT(i64s(bytes, size, APKRT_CAMERA_KEY_STALLS, stalls, 8));
+                               yuv,  640,  480,  frame, yuv,  320,  240,  frame, jpeg, 4032, 3024, frame,
+                               jpeg, 4032, 2268, frame, jpeg, 1920, 1080, frame, jpeg, 1280, 720,  frame,
+                               jpeg, 640,  480,  frame, jpeg, 320,  240,  frame};
+    EXPECT(i64s(bytes, size, APKRT_CAMERA_KEY_STREAMS, streams, sizeof streams / sizeof *streams));
+    const int64_t stalls[] = {jpeg, 4032, 3024, 200000000, jpeg, 4032, 2268, 200000000, jpeg, 1920, 1080, 200000000,
+                              jpeg, 1280, 720,  200000000, jpeg, 640,  480,  200000000, jpeg, 320,  240,  200000000};
+    EXPECT(i64s(bytes, size, APKRT_CAMERA_KEY_STALLS, stalls, sizeof stalls / sizeof *stalls));
 
     // Too small a buffer: the size all the same, nothing written past it.
     uint8_t small[16];
@@ -176,6 +180,13 @@ static void front_facts(void) {
     EXPECT(i32s(bytes, size, APKRT_CAMERA_KEY_AE_COMPENSATION, compensation, 4));
     EXPECT(near(f32(bytes, size, APKRT_CAMERA_KEY_ZOOM, 0), 1.0f));
     EXPECT(near(f32(bytes, size, APKRT_CAMERA_KEY_ZOOM, 1), 4.0f));
+
+    // Its 1920 x 1440 format, past the video's limit itself, still gives the 1920 x 1080 every Android camera has.
+    const int64_t frame = 33333333, yuv = APKRT_CAMERA_FORMAT_YUV_420_888, jpeg = APKRT_CAMERA_FORMAT_JPEG;
+    const int64_t streams[] = {yuv,  1920, 1080, frame, yuv,  1280, 720,  frame, yuv,  640,  480,  frame,
+                               yuv,  320,  240,  frame, jpeg, 3088, 2316, frame, jpeg, 1920, 1080, frame,
+                               jpeg, 1280, 720,  frame, jpeg, 640,  480,  frame, jpeg, 320,  240,  frame};
+    EXPECT(i64s(bytes, size, APKRT_CAMERA_KEY_STREAMS, streams, sizeof streams / sizeof *streams));
 
     // Focus unknown on a camera that focuses: 10 cm.
     struct minato_camera_device focusing = device;
@@ -221,6 +232,15 @@ static void choose_format(void) {
     EXPECT(choose(&device, yuv, 352, 288, 0, 0, 0, 0) == 0);         // the 15 fps format cannot run 30
     EXPECT(choose(&device, jpeg, 8064, 6048, 0, 0, 0, 0) == 6);
     EXPECT(choose(&device, yuv, 5000, 4000, 0, 0, 0, 0) == -1);
+    // A smaller JPEG: the format of the preview when its photos keep the JPEG's view, 1920 x 1080 itself here; a 4:3
+    // JPEG with a 16:9 preview from a 4:3 format, whose photos show what a 16:9 one's leave out; alone, its own size.
+    EXPECT(choose(&device, private, 1920, 1080, jpeg, 1920, 1080, 0) == 2);
+    EXPECT(choose(&device, private, 1280, 720, jpeg, 1920, 1080, 0) == 2);
+    EXPECT(choose(&device, private, 1440, 1080, jpeg, 1920, 1080, 0) == 3);
+    EXPECT(choose(&device, private, 1920, 1080, jpeg, 640, 480, 0) == 4);
+    EXPECT(choose(&device, yuv, 320, 240, jpeg, 320, 240, 0) == 0);
+    EXPECT(choose(&device, jpeg, 1920, 1080, 0, 0, 0, 0) == 2);
+    EXPECT(choose(&device, jpeg, 4032, 2268, 0, 0, 0, 0) == 2);
     EXPECT(minato_camera_choose_format(&device, NULL, 0, 0) == -1);
 }
 

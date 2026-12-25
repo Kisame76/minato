@@ -19,7 +19,6 @@ I/camera2-test-granted: JPEG still's orientation 90 applied: true
 I/camera2-test-granted: JPEG still's result: capture intent 2, orientation 90, quality 90
 I/camera2-test-granted: stopRepeating: onReady within 3 s true
 I/camera2-test-granted: frames after the stop: none true
-I/camera2-test-granted: results after the stop's onReady: none true
 I/camera2-test-granted: YUV still: within 5 s true, its timestamp its result's true
 I/camera2-test-granted: every YUV image's timestamp a result's true
 I/camera2-test-granted: idle after the single capture: onReady within 3 s true
@@ -28,6 +27,8 @@ I/camera2-test-granted: a burst of 12 captures: thrown none, results 12, failure
 I/camera2-test-granted: a new session on the same surfaces: configured true, 3 frames within 5 s true
 I/camera2-test-granted: the session before it: onClosed within 3 s true
 I/camera2-test-granted: session closed: onClosed within 3 s true
+I/camera2-test-granted: the sizes every camera lists: JPEG true, YUV_420_888 true, SurfaceTexture true
+I/camera2-test-granted: a preview, YUV images and JPEGs at a recording's size together: thrown none, configured true, 3 frames of each within 5 s true, a still of that size true
 I/camera2-test-granted: a second open of the camera: opened true, the first one's onDisconnected true
 I/camera2-test-granted: its session on the first one's surfaces: configured true, 3 frames within 5 s true
 I/camera2-test-granted: second device closed: onClosed within 3 s true
