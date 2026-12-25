@@ -598,6 +598,26 @@ if(APK_HOST_BUILD)
         "${APK_ART_DIR}/test/stress-test.jar" Main "${PROJECT_SOURCE_DIR}/fixtures/expected/stress-test.out" ${flag}
         --library "${APK_FIXTURES_DIR}/libstress-test.so" --stress --gc CMS)
     set_tests_properties(runtime.art_stress_cms${suffix} PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped:" TIMEOUT 400)
+    if(flavor STREQUAL "release")
+      # Address space as two engines reserve it at their start, beside ART's heap: reserve-test's JNI library makes
+      # Dart's heap reservation (every release Flutter app) and Hermes' (React Native's), twice, in the whole window
+      # and in its upper half, as without increased-memory-limit on iOS. The Mac has address space to spare: these runs
+      # check the mappings, tools/device-suite.sh --art reserve-test whether an iPhone has room for them.
+      foreach(half IN ITEMS "" "_upper_half")
+        set(half_flag "")
+        if(half)
+          set(half_flag --upper-half)
+        endif()
+        add_test(NAME runtime.art_reserve${half}
+          COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/art_run.py" "${APK_ART_DIR}"
+            "${APK_BIONIC_DIR}" "${APK_GUEST_SYSTEM_DIR}"
+            "${PROJECT_SOURCE_DIR}/build/sources/icu/icu4c/source/stubdata/icudt75l.dat" $<TARGET_FILE:apk-convert>
+            $<TARGET_FILE:apk-run> "${CMAKE_CURRENT_BINARY_DIR}/art_runs"
+            "${APK_ART_DIR}/test/reserve-test.jar" Main "${PROJECT_SOURCE_DIR}/fixtures/expected/reserve-test.out"
+            --library "${APK_FIXTURES_DIR}/libreserve-test.so" ${half_flag})
+        set_tests_properties(runtime.art_reserve${half} PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped:" TIMEOUT 400)
+      endforeach()
+    endif()
     # The same programs under nterp, ART's default interpreter, instead of -Xint (M6 a, ADR-0053 step 3, patch 0008):
     # nterp-test (interface calls, null receivers, monitors), codec-test in the default window (release flavor), in
     # the upper half and under CMS, and stress-test under CMS. Their output is the -Xint programs'. The run-tests under

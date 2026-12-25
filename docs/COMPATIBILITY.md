@@ -326,7 +326,9 @@ signatures. A crash names its cause when the app returns to the library.
   Android.
 - Memory: an app gets a limited share of the phone's memory; Minato asks for the `increased-memory-limit` entitlement,
   which a free account through SideStore does not receive (Settings > Signing > Diagnostics shows whether it is
-  there).
+  there). Flutter apps need it: they reserve 8 GiB of address space at their start, more than an iPhone gives an app
+  without it, so they are not expected to start then; React Native apps reserve 3 GiB for each JavaScript runtime and
+  may not start. AltStore keeps the entitlement for a free account too.
 - In landscape the first swipe up from the bottom edge goes Home: iOS does not hold it back for any app. The app
   gets the touch and then a cancel, as on Android when the system takes a gesture; back in Minato, its menu
   waits over the app.

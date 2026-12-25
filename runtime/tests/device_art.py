@@ -74,6 +74,7 @@ JAVA_FIXTURES = {
     "conscrypt-test": {"conscrypt": True},
     "crypto-test": {"conscrypt": True, "added_jars": ["okhttp", "bouncycastle"]},
     "stress-test": {"library": "libstress-test.so", "stress": True},
+    "reserve-test": {"library": "libreserve-test.so"},
     # gc-bench under each collector (ADR-0033 decision 5): benchmarks of the footprint and the pauses, with ART's
     # numbers at the end, which tools/device-suite.sh runs only by name and CTest's selftest leaves out. They are
     # staged only once build/art has the jar.

@@ -22,11 +22,12 @@
 # ART's tests (ADR-0033 d2), staged in build/device-art by runtime/tests/device_art.py, which
 # tools/embed-fixtures.sh puts into the bundle, each started with -runART <test>, given 300 s and
 # compared by device_art.py check; the results go to <results>-art/ (-art-debug/ with --debug):
-#   --art: the Java fixtures (art-hello, codec-test, conscrypt-test, crypto-test, stress-test):
-#       their stdout, the status 0, codec-test's offsets, a signal stress-test handled during a
-#       collection, and that ART's log names the heap window once, with 4 GiB, or 2 GiB without
-#       increased-memory-limit. The benchmarks gc-bench and gc-bench-cms (ADR-0033 decision 5) run
-#       only when named: --art gc-bench gc-bench-cms.
+#   --art: the Java fixtures (art-hello, codec-test, conscrypt-test, crypto-test, stress-test,
+#       reserve-test): their stdout, the status 0, codec-test's offsets, a signal stress-test handled
+#       during a collection, and that ART's log names the heap window once, with 4 GiB, or 2 GiB without
+#       increased-memory-limit. reserve-test's stdout says whether Dart's and Hermes' heaps found room.
+#       The benchmarks gc-bench and gc-bench-cms (ADR-0033 decision 5) run only when named:
+#       --art gc-bench gc-bench-cms.
 #   --art-run-tests [--sample]: the run-tests of fixtures/art-run-tests.txt, or CTest's sample of
 #       them: stdout, stderr without the logger's lines and the status, as on the Mac.
 #   --debug: ART's debug flavor (-flavor debug), with -Xcheck:jni.
