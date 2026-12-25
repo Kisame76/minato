@@ -1,0 +1,26 @@
+I/media-codec-input-surface-test: 640x360: first outputs format, config, unit, unit
+I/media-codec-input-surface-test: 640x360: 30 units, each at its frame's time true, key frames 0, end on an empty buffer, flags 4, time 0
+I/media-codec-input-surface-test: 1280x720: first outputs format, config, unit, unit
+I/media-codec-input-surface-test: 1280x720: 10 units, each at its frame's time true, key frames 0, end on an empty buffer, flags 4, time 0
+I/media-codec-input-surface-test: canvas: 5 units, times grow true, the clock's true
+I/media-codec-input-surface-test: canvas: decoded 5 frames, the bar in its place in 5, the green by BT.601
+I/media-codec-input-surface-test: asynchronous: ended true, 0 input buffers, 10 units, each at its frame's time true, end on an empty buffer, flags 4, time 0
+I/media-codec-input-surface-test: persistent: valid true
+I/media-codec-input-surface-test: persistent: encoder 0: 5 units, each at its frame's time true, first outputs format, config, unit, end on an empty buffer, flags 4, time 0
+I/media-codec-input-surface-test: persistent: encoder 1: 5 units, each at its frame's time true, first outputs format, config, unit, end on an empty buffer, flags 4, time 0
+I/media-codec-input-surface-test: parameters: 10 units at 0 33333 66666 100000 133333 333333 366666 400000 433333 466666
+I/media-codec-input-surface-test: repeat: three units or more true, times grow true
+I/media-codec-input-surface-test: decoder: 30 units, each at its frame's time true, end on an empty buffer, flags 4, time 0
+I/media-codec-input-surface-test: order: a surface before configure: java.lang.IllegalStateException
+I/media-codec-input-surface-test: order: a second surface: done
+I/media-codec-input-surface-test: order: a surface after start: java.lang.IllegalStateException
+I/media-codec-input-surface-test: order: an input buffer with a surface: java.lang.IllegalStateException
+I/media-codec-input-surface-test: order: the end: done
+I/media-codec-input-surface-test: order: the end again: java.lang.IllegalStateException
+I/media-codec-input-surface-test: order: the end without a surface: java.lang.IllegalStateException
+I/media-codec-input-surface-test: order: a surface for a YUV format: done
+I/media-codec-input-surface-test: order: a surface that is not persistent: java.lang.IllegalArgumentException
+I/media-codec-input-surface-test: order: start without the surface: android.media.MediaCodec$CodecException
+I/media-codec-input-surface-test: released: valid true
+I/media-codec-input-surface-test: released: a canvas: java.lang.IllegalArgumentException
+I/media-codec-input-surface-test: done

@@ -108,8 +108,9 @@ LIBRARIES = {
                     "minato_BufferQueue_setDefaultSize", "minato_BufferQueue_acquire", "minato_BufferQueue_releaseSlot",
                     "minato_BufferQueue_abandon", "minato_BufferQueue_isAbandoned", "minato_BufferQueue_release",
                     "minato_ANativeWindow_isQueue", "minato_ANativeWindow_dequeue", "minato_ANativeWindow_tryDequeue",
-                    "minato_ANativeWindow_queue",
-                    "minato_ANativeWindow_cancel", "minato_BufferQueue_setConsumer",
+                    "minato_ANativeWindow_queue", "minato_ANativeWindow_queueAt",
+                    "minato_ANativeWindow_cancel", "minato_BufferQueue_setConsumer", "minato_BufferQueue_keepFrames",
+                    "minato_BufferQueue_hasProducer",
                     "minato_BufferQueue_setDefaultFormat", "minato_BufferQueue_setDefaultDataSpace",
                     "minato_BufferQueue_discardFreeBuffers",
                     "minato_BufferQueue_detach", "minato_ANativeWindow_connect", "minato_ANativeWindow_disconnect",
@@ -139,9 +140,9 @@ LIBRARIES = {
     },
     # AImageReader and AImage (ADR-0058 e1, runtime/android/image_reader.cpp), the key strings
     # (AMEDIAFORMAT_KEY_*, AMEDIACODEC_KEY_*, data with Android 15's values, runtime/android/media_keys.cpp,
-    # ADR-0060 e2b), AMediaFormat (media_format.cpp), AMediaCodec's decoders (media_codec.cpp), and
-    # AMediaExtractor with AMediaDataSource (media_extractor.cpp); no crypto, muxer or DRM yet: every
-    # other function answers an error.
+    # ADR-0060 e2b), AMediaFormat (media_format.cpp), AMediaCodec's codecs (media_codec.cpp),
+    # AMediaExtractor with AMediaDataSource (media_extractor.cpp), and AMediaMuxer (media_muxer.cpp); no crypto or
+    # DRM yet: every other function answers an error.
     "libmediandk": {"version": None,
                     "implemented": ["AImageReader_new", "AImageReader_newWithUsage", "AImageReader_newWithDataSpace",
                                     "AImageReader_delete", "AImageReader_getWindow", "AImageReader_getWidth",
@@ -154,9 +155,10 @@ LIBRARIES = {
                                     "AImage_getDataSpace", "AImage_getNumberOfPlanes", "AImage_getPlanePixelStride",
                                     "AImage_getPlaneRowStride", "AImage_getPlaneData", "AImage_getHardwareBuffer",
                                     "AMEDIAFORMAT_KEY_*", "AMEDIACODEC_KEY_*", "AMediaFormat_*",
-                                    "AMediaExtractor_*", "AMediaDataSource_*",
+                                    "AMediaExtractor_*", "AMediaDataSource_*", "AMediaMuxer_*",
                                     "AMediaCodec_configure", "AMediaCodec_createCodecByName",
                                     "AMediaCodec_createDecoderByType", "AMediaCodec_createEncoderByType",
+                                    "AMediaCodec_createInputSurface", "AMediaCodec_createPersistentInputSurface",
                                     "AMediaCodec_delete", "AMediaCodec_dequeueInputBuffer",
                                     "AMediaCodec_dequeueOutputBuffer", "AMediaCodec_flush",
                                     "AMediaCodec_getBufferFormat",
@@ -165,7 +167,7 @@ LIBRARIES = {
                                     "AMediaCodec_queueInputBuffer", "AMediaCodec_releaseName",
                                     "AMediaCodec_releaseOutputBuffer", "AMediaCodec_releaseOutputBufferAtTime",
                                     "AMediaCodec_setAsyncNotifyCallback", "AMediaCodec_setOnFrameRenderedCallback",
-                                    "AMediaCodec_setOutputSurface",
+                                    "AMediaCodec_setInputSurface", "AMediaCodec_setOutputSurface",
                                     "AMediaCodec_setParameters", "AMediaCodec_signalEndOfInputStream",
                                     "AMediaCodec_start", "AMediaCodec_stop"],
                     "stubbed": [],
@@ -241,13 +243,12 @@ VALUES = {
     "android_tag_socket": "-ENOSYS", "android_tag_socket_with_uid": "-ENOSYS", "android_untag_socket": "-ENOSYS",
     # Cameras: none exists (ADR-0042 b); their status results come from STATUS_VALUES
     "ACameraMetadata_isLogicalMultiCamera": "0",
-    # Media beyond the decoders and the extractor: no crypto or muxer, so nothing is supported or counted
+    # Media beyond the codecs, the extractor and the muxer: no crypto, so nothing is supported or counted
     "AMediaCodecActionCode_isRecoverable": "0", "AMediaCodecActionCode_isTransient": "0",
     "AMediaCrypto_isCryptoSchemeSupported": "0", "AMediaCrypto_requiresSecureDecoderComponent": "0",
     "AMediaDrm_isCryptoSchemeSupported": "0",
     "AMediaCodecCryptoInfo_getMode": "0",  # AMEDIACODECRYPTOINFO_MODE_CLEAR
-    "AMediaCodecCryptoInfo_getNumSubSamples": "0", "AMediaMuxer_getTrackCount": "0",
-    "AMediaMuxer_addTrack": "-10002",  # AMEDIA_ERROR_UNSUPPORTED
+    "AMediaCodecCryptoInfo_getNumSubSamples": "0",
     # No NNAPI feature level
     "ANeuralNetworks_getRuntimeFeatureLevel": "0",
 }

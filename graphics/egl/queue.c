@@ -58,6 +58,7 @@ typedef unsigned char GLboolean_;
 static int (*is_queue)(struct ANativeWindow *);
 static int (*dequeue)(struct ANativeWindow *, struct AHardwareBuffer **, int32_t *);
 static int (*queue)(struct ANativeWindow *, int32_t, int64_t);
+static int (*queue_at)(struct ANativeWindow *, int32_t, int64_t);
 static int (*cancel)(struct ANativeWindow *, int32_t);
 static int (*connect_producer)(struct ANativeWindow *);
 static void (*disconnect_producer)(struct ANativeWindow *);
@@ -71,6 +72,7 @@ static void find(void) {
         dequeue = (int (*)(struct ANativeWindow *, struct AHardwareBuffer **, int32_t *))dlsym(
             library, "minato_ANativeWindow_dequeue");
         queue = (int (*)(struct ANativeWindow *, int32_t, int64_t))dlsym(library, "minato_ANativeWindow_queue");
+        queue_at = (int (*)(struct ANativeWindow *, int32_t, int64_t))dlsym(library, "minato_ANativeWindow_queueAt");
         cancel = (int (*)(struct ANativeWindow *, int32_t))dlsym(library, "minato_ANativeWindow_cancel");
         connect_producer = (int (*)(struct ANativeWindow *))dlsym(library, "minato_ANativeWindow_connectProducer");
         disconnect_producer =
@@ -138,7 +140,8 @@ struct queue_surface {
     EGLConfig config;
     struct ANativeWindow *window;
     EGLint width, height;
-    int64_t time;  // eglPresentationTimeANDROID's for the next swap, 0 for none; under the lock
+    int64_t time;  // eglPresentationTimeANDROID's for the next swap, when has_time; under the lock
+    int has_time;
     struct {
         struct AHardwareBuffer *buffer;  // with a reference of the image's, so a new buffer at its address is new
         EGLImageKHR image;
@@ -259,6 +262,7 @@ int minato_queue_presentation_time(EGLDisplay display, EGLSurface surface, int64
     }
     pthread_mutex_lock(&lock);
     record->time = time;
+    record->has_time = 1;
     pthread_mutex_unlock(&lock);
     unref(record);
     return 1;
@@ -383,9 +387,10 @@ static EGLBoolean swap(struct queue_surface *record, const struct gl *gl) {
     }
     pthread_mutex_lock(&lock);
     const int64_t time = record->time;
-    record->time = 0;
+    const int has_time = record->has_time;
+    record->has_time = 0;
     pthread_mutex_unlock(&lock);
-    if (queue(record->window, slot, time) != 0) {
+    if ((has_time ? queue_at(record->window, slot, time) : queue(record->window, slot, 0)) != 0) {
         minato_bad_native_window(record->display, record->config);
         return EGL_FALSE;
     }

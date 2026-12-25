@@ -763,6 +763,17 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       mask=yes limit=120
       ;;
+    # media-muxer-test: MP4 files written with MediaMuxer and the NDK's AMediaMuxer, and read back.
+    media-muxer-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
+      mask=yes limit=120
+      ;;
+    # media-codec-video-encoder-test: frames encoded with MediaCodec's H.264 encoder and decoded back;
+    # media-codec-input-surface-test: frames drawn into the encoder's input surface.
+    media-codec-video-encoder-test | media-codec-input-surface-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
+      limit=180
+      ;;
     # camera-characteristics-test and its twin camera-characteristics-test-granted (ADR-0073), from the same sources:
     # the twin gets CAMERA before the start and opens each camera; camera-legacy-test and camera-preview-test (step e)
     # get CAMERA too, and so do camera2-test's twin camera2-test-granted, camera2-controls-test and

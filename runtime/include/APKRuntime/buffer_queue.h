@@ -80,6 +80,12 @@ void minato_BufferQueue_release(struct minato_BufferQueue *queue);
    Before the first dequeue; 0, or -EINVAL for a maxAcquired below 1 or above 62. Frames still drop as above, unless
    an ImageWriter is connected. */
 int minato_BufferQueue_setConsumer(struct minato_BufferQueue *queue, int32_t maxAcquired, uint64_t usage);
+/* No frame drops, for a consumer that takes them all (a video encoder's input surface, whose BufferQueue has no
+   mQueueBufferCanDrop on Android): each frame waits for its acquire, `available` comes for each, and a producer's
+   dequeue waits once every slot is out. Before the first dequeue, after setConsumer. */
+void minato_BufferQueue_keepFrames(struct minato_BufferQueue *queue);
+/* Whether the producer's window still lives (1) or every reference of it is gone (0). */
+int minato_BufferQueue_hasProducer(struct minato_BufferQueue *queue);
 /* The format of the buffers while the producer sets none (BufferQueue's setDefaultBufferFormat), an
    AHARDWAREBUFFER_FORMAT_* or IMPLEMENTATION_DEFINED (0x22, a PRIVATE reader's: RGBA_8888 in memory, 0x22 to
    ANativeWindow_getFormat); RGBA_8888 until set. And the release of the buffers of every free slot, which the next
@@ -104,6 +110,8 @@ int minato_ANativeWindow_dequeue(struct ANativeWindow *window, struct AHardwareB
    ADR-0060 e2e1): -EAGAIN while no slot is free, the slots as they were; else dequeue's answers. */
 int minato_ANativeWindow_tryDequeue(struct ANativeWindow *window, struct AHardwareBuffer **buffer, int32_t *slot);
 int minato_ANativeWindow_queue(struct ANativeWindow *window, int32_t slot, int64_t timestamp);
+/* queue with the timestamp as it is, 0 too: eglPresentationTimeANDROID's. */
+int minato_ANativeWindow_queueAt(struct ANativeWindow *window, int32_t slot, int64_t timestamp);
 int minato_ANativeWindow_cancel(struct ANativeWindow *window, int32_t slot);
 
 /* An ImageWriter as the producer (the graphics breadth's G3b, libgui's connect as NATIVE_WINDOW_API_CAMERA): once

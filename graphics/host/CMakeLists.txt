@@ -10,7 +10,7 @@ if(EXISTS "${APK_GRAPHICS_GEN_DIR}/vulkan_names.inc" AND EXISTS "${APK_GRAPHICS_
     AND EXISTS "${APK_GRAPHICS_GEN_DIR}/egl_names.inc" AND EXISTS "${APK_MOLTENVK_DIR}/include/vulkan/vulkan_metal.h")
   add_library(minato_graphics_host STATIC providers.c present_time.c vulkan.m angle.m angle_vulkan.m probe.m
     provoking.m drawable_probe.m background_commit_probe.m layer.m upscale.m window.m hardware_buffer.m image.m
-    video_decoder.m
+    video_decoder.m video_encoder.m
     video_parameters.c media_player.m webview.m network.m camera_model.m camera_rules.c camera_avf.m stall_work.c
     pdf_document.m camera_picture.m webview_cleartext.c)
   # graphics/vulkan/host_protocol.h: what libvulkan and graphics/host agree on.
@@ -55,6 +55,10 @@ if(EXISTS "${APK_GRAPHICS_GEN_DIR}/vulkan_names.inc" AND EXISTS "${APK_GRAPHICS_
   set_source_files_properties(video_decoder.m PROPERTIES COMPILE_OPTIONS
     "-fmodules;-fobjc-arc;-fobjc-arc-exceptions;${on_guest_stacks}")
   set_source_files_properties(video_parameters.c PROPERTIES COMPILE_OPTIONS "${on_guest_stacks}")
+  # The guest's video encoders (ADR-0060), VideoToolbox's, with ARC: on the guest's thread inside its syscall.
+  # graphics.video_encoder_asan runs them with AddressSanitizer.
+  set_source_files_properties(video_encoder.m PROPERTIES COMPILE_OPTIONS
+    "-fmodules;-fobjc-arc;-fobjc-arc-exceptions;${on_guest_stacks}")
   # The guest's media players (ADR-0060 e2e1), AVPlayer's, with ARC: on the guest's thread inside its syscall, and
   # naming AVFoundation for the link.
   set_source_files_properties(media_player.m PROPERTIES COMPILE_OPTIONS

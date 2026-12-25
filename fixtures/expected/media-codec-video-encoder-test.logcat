@@ -1,0 +1,40 @@
+I/media-codec-video-encoder-test: list: an encoder of video/avc true
+I/media-codec-video-encoder-test: list: flexible true, semiplanar true, planar true, surface true, baseline true
+I/media-codec-video-encoder-test: list: 640x360 at 30 true, 1280x720 at 30 true, 2 Mbit/s true
+I/media-codec-video-encoder-test: list: VBR true, CBR true, CQ false
+I/media-codec-video-encoder-test: list: found for 1280x720 true
+I/media-codec-video-encoder-test: 640x360: first outputs format, config, unit, unit
+I/media-codec-video-encoder-test: 640x360: format video/avc 640x360, csd-0 NAL 7, csd-1 NAL 8
+I/media-codec-video-encoder-test: 640x360: config NAL 7 8, flags 2, time 0, configs 1
+I/media-codec-video-encoder-test: 640x360: unit 0 NAL 5, flags 1, time 0, 4-byte start code true
+I/media-codec-video-encoder-test: 640x360: unit 1 NAL 1, flags 0, time 33333, 4-byte start code true
+I/media-codec-video-encoder-test: 640x360: 60 units, each at its frame's time true, key frames 0 30
+I/media-codec-video-encoder-test: 640x360: end on an empty buffer, flags 4
+I/media-codec-video-encoder-test: 640x360: decoded 60 frames, the bar in its place in 60, Cb near 90 true, Cr near 170 true
+I/media-codec-video-encoder-test: 1280x720: first outputs format, config, unit, unit
+I/media-codec-video-encoder-test: 1280x720: format video/avc 1280x720, csd-0 NAL 7, csd-1 NAL 8
+I/media-codec-video-encoder-test: 1280x720: config NAL 7 8, flags 2, time 0, configs 1
+I/media-codec-video-encoder-test: 1280x720: unit 0 NAL 5, flags 1, time 0, 4-byte start code true
+I/media-codec-video-encoder-test: 1280x720: unit 1 NAL 1, flags 0, time 33333, 4-byte start code true
+I/media-codec-video-encoder-test: 1280x720: 60 units, each at its frame's time true, key frames 0 30
+I/media-codec-video-encoder-test: 1280x720: end on an empty buffer, flags 4
+I/media-codec-video-encoder-test: 1280x720: decoded 60 frames, the bar in its place in 60, Cb near 90 true, Cr near 170 true
+I/media-codec-video-encoder-test: NV12: 10 units, key frames 0
+I/media-codec-video-encoder-test: NV12: decoded 10 frames, the bar in its place in 10, Cb near 90 true, Cr near 170 true
+I/media-codec-video-encoder-test: I420: 10 units, key frames 0
+I/media-codec-video-encoder-test: I420: decoded 10 frames, the bar in its place in 10, Cb near 90 true, Cr near 170 true
+I/media-codec-video-encoder-test: interval 0: 5 units, key frames 0 1 2 3 4
+I/media-codec-video-encoder-test: interval -1: 65 units, key frames 0
+I/media-codec-video-encoder-test: interval 0.5: 40 units, key frames 0 15 30
+I/media-codec-video-encoder-test: sync frame: 20 units, a key frame around the request true
+I/media-codec-video-encoder-test: flush: after it unit first, configs 0, 5 units, the first at time 166666
+I/media-codec-video-encoder-test: asynchronous: ended true, first outputs format, config, unit, 10 units, end on an empty buffer, flags 4
+I/media-codec-video-encoder-test: refused: without a bit rate: java.lang.IllegalArgumentException
+I/media-codec-video-encoder-test: refused: without a frame rate: java.lang.IllegalArgumentException
+I/media-codec-video-encoder-test: refused: without a key frame interval: java.lang.IllegalArgumentException
+I/media-codec-video-encoder-test: refused: without a color format: configured
+I/media-codec-video-encoder-test: refused: without the encode flag: android.media.MediaCodec$CodecException
+I/media-codec-video-encoder-test: refused: with constant quality: java.lang.IllegalArgumentException
+I/media-codec-video-encoder-test: refused: 321x241: java.lang.IllegalArgumentException
+I/media-codec-video-encoder-test: refused: a frame rate as a float: configured
+I/media-codec-video-encoder-test: done

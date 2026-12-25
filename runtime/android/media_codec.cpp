@@ -2,10 +2,10 @@
 // Minato's codecs are video decoders on the host's (video_decoder in guest_interface.h): c2.apple.avc.decoder and
 // c2.apple.hevc.decoder; and the audio decoders (e2f) under Android's names with their OMX.google aliases, as Android
 // 15 lists them: c2.android.aac.decoder, c2.android.mp3.decoder, c2.android.flac.decoder and c2.android.opus.decoder
-// on the host's (audio_codec), and c2.android.raw.decoder in the guest; and one encoder, c2.android.aac.encoder
-// with its OMX.google alias, on the host's (audio_codec's encoder ops). Crypto, input surfaces and the other encoders
-// are not here: their calls answer AMEDIA_ERROR_UNSUPPORTED, and another encoder or type cannot be made (NULL), as on
-// a device without it.
+// on the host's (audio_codec), and c2.android.raw.decoder in the guest; and two encoders, c2.apple.avc.encoder on the
+// host's (video_encoder) and c2.android.aac.encoder with its OMX.google alias, on the host's (audio_codec's encoder
+// ops). Crypto and the other encoders are not here: their calls answer AMEDIA_ERROR_UNSUPPORTED, and another encoder or
+// type cannot be made (NULL), as on a device without it.
 // - States as Android's: made, configured (configure), started (start: the host's decoder), and back to made at
 //   stop, which ends the asynchronous mode too, and at reset, which every state and an error lead to. flush keeps the
 //   codec started; in asynchronous mode it is flushed then, without a callback until start [verified:
@@ -108,6 +108,27 @@
 //   C2SoftAacEnc's onFlush_sm; csd-0 does not come again, but its format does where the app does not have it yet
 //   [verified: media-codec-encoder-test].
 //   Input buffers of 8192 bytes, or the format's max-input-size where larger.
+// - The H.264 encoder (c2.apple.avc.encoder), the host's, under CCodec's rules: configured with CONFIGURE_FLAG_ENCODE,
+//   an even size of up to 4096 x 4096, a frame rate, a key frame interval and a bit rate (without which CCodec refuses
+//   it; constant quality needs a quality instead and is encoded at a bit rate of the size, a named limit: no Apple
+//   chip's H.264 encoder has it). The host's encoder is made at configure. Input is YUV 4:2:0 in rows of the picture's
+//   size, which an app that ignores the input format's stride and slice height writes as well: NV12 for
+//   COLOR_FormatYUV420Flexible and the semiplanar formats, I420 for the planar ones, which goes to the host as NV12.
+//   A queued frame is the whole buffer's, whatever its size, as CCodec's graphic buffers are. The first output is the
+//   SPS and PPS as a buffer with BUFFER_FLAG_CODEC_CONFIG at the first frame's time, with the format change that
+//   carries them as csd-0 and csd-1; then a unit a frame, none reordered, Annex B, at the frame's time. They come again
+//   only where they change. The end of the stream is on the last frame's unit when it came with a frame, else on an
+//   empty buffer. setParameters takes request-sync (the next frame queued is a key frame) and video-bitrate. After a
+//   flush the first unit is a key frame.
+// - Its input surface (AMediaCodec_createInputSurface, or a persistent one set by AMediaCodec_setInputSurface, both
+//   between configure and start) is a queue of libnativewindow's of the encoder's size, whose frames none drops: the
+//   producer waits once every slot is out. A thread of the codec's (the feeder) takes them from start to stop, by the
+//   rules of Android's GraphicBufferSource: each at its time in the queue plus time-offset-us, one not later than the
+//   frame before it dropped; none while drop-input-frames suspends (from drop-start-time-us on, when given); the
+//   latest again, up to ten times, each repeat-previous-frame-after without another. The host reads the frame's buffer
+//   during the call, so its slot is free again after it. There are no input buffers then; signalEndOfInputStream ends
+//   the stream after the frames queued before it, on an empty buffer. The surface ends with the codec's stop or
+//   delete, a persistent one with its window. max-fps-to-encoder and capture-rate are not taken (named limits).
 // - After an error has reached the app, stop and flush answer AMEDIA_ERROR_INVALID_OPERATION (Android's error state)
 //   [verified: media-codec-opus-test]; the delete still ends the codec.
 // Bionic's C library and pthreads alone, as the rest of runtime/android: no C++ library.
@@ -136,7 +157,13 @@ extern "C" double pow(double, double);
 namespace {
 
 constexpr int kInputs = 4, kOutputs = 8;
+/// The frames an input surface's encoder may hold: with two more for the producer, six slots.
+constexpr int32_t kSurfaceFrames = 4;
+/// GraphicBufferSource's kRepeatLastFrameCount.
+constexpr int kRepeats = 10;
+constexpr int kActions = 8;
 constexpr int32_t kColorFormatYuv420SemiPlanar = 21, kColorFormatSurface = 0x7f000789;
+constexpr int32_t kColorFormatYuv420Flexible = 0x7f420888;
 
 // libnativewindow's private functions (APKRT_PRIVATE) for a surface's queue, looked up once (no C++ runtime, so
 // pthread_once rather than a function's static).
@@ -178,6 +205,41 @@ const WindowFunctions *window_functions() {
                : nullptr;
 }
 
+// Its consumer functions, for an encoder's input surface.
+struct QueueFunctions {
+    decltype(&minato_BufferQueue_create) create = nullptr;
+    decltype(&minato_BufferQueue_setConsumer) consumer = nullptr;
+    decltype(&minato_BufferQueue_keepFrames) keep = nullptr;
+    decltype(&minato_BufferQueue_setDefaultSize) size = nullptr;
+    decltype(&minato_BufferQueue_setDefaultFormat) format = nullptr;
+    decltype(&minato_BufferQueue_acquire) acquire = nullptr;
+    decltype(&minato_BufferQueue_releaseSlot) release_slot = nullptr;
+    decltype(&minato_BufferQueue_hasProducer) has_producer = nullptr;
+    decltype(&minato_BufferQueue_release) release = nullptr;
+};
+
+QueueFunctions found_queue_functions;
+bool found_queue;
+pthread_once_t queue_functions_once = PTHREAD_ONCE_INIT;
+
+void find_queue_functions() {
+    void *library = dlopen("libnativewindow.so", RTLD_NOW);
+    if (library == nullptr) return;
+    QueueFunctions &found = found_queue_functions;
+#define FIND(field, name) (found.field = reinterpret_cast<decltype(found.field)>(dlsym(library, #name))) != nullptr
+    found_queue = FIND(create, minato_BufferQueue_create) && FIND(consumer, minato_BufferQueue_setConsumer) &&
+                  FIND(keep, minato_BufferQueue_keepFrames) && FIND(size, minato_BufferQueue_setDefaultSize) &&
+                  FIND(format, minato_BufferQueue_setDefaultFormat) && FIND(acquire, minato_BufferQueue_acquire) &&
+                  FIND(release_slot, minato_BufferQueue_releaseSlot) &&
+                  FIND(has_producer, minato_BufferQueue_hasProducer) && FIND(release, minato_BufferQueue_release);
+#undef FIND
+}
+
+const QueueFunctions *queue_functions() {
+    pthread_once(&queue_functions_once, find_queue_functions);
+    return found_queue ? &found_queue_functions : nullptr;
+}
+
 /// Whether a surface decoder draws into `window`: a queue's, with `host` 0, or a host window, with `host` its ID.
 bool is_surface(ANativeWindow *window, uint64_t *host) {
     const WindowFunctions *functions = window_functions();
@@ -199,6 +261,7 @@ constexpr char kRawType[] = "audio/raw", kRawDecoder[] = "c2.android.raw.decoder
 constexpr char kOpusType[] = "audio/opus", kOpusDecoder[] = "c2.android.opus.decoder";
 constexpr char kVorbisType[] = "audio/vorbis", kVorbisDecoder[] = "c2.android.vorbis.decoder";
 constexpr char kAacEncoder[] = "c2.android.aac.encoder";
+constexpr char kAvcType[] = "video/avc", kAvcEncoder[] = "c2.apple.avc.encoder";
 
 // Decoders, then encoders, as media_codecs_sw.xml lists them.
 const minato_media_codec_info kCodecs[] = {
@@ -216,6 +279,7 @@ const minato_media_codec_info kCodecs[] = {
     {"OMX.google.opus.decoder", kOpusType, 0, 0, kOpusDecoder, 0},
     {kVorbisDecoder, kVorbisType, 0, 0, kVorbisDecoder, 0},
     {"OMX.google.vorbis.decoder", kVorbisType, 0, 0, kVorbisDecoder, 0},
+    {kAvcEncoder, kAvcType, 1, 1, kAvcEncoder, 1},
     {kAacEncoder, kAacType, 1, 0, kAacEncoder, 0},
     {"OMX.google.aac.encoder", kAacType, 1, 0, kAacEncoder, 0},
 };
@@ -231,6 +295,8 @@ constexpr uint32_t kMp3Delay = 529;
 
 /// A unit's flag of ours: BUFFER_FLAG_CODEC_CONFIG's configuration, not a unit to decode.
 constexpr uint32_t kUnitConfig = 1u << 31;
+/// Another: the video encoder's frame is to be a key frame.
+constexpr uint32_t kUnitKey = 1u << 30;
 
 uint32_t decoder_type(const char *type) {
     if (type == nullptr) return 0;
@@ -283,8 +349,8 @@ bool mp3_side_info_refused(const uint8_t *frame, size_t size, int32_t channels) 
             bit += 12 + 9 + 8 + (mpeg1 ? 4 : 9);
             if (bit + 1 + 22 + (mpeg1 ? 3 : 2) > size * 8) return true;
             const bool switching = (frame[bit >> 3] >> (7 - (bit & 7)) & 1) != 0;
-            const unsigned block_type = (frame[(bit + 1) >> 3] >> (7 - ((bit + 1) & 7)) & 1) << 1 |
-                                        (frame[(bit + 2) >> 3] >> (7 - ((bit + 2) & 7)) & 1);
+            const int block_type = (frame[(bit + 1) >> 3] >> (7 - ((bit + 1) & 7)) & 1) << 1 |
+                                   (frame[(bit + 2) >> 3] >> (7 - ((bit + 2) & 7)) & 1);
             if (switching && block_type == 0) return true;
             bit += 1 + 22 + (mpeg1 ? 3 : 2);
         }
@@ -365,7 +431,7 @@ bool opus_head(const uint8_t *head, size_t size) {
     return true;
 }
 
-long host_call(long number, uint64_t op, uintptr_t argument) {
+long host_call(int number, uint64_t op, uintptr_t argument) {
     long result;
     do {
         result = syscall(number, op, argument);
@@ -375,6 +441,10 @@ long host_call(long number, uint64_t op, uintptr_t argument) {
 
 long video_call(apkrt_video_decoder_op op, uintptr_t argument) {
     return host_call(APKRT_NR_VIDEO_DECODER, op, argument);
+}
+
+long encoder_call(apkrt_video_encoder_op op, uintptr_t argument) {
+    return host_call(APKRT_NR_VIDEO_ENCODER, op, argument);
 }
 
 long audio_call(uint64_t op, uintptr_t argument) {
@@ -466,6 +536,102 @@ struct EncodedRecord {
 };
 
 
+/// An encoder's input surface: the consumer of a queue whose window the app draws into. It lives as long as the queue
+/// (the queue's destroy frees it); `available` counts each frame for the feeder that waits.
+struct InputSurface {
+    pthread_mutex_t lock;
+    pthread_cond_t arrived;
+    uint64_t arrivals;  // frames queued, and the wakes of a feeder told to end; under the lock
+    minato_BufferQueue *queue;
+    // A persistent one's, under persistent_lock: its window, which names it and which it holds no reference of, whether
+    // an encoder has it, and the next one.
+    bool persistent, taken;
+    ANativeWindow *window;
+    InputSurface *next;
+};
+
+pthread_mutex_t persistent_lock = PTHREAD_MUTEX_INITIALIZER;
+InputSurface *persistent_surfaces;
+
+void wake(void *context) {
+    auto *surface = static_cast<InputSurface *>(context);
+    pthread_mutex_lock(&surface->lock);
+    surface->arrivals++;
+    pthread_cond_signal(&surface->arrived);
+    pthread_mutex_unlock(&surface->lock);
+}
+
+void free_surface(void *context) {
+    auto *surface = static_cast<InputSurface *>(context);
+    pthread_cond_destroy(&surface->arrived);
+    pthread_mutex_destroy(&surface->lock);
+    free(surface);
+}
+
+/// A new input surface with its window, whose one reference is the caller's; NULL without memory or a queue.
+InputSurface *make_surface(ANativeWindow **window) {
+    const QueueFunctions *functions = queue_functions();
+    if (functions == nullptr) return nullptr;
+    auto *surface = static_cast<InputSurface *>(calloc(1, sizeof(InputSurface)));
+    if (surface == nullptr) return nullptr;
+    pthread_mutex_init(&surface->lock, nullptr);
+    pthread_condattr_t monotonic;
+    pthread_condattr_init(&monotonic);
+    pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
+    pthread_cond_init(&surface->arrived, &monotonic);
+    pthread_condattr_destroy(&monotonic);
+    if (functions->create(wake, free_surface, surface, window, &surface->queue) != 0) {
+        free_surface(surface);
+        return nullptr;
+    }
+    // The host reads the buffers as a GPU does. It serves AHARDWAREBUFFER_USAGE_VIDEO_ENCODE for YUV buffers alone.
+    functions->consumer(surface->queue, kSurfaceFrames, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE);
+    functions->keep(surface->queue);
+    functions->format(surface->queue, 0x22);  // IMPLEMENTATION_DEFINED, GraphicBufferSource's
+    return surface;
+}
+
+/// Ends the persistent surfaces that no encoder has and whose windows are gone.
+void sweep_surfaces() {
+    const QueueFunctions *functions = queue_functions();
+    if (functions == nullptr) return;
+    Lock hold(&persistent_lock);
+    for (InputSurface **at = &persistent_surfaces; *at != nullptr;) {
+        InputSurface *surface = *at;
+        if (surface->taken || functions->has_producer(surface->queue) != 0) {
+            at = &surface->next;
+            continue;
+        }
+        *at = surface->next;
+        functions->release(surface->queue);  // the last reference: free_surface
+    }
+}
+
+/// drop-input-frames from a time on: GraphicBufferSource's ActionItem.
+struct SurfaceAction {
+    int64_t time_us;
+    bool suspend;
+};
+
+/// The input surface's state in its encoder, under the codec's lock.
+struct SurfaceInput {
+    InputSurface *surface;  // NULL for none
+    pthread_t feeder;
+    bool feeding, ending;            // the feeder runs, until it is told to end; a call waits for its end
+    bool has_frame, has_latest;      // a frame acquired and not yet taken by the host; the latest, kept to repeat it
+    minato_BufferQueue_frame frame, latest;
+    bool end_asked, end_sent;        // signalEndOfInputStream called; the end given to the host
+    bool told_format;                // a buffer the host does not read logged
+    bool suspended;
+    int64_t suspended_at;            // the last action's time, -1 for none
+    SurfaceAction actions[kActions]; // in the order of their times
+    int action_count;
+    int64_t offset_us, previous_us;  // time-offset-us; the last frame's time, -1 for none
+    int64_t repeat_after_us;         // 0 for no repeats
+    int64_t repeat_at_us;            // the clock's time of the next repeat, 0 for none
+    int repeats_left;
+};
+
 }  // namespace
 
 struct AMediaCodec {
@@ -523,8 +689,14 @@ struct AMediaCodec {
     Bytes vorbis_ident;               // Vorbis: the identification header, kept until the setup header comes
     uint32_t vorbis_configs;          // Vorbis: the configuration units taken since the start, up to 2
     int32_t vorbis_left;              // Vorbis: the frames left on the page of the packet, -1 for none known
-    // The AAC encoder's (configured: its rate and channels; channels; codec_data: csd-0; decoder: the host's ID).
-    bool encoder;                     // the info's: PCM in, AAC units out
+    // An encoder's (decoder: the host's ID).
+    bool encoder;                     // the info's: PCM or frames in, units out
+    // The video encoder's.
+    apkrt_video_encoder stream;       // the host's CREATE, as configured, and the input's rows
+    bool planar;                      // the input is I420, not NV12
+    bool key_asked;                   // request-sync: the next frame queued is a key frame
+    SurfaceInput input;               // its input surface's
+    // The AAC encoder's (configured: its rate and channels; channels; codec_data: csd-0).
     uint32_t bitrate;                 // the host's bit rate, as configured
     uint8_t partial[4];               // a frame's first bytes, which the next input completes
     size_t partial_size;
@@ -1305,8 +1477,240 @@ void push_encoder(AMediaCodec *codec) {
     }
 }
 
+// The video encoder.
+
+/// Sends the waiting frames to the host while it takes them, with the codec's lock held.
+void push_pictures(AMediaCodec *codec) {
+    while (codec->waiting_count > 0 && codec->error == AMEDIA_OK) {
+        const Unit &unit = codec->waiting[codec->waiting_head];
+        const bool end = (unit.flags & APKRT_VIDEO_DECODER_END_OF_STREAM) != 0;
+        apkrt_video_encoder call{};
+        call.id = codec->decoder;
+        call.data = reinterpret_cast<uintptr_t>(unit.bytes.data);
+        call.size = unit.bytes.size;
+        call.time_us = unit.time_us;
+        call.stride = codec->stream.stride, call.slice_height = codec->stream.slice_height;
+        call.flags = (end ? APKRT_VIDEO_ENCODER_END_OF_STREAM : 0) |
+                     ((unit.flags & kUnitKey) != 0 ? APKRT_VIDEO_ENCODER_KEY_FRAME : 0);
+        // An empty buffer without the end is no frame.
+        const long queued = call.size == 0 && !end
+                                    ? 0
+                                    : encoder_call(APKRT_VIDEO_ENCODER_ENCODE, reinterpret_cast<uintptr_t>(&call));
+        if (queued == -EAGAIN) return;
+        if (queued != 0) {
+            codec->error = AMEDIA_ERROR_UNKNOWN;
+            return;
+        }
+        codec->waiting_head = (codec->waiting_head + 1) % kInputs;
+        codec->waiting_count--;
+    }
+}
+
+/// Gives a surface's frame to the host at `time_ns`, moved by the offset: true when it became a frame; -EAGAIN in
+/// `*answer` when the host has no room yet. One not later than the frame before it is dropped.
+bool submit_frame(AMediaCodec *codec, const minato_BufferQueue_frame &frame, int64_t time_ns, long *answer) {
+    SurfaceInput &input = codec->input;
+    int64_t time_us = time_ns / 1000;
+    *answer = 0;
+    if (__builtin_add_overflow(time_us, input.offset_us, &time_us) || time_us <= input.previous_us) return false;
+    uint64_t buffer = 0;
+    if (AHardwareBuffer_getId(frame.buffer, &buffer) != 0) buffer = 0;
+    apkrt_video_encoder call{};
+    call.id = codec->decoder;
+    call.data = buffer;
+    call.time_us = time_us;
+    call.flags = codec->key_asked ? APKRT_VIDEO_ENCODER_KEY_FRAME : 0;
+    *answer = encoder_call(APKRT_VIDEO_ENCODER_ENCODE_BUFFER, reinterpret_cast<uintptr_t>(&call));
+    if (*answer == -EINVAL && !input.told_format) {
+        AHardwareBuffer_Desc description{};
+        AHardwareBuffer_describe(frame.buffer, &description);
+        __android_log_print(ANDROID_LOG_WARN, "AMediaCodec", "no frame encoded from a buffer of format %u",
+                            description.format);
+        input.told_format = true;
+    }
+    if (*answer == -EINVAL) *answer = 0;
+    else if (*answer == 0) {
+        input.previous_us = time_us;
+        codec->key_asked = false;
+        return true;
+    }
+    if (*answer != 0 && *answer != -EAGAIN) codec->error = AMEDIA_ERROR_UNKNOWN;
+    return false;
+}
+
+/// Whether drop-input-frames drops a frame of `time_us`: the last action not after it holds from now on.
+bool drops_frame(SurfaceInput &input, int64_t time_us) {
+    int due = 0;
+    while (due < input.action_count && input.actions[due].time_us <= time_us) due++;
+    if (due > 0) {
+        input.suspended = input.actions[due - 1].suspend;
+        input.action_count -= due;
+        memmove(input.actions, input.actions + due, static_cast<size_t>(input.action_count) * sizeof *input.actions);
+    }
+    return input.suspended;
+}
+
+void let_latest_go(SurfaceInput &input) {
+    if (input.has_latest) queue_functions()->release_slot(input.surface->queue, input.latest.slot);
+    input.has_latest = false;
+    input.repeat_at_us = 0;
+}
+
+/// Sends the input surface's frames, its repeats and its end to the host while it takes them, with the codec's lock
+/// held. False while the host has no room for one that waits. After an error and after the end the frames go
+/// unencoded, so that their producer never waits.
+bool push_surface(AMediaCodec *codec) {
+    SurfaceInput &input = codec->input;
+    if (input.surface == nullptr) return true;
+    const QueueFunctions *functions = queue_functions();
+    const auto lost = [codec] { return codec->failed || codec->error != AMEDIA_OK; };
+    while (input.has_frame || functions->acquire(input.surface->queue, &input.frame) == 0) {
+        input.has_frame = true;
+        long answer = 0;
+        bool became = false;
+        if (!lost() && !input.end_sent && !drops_frame(input, input.frame.timestamp / 1000)) {
+            became = submit_frame(codec, input.frame, input.frame.timestamp, &answer);
+            if (answer == -EAGAIN) {
+                input.repeat_at_us = 0;  // a newer frame waits
+                return false;
+            }
+        }
+        input.has_frame = false;
+        if (became && input.repeat_after_us > 0) {
+            let_latest_go(input);
+            input.latest = input.frame;
+            input.has_latest = true;
+            input.repeats_left = kRepeats;
+            input.repeat_at_us = now_us() + input.repeat_after_us;
+        } else {
+            functions->release_slot(input.surface->queue, input.frame.slot);
+        }
+    }
+    if (lost() || input.end_sent) {
+        let_latest_go(input);
+        return true;
+    }
+    if (input.end_asked) {
+        apkrt_video_encoder call{};
+        call.id = codec->decoder;
+        call.flags = APKRT_VIDEO_ENCODER_END_OF_STREAM;
+        const long ended = encoder_call(APKRT_VIDEO_ENCODER_ENCODE, reinterpret_cast<uintptr_t>(&call));
+        if (ended == -EAGAIN) return false;
+        if (ended != 0) codec->error = AMEDIA_ERROR_UNKNOWN;
+        input.end_sent = true;
+        let_latest_go(input);
+        return true;
+    }
+    if (input.repeat_at_us != 0 && now_us() >= input.repeat_at_us) {
+        input.repeat_at_us = 0;
+        if (input.suspended) return true;
+        long answer = 0;
+        int64_t time_ns = 0;
+        const bool became = !__builtin_add_overflow(input.latest.timestamp, input.repeat_after_us * 1000, &time_ns) &&
+                            submit_frame(codec, input.latest, time_ns, &answer);
+        if (answer == -EAGAIN) {
+            input.repeat_at_us = now_us();
+            return false;
+        }
+        input.latest.timestamp = time_ns;
+        if (became && --input.repeats_left > 0) input.repeat_at_us = now_us() + input.repeat_after_us;
+        else let_latest_go(input);
+    }
+    return true;
+}
+
+void set_colors(AMediaFormat *format, const apkrt_video_encoder &stream);
+
+/// The video encoder's output format: configure's, and with `sets` (SPS and PPS, each after its start code) csd-0's
+/// and csd-1's too, as CCodec gives it with the first output.
+AMediaFormat *picture_format(const AMediaCodec *codec, const uint8_t *sets, size_t size) {
+    AMediaFormat *format = AMediaFormat_new();
+    if (format == nullptr) return nullptr;
+    AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, kAvcType);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, codec->width);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, codec->height);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_BIT_RATE, static_cast<int32_t>(codec->stream.bitrate));
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_FRAME_RATE,
+                          static_cast<int32_t>((codec->stream.frame_rate + 500) / 1000));
+    set_colors(format, codec->stream);
+    if (sets == nullptr || size < 8) return format;
+    size_t second = 4;
+    static constexpr uint8_t start_code[4] = {0, 0, 0, 1};
+    while (second + 4 <= size && memcmp(sets + second, start_code, sizeof start_code) != 0) second++;
+    if (second + 4 > size) second = size;
+    AMediaFormat_setBuffer(format, AMEDIAFORMAT_KEY_CSD_0, sets, second);
+    if (second < size) AMediaFormat_setBuffer(format, AMEDIAFORMAT_KEY_CSD_1, sets + second, size - second);
+    return format;
+}
+
+/// Takes the host's units into free output buffers, with the codec's lock held.
+void pull_pictures(AMediaCodec *codec) {
+    while (!codec->ended && codec->error == AMEDIA_OK) {
+        const int index = free_output(codec);
+        if (index < 0) return;
+        Output &output = codec->outputs[index];
+        apkrt_video_encoder call{};
+        call.id = codec->decoder;
+        call.data = reinterpret_cast<uintptr_t>(output.bytes.data);
+        call.size = output.bytes.data != nullptr ? output.bytes.size : 0;
+        long got = encoder_call(APKRT_VIDEO_ENCODER_DEQUEUE, reinterpret_cast<uintptr_t>(&call));
+        if (got == -ENOSPC && resize(&output.bytes, call.size)) {
+            call.data = reinterpret_cast<uintptr_t>(output.bytes.data);
+            call.size = output.bytes.size;
+            got = encoder_call(APKRT_VIDEO_ENCODER_DEQUEUE, reinterpret_cast<uintptr_t>(&call));
+        }
+        if (got == -EAGAIN) return;
+        if (got != 0) {
+            codec->error = AMEDIA_ERROR_UNKNOWN;
+            return;
+        }
+        const auto flag = [&call](uint32_t host, int ours) {
+            return (call.flags & host) != 0 ? static_cast<uint32_t>(ours) : 0u;
+        };
+        if ((call.flags & APKRT_VIDEO_ENCODER_CONFIG) != 0) {
+            output.format = picture_format(codec, output.bytes.data, call.size);
+            output.decoded = true;
+        }
+        output.info = AMediaCodecBufferInfo{
+                0, static_cast<int32_t>(call.size), call.time_us,
+                flag(APKRT_VIDEO_ENCODER_CONFIG, AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) |
+                        flag(APKRT_VIDEO_ENCODER_KEY_FRAME, AMEDIACODEC_BUFFER_FLAG_KEY_FRAME) |
+                        flag(APKRT_VIDEO_ENCODER_END_OF_STREAM, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)};
+        make_ready(codec, index);
+        codec->ended = (call.flags & APKRT_VIDEO_ENCODER_END_OF_STREAM) != 0;
+    }
+}
+
+/// The bytes of a frame in the input's rows, the picture's size being even.
+size_t picture_bytes(const AMediaCodec *codec) {
+    return size_t{codec->stream.stride} * codec->stream.slice_height * 3 / 2;
+}
+
+/// An input buffer's frame into `unit` as the host takes it, NV12: an I420 one's chroma interleaved.
+bool take_picture(const AMediaCodec *codec, const Bytes &input, Unit &unit) {
+    const size_t bytes = picture_bytes(codec), luma = bytes / 3 * 2;
+    if (!resize(&unit.bytes, bytes)) return false;
+    memcpy(unit.bytes.data, input.data, codec->planar ? luma : bytes);
+    if (!codec->planar) return true;
+    const uint8_t *cb = input.data + luma, *cr = cb + luma / 4;
+    uint8_t *to = unit.bytes.data + luma;
+    for (size_t at = 0; at < luma / 4; at++) {
+        to[2 * at] = cb[at];
+        to[2 * at + 1] = cr[at];
+    }
+    return true;
+}
+
 void pump(AMediaCodec *codec) {
     if (codec->state != AMediaCodec::kStarted) return;
+    if (codec->encoder && !codec->audio) {
+        push_pictures(codec);
+        push_surface(codec);
+        pull_pictures(codec);
+        push_pictures(codec);
+        push_surface(codec);
+        return;
+    }
     if (codec->encoder) {
         push_encoder(codec);
         return;
@@ -1346,7 +1750,7 @@ ssize_t wait_for(AMediaCodec *codec, int64_t timeout_us, Ready ready) {
 
 /// A free input buffer's index, or -1 while every one is out or the host is four units behind.
 int free_input(AMediaCodec *codec) {
-    if (codec->waiting_count >= kInputs || codec->input_ended) return -1;
+    if (codec->waiting_count >= kInputs || codec->input_ended || codec->input.surface != nullptr) return -1;
     for (int index = 0; index < kInputs; index++) {
         if (!codec->input_dequeued[index]) return index;
     }
@@ -1386,6 +1790,109 @@ void drop_buffers(AMediaCodec *codec) {
     codec->input_ended = false;
 }
 
+/// The feeder: takes the input surface's frames as they come, until stop_feeding.
+void *feed(void *argument) {
+    auto *codec = static_cast<AMediaCodec *>(argument);
+    pthread_mutex_lock(&codec->mutex);
+    InputSurface *surface = codec->input.surface;
+    while (codec->input.feeding) {
+        pthread_mutex_lock(&surface->lock);
+        const uint64_t seen = surface->arrivals;
+        pthread_mutex_unlock(&surface->lock);
+        const bool room = push_surface(codec);
+        if (!room) pull_pictures(codec);  // the host has room again once its units are taken
+        const int64_t until = room ? codec->input.repeat_at_us : now_us() + 2000;
+        pthread_mutex_unlock(&codec->mutex);
+        pthread_mutex_lock(&surface->lock);
+        if (surface->arrivals == seen && until == 0) {
+            pthread_cond_wait(&surface->arrived, &surface->lock);
+        } else if (surface->arrivals == seen) {
+            const timespec at{static_cast<time_t>(until / 1000000), static_cast<long>(until % 1000000 * 1000)};
+            pthread_cond_timedwait(&surface->arrived, &surface->lock, &at);
+        }
+        pthread_mutex_unlock(&surface->lock);
+        pthread_mutex_lock(&codec->mutex);
+    }
+    pthread_mutex_unlock(&codec->mutex);
+    return nullptr;
+}
+
+/// Ends the feeder, with the codec's lock held, which it lets go while it waits; also for one that another thread's
+/// call is ending, which uses the surface until then.
+void stop_feeding(AMediaCodec *codec) {
+    codec->waiters++;
+    while (codec->input.ending) {
+        pthread_mutex_unlock(&codec->mutex);
+        usleep(1000);
+        pthread_mutex_lock(&codec->mutex);
+    }
+    codec->waiters--;
+    if (!codec->input.feeding) return;
+    codec->input.feeding = false;
+    codec->input.ending = true;
+    wake(codec->input.surface);
+    const pthread_t feeder = codec->input.feeder;
+    codec->waiters++;
+    pthread_mutex_unlock(&codec->mutex);
+    pthread_join(feeder, nullptr);
+    pthread_mutex_lock(&codec->mutex);
+    codec->waiters--;
+    codec->input.ending = false;
+}
+
+/// The codec without its input surface, with the codec's lock held and the feeder ended: the surface ended too, which
+/// refuses its producer from then on, or a persistent one free for another encoder, with the frames still queued.
+void end_surface(AMediaCodec *codec) {
+    SurfaceInput &input = codec->input;
+    InputSurface *surface = input.surface;
+    if (surface == nullptr) return;
+    let_latest_go(input);
+    if (input.has_frame) queue_functions()->release_slot(surface->queue, input.frame.slot);
+    input = SurfaceInput{};
+    if (!surface->persistent) {
+        queue_functions()->release(surface->queue);
+        return;
+    }
+    pthread_mutex_lock(&persistent_lock);
+    surface->taken = false;
+    pthread_mutex_unlock(&persistent_lock);
+    sweep_surfaces();
+}
+
+/// `surface` as the configured encoder's input, with the codec's lock held.
+void take_surface(AMediaCodec *codec, InputSurface *surface) {
+    end_surface(codec);
+    SurfaceInput &input = codec->input;
+    input.surface = surface;
+    input.previous_us = input.suspended_at = -1;
+    int32_t suspended = 0;
+    int64_t repeat = 0;
+    AMediaFormat_getInt32(codec->input_format, "create-input-buffers-suspended", &suspended);
+    input.suspended = suspended != 0;
+    if (AMediaFormat_getInt64(codec->input_format, AMEDIAFORMAT_KEY_REPEAT_PREVIOUS_FRAME_AFTER, &repeat) &&
+        repeat > 0 && repeat < INT64_MAX / 1000000) {
+        input.repeat_after_us = repeat;
+    }
+    queue_functions()->size(surface->queue, codec->width, codec->height);
+}
+
+/// setParameters' keys of an input surface, with the codec's lock held.
+void set_surface_parameters(SurfaceInput &input, AMediaFormat *asked) {
+    int32_t suspend = 0;
+    int64_t time_us = 0;
+    // GraphicBufferSource::setTimeOffsetUs takes only a negative one; CCodec logs its refusal and goes on.
+    if (AMediaFormat_getInt64(asked, "time-offset-us", &time_us) && time_us < 0) input.offset_us = time_us;
+    if (!AMediaFormat_getInt32(asked, "drop-input-frames", &suspend)) return;
+    if (!AMediaFormat_getInt64(asked, "drop-start-time-us", &time_us) || time_us == -1) {
+        input.suspended = suspend != 0;
+        return;
+    }
+    // Not from a time to come, nor before the last one.
+    if (time_us > now_us() || time_us < input.suspended_at || input.action_count == kActions) return;
+    input.suspended_at = time_us;
+    input.actions[input.action_count++] = SurfaceAction{time_us, suspend != 0};
+}
+
 /// Joins an asynchronous thread that was stopped, with the codec's lock held, which it lets go while it waits; on
 /// the thread itself (a delete from its own callback, which Android does not allow either) it detaches it.
 void join_thread(AMediaCodec *codec) {
@@ -1418,7 +1925,10 @@ void end_decoder(AMediaCodec *codec) {
     if (codec->decoder != 0 && codec->audio) audio_call(APKRT_AUDIO_CODEC_DESTROY, codec->decoder);
     apk_vorbis_close(codec->vorbis);
     codec->vorbis = nullptr;
-    if (codec->decoder != 0 && !codec->audio) video_call(APKRT_VIDEO_DECODER_DESTROY, codec->decoder);
+    if (codec->decoder != 0 && !codec->audio) {
+        if (codec->encoder) encoder_call(APKRT_VIDEO_ENCODER_DESTROY, codec->decoder);
+        else video_call(APKRT_VIDEO_DECODER_DESTROY, codec->decoder);
+    }
     codec->decoder = 0;
     drop_buffers(codec);
     codec->error = AMEDIA_OK;
@@ -1442,8 +1952,10 @@ void end_window(AMediaCodec *codec) {
 void make_anew(AMediaCodec *codec) {
     codec->waits_ended++;
     stop_thread(codec);
+    stop_feeding(codec);
+    end_surface(codec);  // as Android's, whose consumer goes with the component
     end_decoder(codec);
-    end_window(codec);
+    end_window(codec);  // a surface is configure's, as Android's
     codec->failed = false;
     codec->callbacks = AMediaCodecOnAsyncNotifyCallback{};
     codec->userdata = nullptr;
@@ -1711,6 +2223,146 @@ media_status_t configure_encoder(AMediaCodec *codec, AMediaFormat *asked) {
     return AMEDIA_OK;
 }
 
+/// A number of a format, an integer or a float, as CCodec finds it; false without one.
+bool get_number(AMediaFormat *format, const char *key, double *number) {
+    int32_t integer = 0;
+    float real = 0;
+    if (AMediaFormat_getInt32(format, key, &integer)) *number = integer;
+    else if (AMediaFormat_getFloat(format, key, &real)) *number = static_cast<double>(real);
+    else return false;
+    return true;
+}
+
+/// The colors of an input surface whose format names none, by the picture's size, as ColorUtils'
+/// setDefaultCodecColorAspectsIfNeeded gives them: BT.2020 (KEY_COLOR_STANDARD 6) for 4K, BT.601 for PAL's (2) and
+/// NTSC's (4) sizes and less, else BT.709 (1); limited range (2) and an SDR transfer (3) [verified:
+/// media-codec-input-surface-test].
+void default_colors(apkrt_video_encoder &stream) {
+    const uint32_t width = stream.width, height = stream.height;
+    if (stream.color_standard == 0) {
+        if (width >= 3840 || height >= 3840 || uint64_t{width} * height >= 3840 * 1634) {
+            stream.color_standard = 6;
+        } else if ((width <= 720 && height > 480 && height <= 576) || (height <= 720 && width > 480 && width <= 576)) {
+            stream.color_standard = 2;
+        } else if ((width <= 720 && height <= 480) || (height <= 720 && width <= 480)) {
+            stream.color_standard = 4;
+        } else {
+            stream.color_standard = 1;
+        }
+    }
+    if (stream.color_range == 0) stream.color_range = 2;
+    if (stream.color_transfer == 0) stream.color_transfer = 3;
+}
+
+/// The stream's colors in a format, where it has any.
+void set_colors(AMediaFormat *format, const apkrt_video_encoder &stream) {
+    if (stream.color_standard != 0) {
+        AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_STANDARD, stream.color_standard);
+    }
+    if (stream.color_range != 0) AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_RANGE, stream.color_range);
+    if (stream.color_transfer != 0) {
+        AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_TRANSFER, stream.color_transfer);
+    }
+}
+
+/// configure for the video encoder, with the codec's lock held: the host's encoder made.
+media_status_t configure_pictures(AMediaCodec *codec, AMediaFormat *asked) {
+    const char *mime = nullptr;
+    int32_t width = 0, height = 0, value = 0;
+    if (!AMediaFormat_getString(asked, AMEDIAFORMAT_KEY_MIME, &mime) || strcasecmp(mime, kAvcType) != 0 ||
+        !AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_WIDTH, &width) ||
+        !AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_HEIGHT, &height)) {
+        return AMEDIA_ERROR_INVALID_PARAMETER;
+    }
+    // BITRATE_MODE_CQ 0, VBR 1, CBR 2 and CBR_FD 3 (EncoderCapabilities).
+    int32_t mode = 1;
+    AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_BITRATE_MODE, &mode);
+    double bitrate = 0, interval = 0, rate = 0;
+    const bool has_bitrate = get_number(asked, AMEDIAFORMAT_KEY_BIT_RATE, &bitrate);
+    // What CCodec refuses a video encoder's format without.
+    if (!(mode == 0 ? AMediaFormat_getInt32(asked, "quality", &value) : has_bitrate) ||
+        !get_number(asked, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, &interval) ||
+        !get_number(asked, AMEDIAFORMAT_KEY_FRAME_RATE, &rate)) {
+        return AMEDIA_ERROR_INVALID_PARAMETER;
+    }
+    constexpr int32_t most = 4096;  // the runtime's APKRT_VIDEO_ENCODER_MAX_DIMENSION
+    if (width < 2 || height < 2 || width > most || height > most || width % 2 != 0 || height % 2 != 0) {
+        return AMEDIA_ERROR_UNSUPPORTED;
+    }
+    // COLOR_FormatYUV420Flexible, SemiPlanar and PackedSemiPlanar are NV12 here, Planar and PackedPlanar I420.
+    int32_t color = kColorFormatYuv420Flexible;
+    AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_COLOR_FORMAT, &color);
+    const bool planar = color == 19 || color == 20;
+    if (!planar && color != kColorFormatYuv420Flexible && color != kColorFormatYuv420SemiPlanar && color != 39 &&
+        color != kColorFormatSurface) {
+        return AMEDIA_ERROR_UNSUPPORTED;
+    }
+    if (!(rate > 0)) rate = 30;
+    if (rate > 1000) rate = 1000;
+    if (mode == 0) bitrate = 0.1 * width * height * rate;  // no constant quality here: a bit rate of the size
+    if (!(bitrate > 4096)) bitrate = 4096;                 // C2SoftAvcEnc's least
+    if (bitrate > 240000000) bitrate = 240000000;          // level 5.2's most
+    apkrt_video_encoder &stream = codec->stream;
+    stream = apkrt_video_encoder{};
+    stream.type = APKRT_VIDEO_ENCODER_AVC;
+    stream.width = static_cast<uint32_t>(width), stream.height = static_cast<uint32_t>(height);
+    stream.stride = stream.width, stream.slice_height = stream.height;
+    stream.bitrate = static_cast<uint32_t>(bitrate);
+    stream.frame_rate = rate < 0.001 ? 1 : static_cast<uint32_t>(rate * 1000 + 0.5);
+    stream.key_interval_ms = interval < 0         ? -1
+                             : interval > 2000000 ? 2000000000
+                                                  : static_cast<int32_t>(interval * 1000);
+    stream.mode = mode == 2 || mode == 3 ? APKRT_VIDEO_ENCODER_MODE_CBR : APKRT_VIDEO_ENCODER_MODE_VBR;
+    // CodecProfileLevel's AVCProfileMain 2, High 8 and ConstrainedHigh 0x80000; Constrained Baseline for any other.
+    int32_t profile = 0;
+    AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_PROFILE, &profile);
+    stream.profile = profile == 2                          ? APKRT_VIDEO_ENCODER_PROFILE_MAIN
+                     : profile == 8 || profile == 0x80000 ? APKRT_VIDEO_ENCODER_PROFILE_HIGH
+                                                           : APKRT_VIDEO_ENCODER_PROFILE_BASELINE;
+    if (AMediaFormat_getInt32(asked, "prepend-sps-pps-to-idr-frames", &value) && value != 0) {
+        stream.flags |= APKRT_VIDEO_ENCODER_PREPEND_CONFIG;
+    }
+    if (AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_PRIORITY, &value) && value == 0) stream.real_time = 1;
+    const struct {
+        const char *key;
+        uint8_t *to;
+    } colors[] = {{AMEDIAFORMAT_KEY_COLOR_STANDARD, &stream.color_standard},
+                  {AMEDIAFORMAT_KEY_COLOR_RANGE, &stream.color_range},
+                  {AMEDIAFORMAT_KEY_COLOR_TRANSFER, &stream.color_transfer}};
+    for (const auto &each : colors) {
+        if (AMediaFormat_getInt32(asked, each.key, &value) && value > 0 && value < 256) {
+            *each.to = static_cast<uint8_t>(value);
+        }
+    }
+    if (color == kColorFormatSurface) default_colors(stream);
+    codec->width = width, codec->height = height, codec->planar = planar, codec->key_asked = false;
+    int32_t max_input = 0;
+    size_t capacity = picture_bytes(codec);
+    if (AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, &max_input) && max_input > 0 &&
+        static_cast<size_t>(max_input) > capacity) {
+        capacity = max_input < (32 << 20) ? static_cast<size_t>(max_input) : size_t{32} << 20;
+    }
+    for (auto &input : codec->inputs) {
+        if (!resize(&input, capacity)) return AMEDIA_ERROR_UNKNOWN;
+    }
+    if (codec->input_format == nullptr) codec->input_format = AMediaFormat_new();
+    if (codec->input_format == nullptr) return AMEDIA_ERROR_UNKNOWN;
+    AMediaFormat_copy(codec->input_format, asked);
+    AMediaFormat_setInt32(codec->input_format, AMEDIAFORMAT_KEY_COLOR_FORMAT, color);
+    set_colors(codec->input_format, stream);
+    if (color != kColorFormatSurface) {
+        AMediaFormat_setInt32(codec->input_format, AMEDIAFORMAT_KEY_STRIDE, width);
+        AMediaFormat_setInt32(codec->input_format, AMEDIAFORMAT_KEY_SLICE_HEIGHT, height);
+    }
+    apkrt_video_encoder call = stream;
+    if (encoder_call(APKRT_VIDEO_ENCODER_CREATE, reinterpret_cast<uintptr_t>(&call)) != 0) return AMEDIA_ERROR_UNKNOWN;
+    codec->decoder = call.id;
+    AMediaFormat_delete(codec->output_format);
+    codec->output_format = picture_format(codec, nullptr, 0);
+    codec->state = AMediaCodec::kConfigured;
+    return AMEDIA_OK;
+}
+
 /// start for the AAC encoder, with the codec's lock held: nothing taken and nothing to give, csd-0 due with the first
 /// input, and the times anew, as C2SoftAacEnc's onStop resets them.
 media_status_t start_encoder(AMediaCodec *codec) {
@@ -1972,11 +2624,13 @@ media_status_t AMediaCodec_delete(AMediaCodec *codec) {
     codec->waits_ended++;
     stop_thread(codec);
     join_thread(codec);
+    stop_feeding(codec);
     while (codec->waiters > 0) {  // each lets the lock go for the last time after it has counted itself out
         pthread_mutex_unlock(&codec->mutex);
         usleep(500);
         pthread_mutex_lock(&codec->mutex);
     }
+    end_surface(codec);
     end_decoder(codec);
     end_window(codec);
     pthread_mutex_unlock(&codec->mutex);
@@ -2016,14 +2670,14 @@ media_status_t AMediaCodec_configure(AMediaCodec *codec, const AMediaFormat *for
     if (codec->state != AMediaCodec::kMade) return AMEDIA_ERROR_INVALID_OPERATION;
     uint64_t host = 0;
     const bool encode = (flags & AMEDIACODEC_CONFIGURE_FLAG_ENCODE) != 0;
-    if ((surface != nullptr && (codec->encoder || !is_surface(surface, &host))) || crypto != nullptr ||
-        encode != codec->encoder) {
-        return AMEDIA_ERROR_UNSUPPORTED;  // no crypto; an encoder with the flag, a decoder without it
+    if (encode != codec->encoder) return AMEDIA_ERROR_UNKNOWN;  // CCodec's; an encoder with the flag, a decoder without
+    if ((surface != nullptr && (codec->encoder || !is_surface(surface, &host))) || crypto != nullptr) {
+        return AMEDIA_ERROR_UNSUPPORTED;  // no crypto
     }
     auto *asked = const_cast<AMediaFormat *>(format);
     const char *mime = nullptr;
     int32_t width = 0, height = 0, max_input = 0;
-    if (codec->encoder) return configure_encoder(codec, asked);
+    if (codec->encoder) return codec->audio ? configure_encoder(codec, asked) : configure_pictures(codec, asked);
     if (codec->audio) return configure_audio(codec, asked);
     if (!AMediaFormat_getString(asked, AMEDIAFORMAT_KEY_MIME, &mime) || decoder_type(mime) != codec->type ||
         !AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_WIDTH, &width) ||
@@ -2100,6 +2754,19 @@ media_status_t AMediaCodec_start(AMediaCodec *codec) {
         if (started != AMEDIA_OK) return started;
         return start_running(codec);
     }
+    if (codec->encoder) {  // the host's encoder is configure's
+        int32_t color = 0;
+        AMediaFormat_getInt32(codec->input_format, AMEDIAFORMAT_KEY_COLOR_FORMAT, &color);
+        if (codec->input.surface == nullptr && color == kColorFormatSurface) return AMEDIA_ERROR_UNKNOWN;  // CCodec's
+        if (codec->input.surface != nullptr) {
+            codec->input.feeding = true;
+            if (pthread_create(&codec->input.feeder, nullptr, feed, codec) != 0) {
+                codec->input.feeding = false;
+                return AMEDIA_ERROR_UNKNOWN;
+            }
+        }
+        return start_running(codec);
+    }
     apkrt_video_decoder call{};
     call.type = codec->type;
     call.width = static_cast<uint32_t>(codec->width);
@@ -2136,6 +2803,11 @@ media_status_t AMediaCodec_flush(AMediaCodec *codec) {
     }
     codec->waits_ended++;
     if (codec->asynchronous) codec->state = AMediaCodec::kFlushed;
+    if (codec->encoder && !codec->audio) {
+        if (encoder_call(APKRT_VIDEO_ENCODER_FLUSH, codec->decoder) != 0) return AMEDIA_ERROR_UNKNOWN;
+        drop_buffers(codec);
+        return AMEDIA_OK;
+    }
     if (codec->encoder) return flush_encoder(codec);
     if (codec->audio) return flush_audio(codec);
     if (video_call(APKRT_VIDEO_DECODER_FLUSH, codec->decoder) != 0) return AMEDIA_ERROR_UNKNOWN;
@@ -2146,7 +2818,9 @@ media_status_t AMediaCodec_flush(AMediaCodec *codec) {
 ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *codec, int64_t timeout_us) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
-    if (codec->state != AMediaCodec::kStarted || codec->asynchronous) return AMEDIA_ERROR_INVALID_OPERATION;
+    if (codec->state != AMediaCodec::kStarted || codec->asynchronous || codec->input.surface != nullptr) {
+        return AMEDIA_ERROR_INVALID_OPERATION;
+    }
     int index = -1;
     const ssize_t waited = wait_for(codec, timeout_us, [&] { return (index = free_input(codec)) >= 0; });
     if (waited != AMEDIA_OK) return waited;
@@ -2177,13 +2851,19 @@ media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *codec, size_t index, of
     }
     if (codec->waiting_count >= kInputs) return AMEDIA_ERROR_INVALID_OPERATION;  // free_input keeps this from coming
     Unit &unit = codec->waiting[(codec->waiting_head + codec->waiting_count) % kInputs];
-    if (!resize(&unit.bytes, size)) return AMEDIA_ERROR_UNKNOWN;
-    if (size > 0) memcpy(unit.bytes.data, input.data + offset, size);
+    const bool picture = codec->encoder && !codec->audio && size > 0;
+    if (picture ? !take_picture(codec, input, unit) : !resize(&unit.bytes, size)) return AMEDIA_ERROR_UNKNOWN;
+    if (size > 0 && !picture) memcpy(unit.bytes.data, input.data + offset, size);
     unit.time_us = static_cast<int64_t>(time);
     unit.flags = (flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0 ? APKRT_VIDEO_DECODER_END_OF_STREAM : 0;
     if (codec->audio && (flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) != 0) unit.flags |= kUnitConfig;
-    // An audio codec takes no input after the end of the stream until a flush, as CCodec's buffer channel.
-    codec->input_ended = codec->audio && (flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0;
+    if (picture && codec->key_asked) {
+        unit.flags |= kUnitKey;
+        codec->key_asked = false;
+    }
+    // An audio codec and an encoder take no input after the end of the stream until a flush, as CCodec's buffer
+    // channel.
+    codec->input_ended = (codec->audio || codec->encoder) && (flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0;
     codec->waiting_count++;
     codec->input_dequeued[index] = false;
     pump(codec);
@@ -2209,6 +2889,8 @@ uint8_t *AMediaCodec_getOutputBuffer(AMediaCodec *codec, size_t index, size_t *o
     if (codec->state != AMediaCodec::kStarted || output.state != Output::kHeld || codec->window != nullptr) {
         return nullptr;  // a surface decoder's buffers have no bytes
     }
+    // One that never had a byte yet, as the stream's end may be: a buffer of none, as Android's, not null.
+    if (output.bytes.data == nullptr && !resize(&output.bytes, 0)) return nullptr;
     if (out_size != nullptr) *out_size = output.bytes.size;
     return output.bytes.data;
 }
@@ -2248,8 +2930,65 @@ AMediaFormat *AMediaCodec_getBufferFormat(AMediaCodec *codec, size_t index) {
     return copy;
 }
 
-media_status_t AMediaCodec_signalEndOfInputStream(AMediaCodec *) {
-    return AMEDIA_ERROR_UNSUPPORTED;  // an input surface's, for encoders
+media_status_t AMediaCodec_createInputSurface(AMediaCodec *codec, ANativeWindow **surface) {
+    if (codec == nullptr || surface == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
+    *surface = nullptr;
+    Lock hold(&codec->mutex);
+    if (codec->state != AMediaCodec::kConfigured || !codec->encoder || codec->audio) {
+        return AMEDIA_ERROR_INVALID_OPERATION;
+    }
+    InputSurface *made = make_surface(surface);
+    if (made == nullptr) return AMEDIA_ERROR_UNKNOWN;
+    take_surface(codec, made);
+    return AMEDIA_OK;
+}
+
+media_status_t AMediaCodec_createPersistentInputSurface(ANativeWindow **surface) {
+    if (surface == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
+    *surface = nullptr;
+    sweep_surfaces();
+    InputSurface *made = make_surface(surface);
+    if (made == nullptr) return AMEDIA_ERROR_UNKNOWN;
+    Lock hold(&persistent_lock);
+    made->persistent = true;
+    made->window = *surface;
+    made->next = persistent_surfaces;
+    persistent_surfaces = made;
+    return AMEDIA_OK;
+}
+
+media_status_t AMediaCodec_setInputSurface(AMediaCodec *codec, ANativeWindow *window) {
+    if (codec == nullptr || window == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
+    sweep_surfaces();  // so that a gone window's address names no surface
+    Lock hold(&codec->mutex);
+    if (codec->state != AMediaCodec::kConfigured || !codec->encoder || codec->audio) {
+        return AMEDIA_ERROR_INVALID_OPERATION;
+    }
+    InputSurface *found = nullptr;
+    {
+        Lock list(&persistent_lock);
+        for (InputSurface *each = persistent_surfaces; each != nullptr; each = each->next) {
+            if (each->window == window) found = each;
+        }
+        if (found == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
+        if (found->taken) return found == codec->input.surface ? AMEDIA_OK : AMEDIA_ERROR_INVALID_OPERATION;
+        found->taken = true;
+    }
+    take_surface(codec, found);
+    return AMEDIA_OK;
+}
+
+media_status_t AMediaCodec_signalEndOfInputStream(AMediaCodec *codec) {
+    if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
+    Lock hold(&codec->mutex);
+    if ((codec->state != AMediaCodec::kStarted && codec->state != AMediaCodec::kFlushed) ||
+        codec->input.surface == nullptr || codec->input.end_asked) {
+        return AMEDIA_ERROR_INVALID_OPERATION;
+    }
+    codec->input.end_asked = true;
+    pump(codec);
+    wake(codec->input.surface);  // for what the host had no room for
+    return AMEDIA_OK;
 }
 
 media_status_t AMediaCodec_setOutputSurface(AMediaCodec *codec, ANativeWindow *surface) {
@@ -2320,10 +3059,25 @@ int minato_AMediaCodec_setVideoScalingMode(AMediaCodec *codec, int mode) {
     return AMEDIA_OK;
 }
 
-media_status_t AMediaCodec_setParameters(AMediaCodec *codec, const AMediaFormat *) {
+media_status_t AMediaCodec_setParameters(AMediaCodec *codec, const AMediaFormat *parameters) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
-    return codec->state == AMediaCodec::kReleased ? AMEDIA_ERROR_INVALID_OPERATION : AMEDIA_OK;  // none it takes
+    if (codec->state == AMediaCodec::kReleased) return AMEDIA_ERROR_INVALID_OPERATION;
+    // The video encoder's request-sync and video-bitrate, and its input surface's; no other is taken.
+    if (parameters == nullptr || !codec->encoder || codec->audio || codec->decoder == 0) return AMEDIA_OK;
+    auto *asked = const_cast<AMediaFormat *>(parameters);
+    int32_t value = 0;
+    if (codec->input.surface != nullptr) set_surface_parameters(codec->input, asked);
+    if (AMediaFormat_getInt32(asked, "request-sync", &value)) codec->key_asked = true;
+    if (AMediaFormat_getInt32(asked, "video-bitrate", &value)) {
+        apkrt_video_encoder call{};
+        call.id = codec->decoder;
+        call.bitrate = value < 4096 ? 4096 : static_cast<uint32_t>(value);
+        if (encoder_call(APKRT_VIDEO_ENCODER_SET, reinterpret_cast<uintptr_t>(&call)) == 0) {
+            codec->stream.bitrate = call.bitrate;
+        }
+    }
+    return AMEDIA_OK;
 }
 
 }  // extern "C"

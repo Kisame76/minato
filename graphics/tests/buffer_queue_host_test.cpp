@@ -10,6 +10,8 @@
 //   returned (its context is freed right after);
 // - the queue abandoned while a dequeue and while an attach wait for a free slot: both wake with -ENODEV, the
 //   attach's buffer reference given back;
+// - a queue that keeps its frames (an encoder's input surface): every frame in order, each told, the producer without
+//   a slot once all are out; a frame queued at time 0 has it, one without a time the queue's;
 // - detach and attach racing the consumers' releases of two queues on three threads;
 // - a decoder's claim of the window as its producer (ADR-0060 e2c2): a CPU lock, a writer's connect and a second
 //   claim refused while it lasts, and a claim refused while a writer is connected or a lock is held;
@@ -711,6 +713,45 @@ void host_window_producers() {
     printf("host window producers: fine\n");
 }
 
+// minato_BufferQueue_keepFrames, a video encoder's input surface.
+void kept_frames() {
+    Queue queue;
+    int told = 0;
+    const auto available = [](void *context) { ++*static_cast<int *>(context); };
+    CHECK(minato_BufferQueue_create(available, nullptr, &told, &queue.window, &queue.consumer) == 0);
+    CHECK(minato_BufferQueue_setConsumer(queue.consumer, 2, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE) == 0);
+    minato_BufferQueue_keepFrames(queue.consumer);
+    minato_BufferQueue_setDefaultSize(queue.consumer, 4, 4);
+    AHardwareBuffer *buffer = nullptr;
+    int32_t slot = -1;
+    int64_t queued = 0;
+    while (minato_ANativeWindow_tryDequeue(queue.window, &buffer, &slot) == 0) {
+        CHECK(minato_ANativeWindow_queueAt(queue.window, slot, queued * 1000) == 0);
+        CHECK(++queued <= MINATO_BUFFER_QUEUE_MAX_SLOTS);
+    }
+    CHECK(queued == 4 && told == 4);  // the consumer's two and two more
+    minato_BufferQueue_frame frame{};
+    for (int64_t at = 0; at < queued; at++) {
+        CHECK(minato_BufferQueue_acquire(queue.consumer, &frame) == 0);
+        CHECK(frame.timestamp == at * 1000);
+        minato_BufferQueue_releaseSlot(queue.consumer, frame.slot);
+    }
+    CHECK(minato_BufferQueue_acquire(queue.consumer, &frame) == -EAGAIN);
+    CHECK(minato_ANativeWindow_dequeue(queue.window, &buffer, &slot) == 0);
+    CHECK(minato_ANativeWindow_queue(queue.window, slot, 0) == 0);
+    CHECK(minato_BufferQueue_acquire(queue.consumer, &frame) == 0 && frame.timestamp > 0);
+    CHECK(minato_ANativeWindow_queueAt(queue.window, -1, 0) == -EINVAL);
+    CHECK(minato_BufferQueue_hasProducer(queue.consumer) == 1);
+    ANativeWindow_acquire(queue.window);
+    ANativeWindow_release(queue.window);
+    CHECK(minato_BufferQueue_hasProducer(queue.consumer) == 1);
+    ANativeWindow_release(queue.window);
+    CHECK(minato_BufferQueue_hasProducer(queue.consumer) == 0);
+    minato_BufferQueue_release(queue.consumer);
+    CHECK(live_buffers == 0);
+    printf("kept frames: fine\n");
+}
+
 // ADR-0058 c): the CPU producer (ANativeWindow_lock) is sticky on a queue window (an AImageReader's), as
 // window-producers-test's AVD reference checks: an EGL/Vulkan producer is refused while the CPU holds it, through the
 // post, until disconnectCpu (case A), and the CPU's lock is refused while a producer is connected (case B). The host
@@ -753,6 +794,7 @@ int main() {
     decoder_claim();
     host_window_producers();
     cpu_producer_exclusion();
+    kept_frames();
     printf("done\n");
     return 0;
 }

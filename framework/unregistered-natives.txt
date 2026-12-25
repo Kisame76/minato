@@ -141,12 +141,6 @@ java.util.List android.media.MediaCodec.native_getSupportedVendorParameters()
 void android.media.MediaCodec.native_subscribeToVendorParameters(java.util.List)
 void android.media.MediaCodec.native_unsubscribeFromVendorParameters(java.util.List)
 
-# gap: UnsatisfiedLinkError when a video encoder records from a surface
-android.view.Surface android.media.MediaCodec.createInputSurface()
-android.media.MediaCodec$PersistentSurface android.media.MediaCodec.native_createPersistentInputSurface()
-void android.media.MediaCodec.native_releasePersistentInputSurface(android.view.Surface)
-void android.media.MediaCodec.native_setInputSurface(android.view.Surface)
-
 # stays: every way to make a RenderScript throws RSRuntimeException first (the patch
 # renderscript-without-a-driver.patch: create and RenderScriptGL's nDeviceCreate), so no context reaches these
 void android.renderscript.RenderScript._nInit()

@@ -203,9 +203,11 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   their session, also as an approximation; the reflections are not played, as in Android's bundle. The Visualizer shows
   the app's whole mix, `MediaPlayer` included, after the effects and the player's volume, also while a player plays at a
   speed other than 1. An `AudioTrack` plays at the speed, pitch and playback rate the app sets; its timestamps, markers
-  and loops are not in. `MediaCodec` encodes AAC (AAC-LC, mono or stereo); its other encoders and recording to a file
-  (`MediaRecorder`) are not in. Its H.264 and HEVC decoders follow a stream that changes its size (adaptive playback);
-  VP8, VP9 and AV1 have no decoder.
+  and loops are not in. `MediaCodec` encodes AAC (AAC-LC, mono or stereo) and H.264 (from ByteBuffers, input images and
+  an input surface); its other encoders and recording to a file (`MediaRecorder`) are not in. Its H.264 and HEVC
+  decoders follow a stream that changes its size (adaptive playback); VP8, VP9 and AV1 have no decoder.
+  `MediaMuxer` (and the NDK's `AMediaMuxer`) writes H.264, HEVC and AAC tracks into MPEG-4 and 3GPP files; WebM, Ogg
+  and HEIF files, other track types and appending to a file are not in.
 - Runtimes that need a JIT: the import names the engine and refuses an app whose engine library cannot run, and
   Get Info says when an engine needs a JIT, which iOS does not allow (Mono without AOT images, CoreCLR, a LuaJIT the
   switch cannot reach, emulators' recompilers). Minato switches Mono to its interpreter when the app starts it, so a

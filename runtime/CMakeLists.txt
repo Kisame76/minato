@@ -10,6 +10,7 @@ set(apkrt_syscall_sources src/syscalls.cpp src/sys_files.cpp src/descriptors.cpp
   src/proc.cpp src/sys_cpu.cpp src/properties.cpp src/sys_sockets.cpp src/log_packet.cpp src/sys_memfd.cpp
   src/hardware_buffers.cpp
   src/netlink.cpp src/cameras.cpp src/pdf_documents.cpp
+  src/video_encoders.cpp
   src/video_decoders.cpp src/media_players.cpp src/watches.cpp src/sensor_syscalls.cpp src/location_syscalls.cpp
   src/battery.cpp src/network.cpp src/audio_decode.cpp src/audio_codec.cpp src/audio_encode.cpp src/sys_inotify.cpp)
 add_library(apkrt STATIC src/apkrt.cpp src/guest_tls.c src/loader.cpp src/linker.cpp src/dl.cpp src/program.cpp
@@ -224,6 +225,11 @@ if(APK_HOST_BUILD)
   target_compile_definitions(video_decoders_test PRIVATE "APKRT_RUNTIME_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
   target_link_libraries(video_decoders_test PRIVATE apkrt apk_defaults apk_testing)
   add_test(NAME runtime.video_decoders COMMAND video_decoders_test)
+  # The video encoders' registry and checks (ADR-0060), against encoders of the test's own.
+  add_executable(video_encoders_test tests/video_encoders_test.cpp)
+  target_include_directories(video_encoders_test PRIVATE src)
+  target_link_libraries(video_encoders_test PRIVATE apkrt apk_defaults apk_testing)
+  add_test(NAME runtime.video_encoders COMMAND video_encoders_test)
 
   # ADR-0073: camera through the dispatcher against a fake table of host cameras.
   add_executable(cameras_test tests/cameras_test.cpp)
@@ -258,6 +264,14 @@ if(APK_HOST_BUILD)
   add_test(NAME runtime.mp4_extractor COMMAND mp4_extractor_test)
   add_test(NAME runtime.mp4_extractor_sweep COMMAND mp4_extractor_test --sweep 20)
   set_tests_properties(runtime.mp4_extractor_sweep PROPERTIES TIMEOUT 120)
+
+  # libmediandk's MP4 writer on the host, with ASan: its files read back with the parser above. The test includes the
+  # writer's source.
+  add_executable(mp4_writer_test tests/mp4_writer_test.cpp android/mp4_extractor.cpp)
+  target_include_directories(mp4_writer_test PRIVATE android)
+  target_compile_definitions(mp4_writer_test PRIVATE "APKRT_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
+  target_link_libraries(mp4_writer_test PRIVATE apk_defaults apk_testing)
+  add_test(NAME runtime.mp4_writer COMMAND mp4_writer_test)
 
   # ADR-0060 e2: libmediandk's Ogg Opus reader on the host, with ASan, on media-player-ogg-test's Ogg Opus files and
   # files of pages it builds, and every changed and cut mono file; with its Ogg Vorbis reader over stb_vorbis

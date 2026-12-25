@@ -100,6 +100,7 @@ struct minato_BufferQueue {
     uint64_t usage;          // of the buffers
     int32_t default_format;  // setDefaultFormat's, else 0
     int32_t default_data_space;  // setDefaultDataSpace's, else 0
+    bool keeps_frames;       // minato_BufferQueue_keepFrames: no frame drops
     bool connected;          // an ImageWriter's producer (minato_ANativeWindow_connect)
     bool claimed;            // a decoder's (minato_ANativeWindow_claim)
     int32_t unconnected_slot_count;  // the slot count before the connect, again after the disconnect
@@ -264,9 +265,10 @@ int queue_slot(minato_BufferQueue* queue, int32_t index, const minato_BufferQueu
     }
     // A frame still queued is replaced and dropped, as an app's SurfaceTexture fed by an app's producer has it on
     // Android 15 (mQueueBufferCanDrop, surface-texture-test): only the first frame of a run calls `available`. An
-    // ImageWriter's frames are all kept, as Android 15's (image-writer-test).
+    // ImageWriter's frames are all kept, as Android 15's (image-writer-test), and so is a video encoder's input.
     bool replaced = false;
-    for (int other = 0; other < queue->slot_count && !queue->connected; other++) {
+    const bool drops = !queue->connected && !queue->keeps_frames;
+    for (int other = 0; other < queue->slot_count && drops; other++) {
         Slot& queued = queue->slots[other];
         if (queued.state == SlotState::kQueued) {
             queued.state = SlotState::kFree;
@@ -289,6 +291,19 @@ int queue_slot(minato_BufferQueue* queue, int32_t index, const minato_BufferQueu
     pthread_mutex_unlock(&queue->lock);
     if (available != nullptr) available(context);
     return 0;
+}
+
+/// queue_slot with the window's transform and data space.
+int queue_with_window(ANativeWindow* window, int32_t slot, int64_t timestamp, bool exact) {
+    if (!is_window(window) || window->queue == nullptr || slot < 0 || slot >= kMaxSlots) return -EINVAL;
+    minato_BufferQueue_settings settings{};
+    settings.timestamp = timestamp;
+    settings.exact_time = exact ? 1 : 0;
+    pthread_mutex_lock(&window->lock);
+    settings.transform = window->transform;
+    settings.data_space = window->data_space;
+    pthread_mutex_unlock(&window->lock);
+    return queue_slot(window->queue, slot, settings);
 }
 
 /// `count` slots, or more while a slot beyond them is still in use, so that it stays visible; under the lock.
@@ -487,6 +502,21 @@ int minato_BufferQueue_setConsumer(minato_BufferQueue* queue, int32_t maxAcquire
     return 0;
 }
 
+void minato_BufferQueue_keepFrames(minato_BufferQueue* queue) {
+    if (queue == nullptr) return;
+    pthread_mutex_lock(&queue->lock);
+    queue->keeps_frames = true;
+    pthread_mutex_unlock(&queue->lock);
+}
+
+int minato_BufferQueue_hasProducer(minato_BufferQueue* queue) {
+    if (queue == nullptr) return 0;
+    pthread_mutex_lock(&queue->lock);
+    const bool has = queue->references > 1;  // more than the consumer's
+    pthread_mutex_unlock(&queue->lock);
+    return has ? 1 : 0;
+}
+
 void minato_BufferQueue_setDefaultFormat(minato_BufferQueue* queue, int32_t format) {
     if (queue == nullptr) return;
     pthread_mutex_lock(&queue->lock);
@@ -568,14 +598,11 @@ int minato_ANativeWindow_cancel(ANativeWindow* window, int32_t slot) {
 }
 
 int minato_ANativeWindow_queue(ANativeWindow* window, int32_t slot, int64_t timestamp) {
-    if (!is_window(window) || window->queue == nullptr || slot < 0 || slot >= kMaxSlots) return -EINVAL;
-    minato_BufferQueue_settings settings{};
-    settings.timestamp = timestamp;
-    pthread_mutex_lock(&window->lock);
-    settings.transform = window->transform;
-    settings.data_space = window->data_space;
-    pthread_mutex_unlock(&window->lock);
-    return queue_slot(window->queue, slot, settings);
+    return queue_with_window(window, slot, timestamp, false);
+}
+
+int minato_ANativeWindow_queueAt(ANativeWindow* window, int32_t slot, int64_t timestamp) {
+    return queue_with_window(window, slot, timestamp, true);
 }
 
 int minato_ANativeWindow_queueWith(ANativeWindow* window, int32_t slot, const minato_BufferQueue_settings* settings) {

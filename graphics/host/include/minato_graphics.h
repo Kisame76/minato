@@ -185,6 +185,16 @@ struct apkrt_video_decoders;
 /* For tests: the functions minato_graphics_set_video_decoders gives the runtime. */
 const struct apkrt_video_decoders *minato_graphics_video_decoders(void);
 
+/* ADR-0060's encoders: graphics/host's video encoders (video_encoder.m), VideoToolbox's, which make H.264 of the
+   guest's NV12 frames: gives them to the runtime (apkrt_set_video_encoders). minato_graphics_set_providers calls it.
+   Returns 0, or -1 when the runtime refused them. */
+int minato_graphics_set_video_encoders(void);
+
+struct apkrt_video_encoders;
+
+/* For tests: the functions minato_graphics_set_video_encoders gives the runtime. */
+const struct apkrt_video_encoders *minato_graphics_video_encoders(void);
+
 /* ADR-0060 e2e1: graphics/host's media players (media_player.m), AVPlayer's, which play the guest's MediaPlayer
    sources: gives them to the runtime (apkrt_set_media_players). minato_graphics_set_providers calls it. Returns 0,
    or -1 when the runtime refused them. */

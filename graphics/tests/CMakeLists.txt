@@ -447,6 +447,31 @@ if(TARGET minato_graphics_host)
     "${PROJECT_SOURCE_DIR}/fixtures/expected/media-codec-test.logcat"
     "${PROJECT_SOURCE_DIR}/fixtures/apps/media-codec-adaptive-test/assets")
   set_tests_properties(graphics.video_decoder_asan PROPERTIES TIMEOUT 240)
+  # ADR-0060's encoders: graphics/host's video encoders (video_encoder.m) on VideoToolbox.
+  add_executable(graphics-video-encoder-test video_encoder_test.m)
+  target_include_directories(graphics-video-encoder-test PRIVATE ../host)
+  target_link_libraries(graphics-video-encoder-test PRIVATE minato_graphics_host apkrt apk_defaults
+    "-framework Foundation" "-framework CoreVideo" "-framework IOSurface")
+  set_source_files_properties(video_encoder_test.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  add_test(NAME graphics.video_encoder COMMAND graphics-video-encoder-test)
+  set_tests_properties(graphics.video_encoder PROPERTIES TIMEOUT 120)
+  # The same cases with the encoders' own source under AddressSanitizer, which the library's copy runs without (on
+  # guest stacks), and VideoToolbox's encode call replaceable (graphics/host/video_encoder_testing.h).
+  add_executable(graphics-video-encoder-asan-test video_encoder_test.m ../host/video_encoder.m
+    ../host/video_decoder.m ../host/video_parameters.c ../host/hardware_buffer.m ../host/layer.m
+    ../host/present_time.c)
+  target_include_directories(graphics-video-encoder-asan-test PRIVATE ../host ../host/include)
+  target_compile_definitions(graphics-video-encoder-asan-test PRIVATE MINATO_VIDEO_ENCODER_TESTING)
+  target_link_libraries(graphics-video-encoder-asan-test PRIVATE apkrt apk_defaults z "-framework Foundation"
+    "-framework CoreMedia" "-framework CoreVideo" "-framework VideoToolbox" "-framework IOSurface" "-framework Metal"
+    "-framework QuartzCore")
+  if(NOT APK_SANITIZE)
+    target_compile_options(graphics-video-encoder-asan-test PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+    target_link_options(graphics-video-encoder-asan-test PRIVATE -fsanitize=address)
+  endif()
+  set_source_files_properties(../host/video_encoder.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-fobjc-arc-exceptions")
+  add_test(NAME graphics.video_encoder_asan COMMAND graphics-video-encoder-asan-test)
+  set_tests_properties(graphics.video_encoder_asan PROPERTIES TIMEOUT 240)
   # The reorder depth from a stream's SPS (graphics/host/video_parameters.c), against hostile bytes.
   add_executable(graphics-video-parameters-test video_parameters_test.c ../host/video_parameters.c)
   target_include_directories(graphics-video-parameters-test PRIVATE ../host)
@@ -1042,6 +1067,19 @@ if(EXISTS "${ndk_android_headers}/hardware_buffer.h")
   target_compile_definitions(buffer-queue-host-test PRIVATE syscall=minato_host_syscall MINATO_QUEUE_LIBRARY=nullptr)
   target_link_libraries(buffer-queue-host-test PRIVATE apk_defaults)
   add_test(NAME graphics.buffer_queue_host COMMAND buffer-queue-host-test)
+  # codec-surface-host-test: libmediandk's codec core with a video encoder's input surface on the same queue, for the
+  # sanitizers, with fake buffers and a fake host encoder of its own.
+  add_executable(codec-surface-host-test codec_surface_host_test.cpp
+    "${PROJECT_SOURCE_DIR}/runtime/android/native_window.cpp" "${PROJECT_SOURCE_DIR}/runtime/android/media_codec.cpp"
+    "${PROJECT_SOURCE_DIR}/runtime/android/media_format.cpp" "${PROJECT_SOURCE_DIR}/runtime/android/media_keys.cpp")
+  target_include_directories(codec-surface-host-test SYSTEM PRIVATE "${buffer_queue_host_include}")
+  target_include_directories(codec-surface-host-test PRIVATE "${PROJECT_SOURCE_DIR}/runtime/include"
+    "${PROJECT_SOURCE_DIR}/runtime/android")
+  target_compile_options(codec-surface-host-test PRIVATE
+    -include "${CMAKE_CURRENT_SOURCE_DIR}/codec_surface_host_shim.h" -Wno-deprecated-declarations)
+  target_compile_definitions(codec-surface-host-test PRIVATE syscall=minato_host_syscall)
+  target_link_libraries(codec-surface-host-test PRIVATE apk_defaults)
+  add_test(NAME graphics.codec_surface_host COMMAND codec-surface-host-test)
   # ADR-0058 decision 7: external-memory-host-test, libvulkan's AHardwareBuffer functions (graphics/vulkan/
   # external_memory.c with common.c) on the Mac against MoltenVK and AHardwareBuffer stand-ins of its own, for the
   # sanitizers, which vk-ahb-test runs as guest code; tools/frontgen's tables come from tools/build-front-libs.sh.
@@ -1066,6 +1104,9 @@ else()
   add_test(NAME graphics.buffer_queue_host COMMAND ${CMAKE_COMMAND} -E echo
     "skipped: no NDK headers at ${ndk_android_headers} (APK_ANDROID_NDK)")
   set_tests_properties(graphics.buffer_queue_host PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped:")
+  add_test(NAME graphics.codec_surface_host COMMAND ${CMAKE_COMMAND} -E echo
+    "skipped: no NDK headers at ${ndk_android_headers} (APK_ANDROID_NDK)")
+  set_tests_properties(graphics.codec_surface_host PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped:")
   add_test(NAME graphics.external_memory_host COMMAND ${CMAKE_COMMAND} -E echo
     "skipped: no NDK headers at ${ndk_android_headers} (APK_ANDROID_NDK)")
   set_tests_properties(graphics.external_memory_host PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped:")

@@ -1918,6 +1918,10 @@ frameworks_base_types/media/java/android/media/Utils.java
 # (framework/native/android_runtime/android_media_MediaExtractor.cpp) on libmediandk's AMediaExtractor.
 frameworks_base_types/media/java/android/media/MediaExtractor.java
 
+# MediaMuxer, AOSP's over natives of ours (framework/native/android_runtime/android_media_MediaMuxer.cpp) on
+# libmediandk's AMediaMuxer.
+frameworks_base_types/media/java/android/media/MediaMuxer.java
+
 # MediaPlayer (ADR-0060 e2e1), AOSP's over natives of ours
 # (framework/native/android_runtime/android_media_MediaPlayer.cpp) on the host's player, with the classes it needs.
 frameworks_base_types/media/java/android/media/MediaPlayer.java

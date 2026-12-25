@@ -1,0 +1,324 @@
+I/media-muxer-test: == refused
+I/media-muxer-test: no folder: java.io.FileNotFoundException: /nonexistent/x.mp4: open failed: ENOENT (No such file or directory)
+I/media-muxer-test: a descriptor for reading: java.io.IOException: File descriptor is not in read-write mode or write-only mode
+I/media-muxer-test: no descriptor: java.lang.IllegalArgumentException: Invalid file descriptor
+I/media-muxer-test: another format: java.lang.IllegalArgumentException: format: 9 is invalid
+I/media-muxer-test: start without a track: java.lang.IllegalStateException: Failed to start the muxer
+I/media-muxer-test: stop after it: java.lang.IllegalStateException: Can't stop due to wrong state(INITIALIZED)
+I/media-muxer-test: start after release: java.lang.IllegalStateException: Muxer has been released!
+I/media-muxer-test: an empty format: java.lang.IllegalArgumentException: format must not be empty.
+I/media-muxer-test: no width: java.lang.IllegalStateException: Failed to add the track to the muxer
+I/media-muxer-test: no channel count: java.lang.IllegalStateException: Failed to add the track to the muxer
+I/media-muxer-test: another type: java.lang.IllegalStateException: Failed to add the track to the muxer
+I/media-muxer-test: orientation 45: java.lang.IllegalArgumentException: Unsupported angle: 45
+I/media-muxer-test: latitude 91: java.lang.IllegalArgumentException: Latitude: 91.0 out of range.
+I/media-muxer-test: a write before start: java.lang.IllegalArgumentException: trackIndex is invalid
+I/media-muxer-test: stop before start: java.lang.IllegalStateException: Can't stop due to wrong state(INITIALIZED)
+I/media-muxer-test: index 0
+I/media-muxer-test: a track: ok
+I/media-muxer-test: start: ok
+I/media-muxer-test: start again: java.lang.IllegalStateException: Can't start due to wrong state(STARTED)
+I/media-muxer-test: a track after start: java.lang.IllegalStateException: Muxer is not initialized.
+I/media-muxer-test: orientation after start: java.lang.IllegalStateException: Can't set rotation degrees due to wrong state(STARTED)
+I/media-muxer-test: location after start: java.lang.IllegalStateException: Can't set location due to wrong state(STARTED)
+I/media-muxer-test: track 1: java.lang.IllegalArgumentException: trackIndex is invalid
+I/media-muxer-test: more than the buffer: java.lang.IllegalArgumentException: bufferInfo must specify a valid buffer offset and size
+I/media-muxer-test: a read-only buffer: java.lang.IllegalArgumentException: byteArray is null
+I/media-muxer-test: a unit: ok
+I/media-muxer-test: stop: ok
+I/media-muxer-test: stop again: java.lang.IllegalStateException: Can't stop due to wrong state(STOPPED)
+I/media-muxer-test: a write after stop: java.lang.IllegalStateException: Can't write, muxer is not started
+I/media-muxer-test: refused.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: refused.mp4 movie: 0 ticks at 10000, next track 2
+I/media-muxer-test: refused.mp4 track
+I/media-muxer-test: refused.mp4   tkhd flags 7, id 1, 0 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: refused.mp4   media: 0 ticks at 48000, language 0
+I/media-muxer-test: refused.mp4   handler soun SoundHandle
+I/media-muxer-test: refused.mp4   mp4a 2 channels of 16 bits at 48000
+I/media-muxer-test: refused.mp4   esds 00000000031900000004114015000300000000000001f40005021190060102
+I/media-muxer-test: refused.mp4   stts 1x0
+I/media-muxer-test: refused.mp4   1 samples
+I/media-muxer-test: refused.mp4 read audio/mp4a-latm sample-rate=48000 channel-count=2 language=```: 1 samples, 1 keys, crc 9b89564e, 0*
+I/media-muxer-test: == main
+I/media-muxer-test: track 0
+I/media-muxer-test: copy-main.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: copy-main.mp4 movie: 10000 ticks at 10000, next track 2
+I/media-muxer-test: copy-main.mp4 track
+I/media-muxer-test: copy-main.mp4   tkhd flags 7, id 1, 10000 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: copy-main.mp4   edits: 10000@9018
+I/media-muxer-test: copy-main.mp4   media: 90000 ticks at 90000, language 55c4
+I/media-muxer-test: copy-main.mp4   handler vide VideoHandle
+I/media-muxer-test: copy-main.mp4   avc1 320x180, depth 24
+I/media-muxer-test: copy-main.mp4   avcC 014d000dffe1000a274d000dab282833f3a001000428ee3c80
+I/media-muxer-test: copy-main.mp4   stts 1x12000 3x9 1x11973 3x9 1x5973 1x9 1x5991 1x9 1x5991 1x9 1x2991 1x6000 ... 21 runs, crc 46ac3320
+I/media-muxer-test: copy-main.mp4   ctts 1x9018 1x9018 1x3009 1x0 1x5991 1x9018 1x3009 1x0 1x5991 1x9018 1x6009 1x9018 ... 28 runs, crc 76be320e
+I/media-muxer-test: copy-main.mp4   stss 1 16 29
+I/media-muxer-test: copy-main.mp4   30 samples
+I/media-muxer-test: copy-main.mp4 read video/avc width=320 height=180 display-width=320 display-height=180 language=und durationUs=1000000: 30 samples, 3 keys, crc b70d18a8, 0* 133333 66666 33333 100000 266666 200000 166666
+I/media-muxer-test: == baseline
+I/media-muxer-test: track 0
+I/media-muxer-test: track 1
+I/media-muxer-test: copy-baseline.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: copy-baseline.mp4 movie: 10681 ticks at 10000, next track 3
+I/media-muxer-test: copy-baseline.mp4 track
+I/media-muxer-test: copy-baseline.mp4   tkhd flags 7, id 1, 10000 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: copy-baseline.mp4   media: 90000 ticks at 90000, language 55c4
+I/media-muxer-test: copy-baseline.mp4   handler vide VideoHandle
+I/media-muxer-test: copy-baseline.mp4   avc1 320x180, depth 24
+I/media-muxer-test: copy-baseline.mp4   avcC 0142000dffe1000a2742000dab40a0cfce8001000428ce3c80
+I/media-muxer-test: copy-baseline.mp4   stts 30x3000
+I/media-muxer-test: copy-baseline.mp4   stss 1 16
+I/media-muxer-test: copy-baseline.mp4   30 samples
+I/media-muxer-test: copy-baseline.mp4 track
+I/media-muxer-test: copy-baseline.mp4   tkhd flags 7, id 2, 10681 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: copy-baseline.mp4   edits: 10202@2112
+I/media-muxer-test: copy-baseline.mp4   media: 47104 ticks at 44100, language 55c4
+I/media-muxer-test: copy-baseline.mp4   handler soun SoundHandle
+I/media-muxer-test: copy-baseline.mp4   mp4a 1 channels of 16 bits at 44100
+I/media-muxer-test: copy-baseline.mp4   esds 000000000319000000041140150003000000fa000000fa0005021208060102
+I/media-muxer-test: copy-baseline.mp4   stts 46x1024
+I/media-muxer-test: copy-baseline.mp4   46 samples
+I/media-muxer-test: copy-baseline.mp4 read video/avc width=320 height=180 display-width=320 display-height=180 language=und durationUs=1000000: 30 samples, 2 keys, crc 3e2af1cc, 0* 33333 66666 100000 133333 166666 200000 233333
+I/media-muxer-test: copy-baseline.mp4 read audio/mp4a-latm sample-rate=44100 channel-count=1 language=und durationUs=1068117: 44 samples, 44 keys, crc 232cf7d1, -1451* 21768* 44988* 68208* 91428* 114648* 137868* 161088*
+I/media-muxer-test: == rules
+I/media-muxer-test: the parameter sets as a unit: ok
+I/media-muxer-test: a frame before the first key frame: ok
+I/media-muxer-test: the key frame: ok
+I/media-muxer-test: a frame: ok
+I/media-muxer-test: no bytes: ok
+I/media-muxer-test: 50 us off: ok
+I/media-muxer-test: a time twice: ok
+I/media-muxer-test: the end's time: ok
+I/media-muxer-test: a frame after the end: java.lang.IllegalStateException: writeSampleData returned an error
+I/media-muxer-test: audio below 0: ok
+I/media-muxer-test: audio at 0: ok
+I/media-muxer-test: audio at 20 ms: ok
+I/media-muxer-test: stop: ok
+I/media-muxer-test: rules.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: rules.mp4 movie: 11800 ticks at 10000, next track 3
+I/media-muxer-test: rules.mp4 location 001215c7 +52.5200-013.4050/
+I/media-muxer-test: rules.mp4 track
+I/media-muxer-test: rules.mp4   tkhd flags 7, id 1, 11800 ticks, volume 0, matrix 000000000001000000000000ffff00000000000000000000000000000000000040000000, 426x180
+I/media-muxer-test: rules.mp4   edits: 9999@-1 1800@0
+I/media-muxer-test: rules.mp4   media: 106200 ticks at 90000, language 0
+I/media-muxer-test: rules.mp4   handler vide VideoHandle
+I/media-muxer-test: rules.mp4   avc1 320x180, depth 24
+I/media-muxer-test: rules.mp4   avcC 014d000dffe1000a274d000dab282833f3a001000428ee3c80
+I/media-muxer-test: rules.mp4   pasp 0000000400000003
+I/media-muxer-test: rules.mp4   colr 6e636c7800010001000100
+I/media-muxer-test: rules.mp4   stts 2x3600 1x14 1x8987
+I/media-muxer-test: rules.mp4   ctts 1x9 2x9 1x0
+I/media-muxer-test: rules.mp4   stss 1 4
+I/media-muxer-test: rules.mp4   4 samples
+I/media-muxer-test: rules.mp4 track
+I/media-muxer-test: rules.mp4   tkhd flags 7, id 2, 600 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: rules.mp4   edits: 400@960
+I/media-muxer-test: rules.mp4   media: 2880 ticks at 48000, language 10b5
+I/media-muxer-test: rules.mp4   handler soun SoundHandle
+I/media-muxer-test: rules.mp4   mp4a 2 channels of 16 bits at 48000
+I/media-muxer-test: rules.mp4   esds 00000000031900000004114015000300000271000001f40005021190060102
+I/media-muxer-test: rules.mp4   stts 3x960
+I/media-muxer-test: rules.mp4   3 samples
+I/media-muxer-test: rules.mp4 read video/avc width=320 height=180 rotation-degrees=90 display-width=426 display-height=180 sar-width=4 sar-height=3 color-standard=1 color-range=2 color-transfer=3 language=``` durationUs=1180000: 4 samples, 2 keys, crc 61bee1b6, 1000000* 1040000 1080000 1080055*
+I/media-muxer-test: rules.mp4 read audio/mp4a-latm sample-rate=48000 channel-count=2 language=deu durationUs=60000: 2 samples, 2 keys, crc 27904897, 0* 20000*
+I/media-muxer-test: stop: ok
+I/media-muxer-test: one.3gp ftyp mp42 0 isommp42
+I/media-muxer-test: one.3gp movie: 5000 ticks at 10000, next track 3
+I/media-muxer-test: one.3gp track
+I/media-muxer-test: one.3gp   tkhd flags 7, id 1, 0 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: one.3gp   media: 0 ticks at 90000, language 0
+I/media-muxer-test: one.3gp   handler vide VideoHandle
+I/media-muxer-test: one.3gp   avc1 320x180, depth 24
+I/media-muxer-test: one.3gp   avcC 014d000dffe1000a274d000dab282833f3a001000428ee3c80
+I/media-muxer-test: one.3gp   stts 1x0
+I/media-muxer-test: one.3gp   stss 1
+I/media-muxer-test: one.3gp   1 samples
+I/media-muxer-test: one.3gp track
+I/media-muxer-test: one.3gp   tkhd flags 7, id 2, 5000 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: one.3gp   edits: 5000@-1 0@0
+I/media-muxer-test: one.3gp   media: 24000 ticks at 48000, language 0
+I/media-muxer-test: one.3gp   handler soun SoundHandle
+I/media-muxer-test: one.3gp   mp4a 2 channels of 16 bits at 48000
+I/media-muxer-test: one.3gp   esds 00000000031900000004114015000300000000000001f40005021190060102
+I/media-muxer-test: one.3gp   stts 1x0
+I/media-muxer-test: one.3gp   1 samples
+I/media-muxer-test: one.3gp read video/avc width=320 height=180 display-width=320 display-height=180 language=```: 1 samples, 1 keys, crc acc6b0ce, 0*
+I/media-muxer-test: one.3gp read audio/mp4a-latm sample-rate=48000 channel-count=2 language=``` durationUs=500000: 1 samples, 1 keys, crc b63cfbcd, 500000*
+I/media-muxer-test: == malformed
+I/media-muxer-test: audio before the unit before it: ok
+I/media-muxer-test: audio after that: java.lang.IllegalStateException: writeSampleData returned an error
+I/media-muxer-test: video after that: ok
+I/media-muxer-test: stop: java.lang.IllegalStateException: Error during stop(), muxer would have stopped already
+I/media-muxer-test: backwards.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: backwards.mp4 movie: 1200 ticks at 10000, next track 3
+I/media-muxer-test: backwards.mp4 track
+I/media-muxer-test: backwards.mp4   tkhd flags 7, id 1, 1200 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: backwards.mp4   media: 10800 ticks at 90000, language 0
+I/media-muxer-test: backwards.mp4   handler vide VideoHandle
+I/media-muxer-test: backwards.mp4   avc1 320x180, depth 24
+I/media-muxer-test: backwards.mp4   avcC 014d000dffe1000a274d000dab282833f3a001000428ee3c80
+I/media-muxer-test: backwards.mp4   stts 3x3600
+I/media-muxer-test: backwards.mp4   stss 1
+I/media-muxer-test: backwards.mp4   3 samples
+I/media-muxer-test: backwards.mp4 track
+I/media-muxer-test: backwards.mp4   tkhd flags 7, id 2, 400 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: backwards.mp4   edits: 400@-1 0@0
+I/media-muxer-test: backwards.mp4   media: 1920 ticks at 48000, language 0
+I/media-muxer-test: backwards.mp4   handler soun SoundHandle
+I/media-muxer-test: backwards.mp4 read video/avc width=320 height=180 display-width=320 display-height=180 language=``` durationUs=120000: 3 samples, 1 keys, crc f4725780, 0* 40000 80000
+I/media-muxer-test: audio without its configuration: ok
+I/media-muxer-test: stop: java.lang.IllegalStateException: Error during stop(), muxer would have stopped already
+I/media-muxer-test: no-csd.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: no-csd.mp4 movie: 800 ticks at 10000, next track 3
+I/media-muxer-test: no-csd.mp4 track
+I/media-muxer-test: no-csd.mp4   tkhd flags 7, id 1, 800 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: no-csd.mp4   media: 7200 ticks at 90000, language 0
+I/media-muxer-test: no-csd.mp4   handler vide VideoHandle
+I/media-muxer-test: no-csd.mp4   avc1 320x180, depth 24
+I/media-muxer-test: no-csd.mp4   avcC 014d000dffe1000a274d000dab282833f3a001000428ee3c80
+I/media-muxer-test: no-csd.mp4   stts 2x3600
+I/media-muxer-test: no-csd.mp4   stss 1
+I/media-muxer-test: no-csd.mp4   2 samples
+I/media-muxer-test: no-csd.mp4 track
+I/media-muxer-test: no-csd.mp4   tkhd flags 7, id 2, 0 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: no-csd.mp4   media: 0 ticks at 48000, language 0
+I/media-muxer-test: no-csd.mp4   handler soun SoundHandle
+I/media-muxer-test: no-csd.mp4 read video/avc width=320 height=180 display-width=320 display-height=180 language=``` durationUs=80000: 2 samples, 1 keys, crc 6802d37a, 0* 40000
+I/media-muxer-test: == hevc
+I/media-muxer-test: track format: ok
+I/media-muxer-test: stop format: ok
+I/media-muxer-test: hevc-format.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: hevc-format.mp4 movie: 802 ticks at 10000, next track 2
+I/media-muxer-test: hevc-format.mp4 track
+I/media-muxer-test: hevc-format.mp4   tkhd flags 7, id 1, 802 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: hevc-format.mp4   edits: 802@3609
+I/media-muxer-test: hevc-format.mp4   media: 7218 ticks at 90000, language 0
+I/media-muxer-test: hevc-format.mp4   handler vide VideoHandle
+I/media-muxer-test: hevc-format.mp4   hvc1 320x180, depth 24
+I/media-muxer-test: hevc-format.mp4   hvcC 010160000000b000000000003cf000fcfdf8f800000303a00001001840010c01ffff016000000300b0000003000003003c15c090a10001001e420101016000000300b0000003000003003ca00a080c1f3e2057b9165440a2000100074401c02cbd14d9
+I/media-muxer-test: hevc-format.mp4   stts 1x7200 2x9
+I/media-muxer-test: hevc-format.mp4   ctts 1x3609 1x3609 1x0
+I/media-muxer-test: hevc-format.mp4   stss 1
+I/media-muxer-test: hevc-format.mp4   3 samples
+I/media-muxer-test: hevc-format.mp4 read video/hevc width=320 height=180 display-width=320 display-height=180 language=``` durationUs=80200: 3 samples, 1 keys, crc 3e838564, 0* 80000 40000
+I/media-muxer-test: track unit: ok
+I/media-muxer-test: stop unit: ok
+I/media-muxer-test: hevc-unit.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: hevc-unit.mp4 movie: 802 ticks at 10000, next track 2
+I/media-muxer-test: hevc-unit.mp4 track
+I/media-muxer-test: hevc-unit.mp4   tkhd flags 7, id 1, 802 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: hevc-unit.mp4   edits: 802@3609
+I/media-muxer-test: hevc-unit.mp4   media: 7218 ticks at 90000, language 0
+I/media-muxer-test: hevc-unit.mp4   handler vide VideoHandle
+I/media-muxer-test: hevc-unit.mp4   hvc1 320x180, depth 24
+I/media-muxer-test: hevc-unit.mp4   hvcC 010160000000b000000000003cf000fcfdf8f800000303a00001001840010c01ffff016000000300b0000003000003003c15c090a10001001e420101016000000300b0000003000003003ca00a080c1f3e2057b9165440a2000100074401c02cbd14d9
+I/media-muxer-test: hevc-unit.mp4   stts 1x7200 2x9
+I/media-muxer-test: hevc-unit.mp4   ctts 1x3609 1x3609 1x0
+I/media-muxer-test: hevc-unit.mp4   stss 1
+I/media-muxer-test: hevc-unit.mp4   3 samples
+I/media-muxer-test: hevc-unit.mp4 read video/hevc width=320 height=180 display-width=320 display-height=180 language=``` durationUs=80200: 3 samples, 1 keys, crc 3e838564, 0* 80000 40000
+I/media-muxer-test: track no-vps: ok
+I/media-muxer-test: stop no-vps: java.lang.IllegalStateException: Error during stop(), muxer would have stopped already
+I/media-muxer-test: hevc-no-vps.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: hevc-no-vps.mp4 movie: 802 ticks at 10000, next track 2
+I/media-muxer-test: hevc-no-vps.mp4 track
+I/media-muxer-test: hevc-no-vps.mp4   tkhd flags 7, id 1, 802 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: hevc-no-vps.mp4   edits: 802@3609
+I/media-muxer-test: hevc-no-vps.mp4   media: 7218 ticks at 90000, language 0
+I/media-muxer-test: hevc-no-vps.mp4   handler vide VideoHandle
+I/media-muxer-test: == ends
+I/media-muxer-test: stop with a track without samples: ok
+I/media-muxer-test: empty-track.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: empty-track.mp4 movie: 800 ticks at 10000, next track 3
+I/media-muxer-test: empty-track.mp4 track
+I/media-muxer-test: empty-track.mp4   tkhd flags 7, id 1, 800 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: empty-track.mp4   media: 7200 ticks at 90000, language 0
+I/media-muxer-test: empty-track.mp4   handler vide VideoHandle
+I/media-muxer-test: empty-track.mp4   avc1 320x180, depth 24
+I/media-muxer-test: empty-track.mp4   avcC 014d000dffe1000a274d000dab282833f3a001000428ee3c80
+I/media-muxer-test: empty-track.mp4   stts 2x3600
+I/media-muxer-test: empty-track.mp4   stss 1
+I/media-muxer-test: empty-track.mp4   2 samples
+I/media-muxer-test: empty-track.mp4 track
+I/media-muxer-test: empty-track.mp4   tkhd flags 7, id 2, 0 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: empty-track.mp4   media: 0 ticks at 48000, language 0
+I/media-muxer-test: empty-track.mp4   handler soun SoundHandle
+I/media-muxer-test: empty-track.mp4 read video/avc width=320 height=180 display-width=320 display-height=180 language=``` durationUs=80000: 2 samples, 1 keys, crc 6802d37a, 0* 40000
+I/media-muxer-test: stop without a key frame: ok
+I/media-muxer-test: no-key.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: no-key.mp4 movie: 0 ticks at 10000, next track 2
+I/media-muxer-test: no-key.mp4 track
+I/media-muxer-test: no-key.mp4   tkhd flags 7, id 1, 0 ticks, volume 0, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 320x180
+I/media-muxer-test: no-key.mp4   media: 0 ticks at 90000, language 0
+I/media-muxer-test: no-key.mp4   handler vide VideoHandle
+I/media-muxer-test: release without stop: ok
+I/media-muxer-test: released.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: released.mp4 movie: 427 ticks at 10000, next track 2
+I/media-muxer-test: released.mp4 track
+I/media-muxer-test: released.mp4   tkhd flags 7, id 1, 427 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: released.mp4   media: 2048 ticks at 48000, language 0
+I/media-muxer-test: released.mp4   handler soun SoundHandle
+I/media-muxer-test: released.mp4   mp4a 2 channels of 16 bits at 48000
+I/media-muxer-test: released.mp4   esds 00000000031900000004114015000300000000000001f40005021190060102
+I/media-muxer-test: released.mp4   stts 2x1024
+I/media-muxer-test: released.mp4   2 samples
+I/media-muxer-test: released.mp4 read audio/mp4a-latm sample-rate=48000 channel-count=2 language=``` durationUs=42666: 2 samples, 2 keys, crc 8c76311d, 0* 21333*
+I/media-muxer-test: == ndk
+I/media-muxer-test: new without a descriptor: null
+I/media-muxer-test: new for reading: null
+I/media-muxer-test: new of format 9: null
+I/media-muxer-test: new: a muxer
+I/media-muxer-test: location: 0, latitude 91: -10000
+I/media-muxer-test: orientation 270: 0, 45: -10000
+I/media-muxer-test: a track without a type: -10000
+I/media-muxer-test: a track of another type: -10000
+I/media-muxer-test: a write before start: -10005, stop: -10005
+I/media-muxer-test: tracks 0 and 1 of 2
+I/media-muxer-test: track 1's format: audio/mp4a-latm
+I/media-muxer-test: track 2's format: null
+I/media-muxer-test: start: 0, again: -10005
+I/media-muxer-test: a track after start: -10005, orientation: -10005
+I/media-muxer-test: track 7: -10000
+I/media-muxer-test: frames: 0 0, sounds: 0 0
+I/media-muxer-test: stop: 0, again: -10005
+I/media-muxer-test: track count after stop: -1
+I/media-muxer-test: delete: 0
+I/media-muxer-test: start: 0, sound: 0, delete without a stop: 0
+I/media-muxer-test: ndk.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: ndk.mp4 movie: 667 ticks at 10000, next track 3
+I/media-muxer-test: ndk.mp4 location 001215c7 -33.8568+151.2153/
+I/media-muxer-test: ndk.mp4 track
+I/media-muxer-test: ndk.mp4   tkhd flags 7, id 1, 667 ticks, volume 0, matrix 00000000ffff000000000000000100000000000000000000000000000000000040000000, 320x180
+I/media-muxer-test: ndk.mp4   media: 6000 ticks at 90000, language 0
+I/media-muxer-test: ndk.mp4   handler vide VideoHandle
+I/media-muxer-test: ndk.mp4   avc1 320x180, depth 24
+I/media-muxer-test: ndk.mp4   avcC 014d000dffe1000a274d000dab282833f3a001000428ee3c80
+I/media-muxer-test: ndk.mp4   stts 2x3000
+I/media-muxer-test: ndk.mp4   stss 1
+I/media-muxer-test: ndk.mp4   2 samples
+I/media-muxer-test: ndk.mp4 track
+I/media-muxer-test: ndk.mp4   tkhd flags 7, id 2, 427 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: ndk.mp4   media: 2048 ticks at 48000, language 0
+I/media-muxer-test: ndk.mp4   handler soun SoundHandle
+I/media-muxer-test: ndk.mp4   mp4a 2 channels of 16 bits at 48000
+I/media-muxer-test: ndk.mp4   esds 00000000031900000004114015000300000000000000000005021190060102
+I/media-muxer-test: ndk.mp4   stts 2x1024
+I/media-muxer-test: ndk.mp4   2 samples
+I/media-muxer-test: ndk.mp4 read video/avc width=320 height=180 rotation-degrees=270 display-width=320 display-height=180 language=``` durationUs=66666: 2 samples, 1 keys, crc b125df80, 0* 33333
+I/media-muxer-test: ndk.mp4 read audio/mp4a-latm sample-rate=48000 channel-count=2 language=``` durationUs=42666: 2 samples, 2 keys, crc 6c3245b6, 0* 21333*
+I/media-muxer-test: ndk-deleted.mp4 ftyp mp42 0 isommp42
+I/media-muxer-test: ndk-deleted.mp4 movie: 0 ticks at 10000, next track 2
+I/media-muxer-test: ndk-deleted.mp4 track
+I/media-muxer-test: ndk-deleted.mp4   tkhd flags 7, id 1, 0 ticks, volume 256, matrix 000100000000000000000000000000000001000000000000000000000000000040000000, 0x0
+I/media-muxer-test: ndk-deleted.mp4   media: 0 ticks at 48000, language 0
+I/media-muxer-test: ndk-deleted.mp4   handler soun SoundHandle
+I/media-muxer-test: ndk-deleted.mp4   mp4a 2 channels of 16 bits at 48000
+I/media-muxer-test: ndk-deleted.mp4   esds 00000000031900000004114015000300000000000000000005021190060102
+I/media-muxer-test: ndk-deleted.mp4   stts 1x0
+I/media-muxer-test: ndk-deleted.mp4   1 samples
+I/media-muxer-test: ndk-deleted.mp4 read audio/mp4a-latm sample-rate=48000 channel-count=2 language=```: 1 samples, 1 keys, crc 81f67724, 0*
+I/media-muxer-test: == encoders
+I/media-muxer-test: stop: ok
+I/media-muxer-test: encoders.mp4 read video/avc width=320 height=240 display-width=320 display-height=240 language=```: 30 samples, 0* 40000 80000 120000 160000 200000 240000 280000
+I/media-muxer-test: encoders.mp4 read audio/mp4a-latm sample-rate=48000 channel-count=1 language=```: 36 samples, 0* 21333* 42666* 64000* 85333* 106666* 128000* 149333*
+I/media-muxer-test: done

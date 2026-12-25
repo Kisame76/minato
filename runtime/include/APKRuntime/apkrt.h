@@ -675,6 +675,75 @@ struct apkrt_video_decoders {
 /// Returns 0, or -1 when a function is NULL.
 int apkrt_set_video_decoders(const struct apkrt_video_decoders *decoders);
 
+// MARK: - Video encoders (ADR-0060, the encoders' amendment)
+
+/// The runtime's limits on what reaches the host's encoders (guest_interface.h's video_encoder): a picture's width and
+/// height, a frame's bytes, and the encoders of a process at once.
+#define APKRT_VIDEO_ENCODER_MAX_DIMENSION 4096u
+#define APKRT_VIDEO_ENCODER_MAX_FRAME (UINT64_C(1) << 25)
+#define APKRT_VIDEO_ENCODER_MAX_ENCODERS 16u
+
+/// What an encoder is made for: CREATE's fields of struct apkrt_video_encoder, each checked by the runtime.
+struct apkrt_video_encoder_description {
+    uint32_t type, flags, width, height;
+    uint32_t bitrate, frame_rate;
+    int32_t key_interval_ms;
+    uint32_t profile, mode, real_time;
+    uint8_t color_standard, color_range, color_transfer;
+};
+
+/// A frame for the host, in host memory for the call: NV12 as struct apkrt_video_encoder has it, its rows checked;
+/// `size` 0 for the end of the stream alone.
+struct apkrt_video_input {
+    const void *data;
+    uint64_t size;
+    uint32_t stride, slice_height;
+    int64_t time_us;
+    uint32_t flags;  // APKRT_VIDEO_ENCODER_END_OF_STREAM, _KEY_FRAME
+};
+
+/// A unit as the host holds it, valid until its pop or the encoder's flush or destroy.
+struct apkrt_video_unit {
+    const void *data;
+    uint64_t size;
+    int64_t time_us;
+    uint32_t flags;  // APKRT_VIDEO_ENCODER_END_OF_STREAM, _KEY_FRAME, _CONFIG
+};
+
+/// For graphics/host: the guest's video encoders. The runtime has checked what reaches them and keeps the IDs; the
+/// encoders see a handle of theirs, never 0. The runtime calls an encoder's functions one at a time, under a lock of
+/// that encoder alone, on the calling guest thread; they may block on the host's encoder, never on the guest:
+/// - create: 0 with the handle; -EINVAL for a stream they do not make, -ENOMEM;
+/// - room: 0 when the encoder takes a frame, -EAGAIN until units are popped; asked before the frame's bytes are copied;
+/// - encode: a frame, or the end of the stream alone: 0, -EAGAIN as room's, -EINVAL after the end of the stream;
+/// - encode_buffer: a frame from the guest's hardware buffer (apkrt_video_target, as the decoders' render has it),
+///   scaled to the encoder's size, with KEY_FRAME or no flag: as encode's, and -EINVAL for a buffer they do not read;
+///   the encoder has read it when the call returns;
+/// - peek: 0 with the oldest unit in the order of the frames, which stays; -EAGAIN while there is none;
+/// - pop: the unit peek gave goes;
+/// - set_bitrate: for the frames from here on: 0;
+/// - flush: every frame and unit goes, and the next frame is a key frame;
+/// - destroy: last, once no call on the encoder runs.
+/// An answer other than 0 outside -4095..-1 reaches the guest as -EIO. An encoder stays with the functions that made
+/// it, so the context must live as long as the process.
+struct apkrt_video_encoders {
+    int (*create)(void *context, const struct apkrt_video_encoder_description *description, uint64_t *handle);
+    int (*room)(void *context, uint64_t handle);
+    int (*encode)(void *context, uint64_t handle, const struct apkrt_video_input *input);
+    int (*encode_buffer)(void *context, uint64_t handle, const struct apkrt_video_target *source, int64_t time_us,
+                         uint32_t flags);
+    int (*peek)(void *context, uint64_t handle, struct apkrt_video_unit *unit);
+    void (*pop)(void *context, uint64_t handle);
+    int (*set_bitrate)(void *context, uint64_t handle, uint32_t bitrate);
+    int (*flush)(void *context, uint64_t handle);
+    void (*destroy)(void *context, uint64_t handle);
+    void *context;
+};
+
+/// For graphics/host: sets the video encoders' functions, which the runtime copies, or takes them away with NULL.
+/// Returns 0, or -1 when a function is NULL.
+int apkrt_set_video_encoders(const struct apkrt_video_encoders *encoders);
+
 // MARK: - Cameras (ADR-0073)
 
 /// The runtime's limits on the host's cameras (guest_interface.h's camera): the cameras listed, those open at once,

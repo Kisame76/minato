@@ -753,6 +753,8 @@ struct conversion {
     simd_float3 offset;
 };
 
+/* minato_rgba_to_nv12 is the way back, for the video encoders: a thread per chroma sample, which writes the luma of its
+   four pixels too (ycbcr = matrix * rgb + offset). */
 static NSString *const conversion_source =
     @"#include <metal_stdlib>\n"
      "using namespace metal;\n"
@@ -767,6 +769,23 @@ static NSString *const conversion_source =
      "    const float2 place = (float2(at) + 0.5) / float2(out.get_width(), out.get_height());\n"
      "    const float3 ycbcr = float3(luma.sample(linear, place).r, chroma.sample(linear, place).rg);\n"
      "    out.write(float4(clamp(conversion.matrix * (ycbcr - conversion.offset), 0.0, 1.0), 1.0), at);\n"
+     "}\n"
+     "kernel void minato_rgba_to_nv12(texture2d<float, access::sample> in [[texture(0)]],\n"
+     "                                texture2d<float, access::write> luma [[texture(1)]],\n"
+     "                                texture2d<float, access::write> chroma [[texture(2)]],\n"
+     "                                constant Conversion &conversion [[buffer(0)]],\n"
+     "                                uint2 at [[thread_position_in_grid]]) {\n"
+     "    constexpr sampler linear(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    const float2 size = float2(luma.get_width(), luma.get_height());\n"
+     "    float3 sum = 0;\n"
+     "    for (uint corner = 0; corner < 4; corner++) {\n"
+     "        const uint2 pixel = min(at * 2 + uint2(corner & 1, corner >> 1), uint2(size) - 1);\n"
+     "        const float3 rgb = in.sample(linear, (float2(pixel) + 0.5) / size).rgb;\n"
+     "        const float3 ycbcr = conversion.matrix * rgb + conversion.offset;\n"
+     "        luma.write(float4(clamp(ycbcr.x, 0.0, 1.0)), pixel);\n"
+     "        sum += ycbcr;\n"
+     "    }\n"
+     "    chroma.write(float4(clamp(sum.yz / 4, 0.0, 1.0), 0, 1), at);\n"
      "}\n"
      "struct Placed { float4 position [[position]]; float2 place; };\n"
      "vertex Placed minato_window_vertex(uint corner [[vertex_id]], constant uint &transform [[buffer(0)]]) {\n"
@@ -792,6 +811,7 @@ static id<MTLDevice> metal_device;
 static id<MTLCommandQueue> metal_queue;
 static id<MTLComputePipelineState> conversion_pipeline;
 static id<MTLRenderPipelineState> window_pipeline;  // the same conversion into a window's drawable (e2c3)
+static id<MTLComputePipelineState> encoding_pipeline;  // RGBA into an encoder's NV12
 static pthread_mutex_t metal_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic BOOL metal_made;
 
@@ -811,6 +831,9 @@ static BOOL metal_ready(void) {
             id<MTLFunction> kernel = [library newFunctionWithName:@"minato_nv12_to_rgba"];
             id<MTLComputePipelineState> pipeline =
                 kernel != nil ? [device newComputePipelineStateWithFunction:kernel error:&error] : nil;
+            id<MTLFunction> back = [library newFunctionWithName:@"minato_rgba_to_nv12"];
+            id<MTLComputePipelineState> encoding =
+                back != nil ? [device newComputePipelineStateWithFunction:back error:&error] : nil;
             MTLRenderPipelineDescriptor *drawing = [[MTLRenderPipelineDescriptor alloc] init];
             drawing.vertexFunction = [library newFunctionWithName:@"minato_window_vertex"];
             drawing.fragmentFunction = [library newFunctionWithName:@"minato_window_fragment"];
@@ -818,11 +841,12 @@ static BOOL metal_ready(void) {
             id<MTLRenderPipelineState> window = drawing.vertexFunction != nil && drawing.fragmentFunction != nil
                                                     ? [device newRenderPipelineStateWithDescriptor:drawing error:&error]
                                                     : nil;
-            if (queue != nil && pipeline != nil && window != nil) {
+            if (queue != nil && pipeline != nil && window != nil && encoding != nil) {
                 metal_device = device;
                 metal_queue = queue;
                 conversion_pipeline = pipeline;
                 window_pipeline = window;
+                encoding_pipeline = encoding;
                 metal_made = YES;
             } else if (device != nil) {
                 pipeline_failed = YES;
@@ -899,6 +923,53 @@ static int convert_into(CVPixelBufferRef image, IOSurfaceRef surface) {
     const MTLSize group = MTLSizeMake(16, 16, 1);
     [encoder dispatchThreadgroups:MTLSizeMake((out.width + 15) / 16, (out.height + 15) / 16, 1)
             threadsPerThreadgroup:group];
+    [encoder endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    return commands.status == MTLCommandBufferStatusCompleted ? 0 : -linux_eio;
+}
+
+/* The conversion from RGB into the image's range by `standard` (MediaFormat's KEY_COLOR_STANDARD: 1 BT.709, 2 and 4
+   BT.601, 6 BT.2020; any other by the image's height, as conversion_of has it). */
+static struct conversion conversion_into(CVPixelBufferRef image, uint8_t standard) {
+    float kr = 0.299f, kb = 0.114f;
+    if (standard == 6) {
+        kr = 0.2627f, kb = 0.0593f;
+    } else if (standard == 1 || (standard != 2 && standard != 4 && CVPixelBufferGetHeight(image) >= 720)) {
+        kr = 0.2126f, kb = 0.0722f;
+    }
+    const BOOL full = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    const float y_scale = full ? 1.0f : 219.0f / 255.0f, c_scale = full ? 1.0f : 224.0f / 255.0f;
+    const float kg = 1.0f - kr - kb, cb = c_scale / (2 * (1 - kb)), cr = c_scale / (2 * (1 - kr));
+    struct conversion made;
+    made.matrix = simd_matrix(simd_make_float3(kr * y_scale, -kr * cb, (1 - kr) * cr),
+                              simd_make_float3(kg * y_scale, -kg * cb, -kg * cr),
+                              simd_make_float3(kb * y_scale, (1 - kb) * cb, -kb * cr));
+    made.offset = simd_make_float3(full ? 0 : 16.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f);
+    return made;
+}
+
+/* The RGBA IOSurface drawn into the NV12 image by the Metal pass, scaled to its size: 0, or -EIO. */
+static int convert_from(IOSurfaceRef surface, CVPixelBufferRef image, uint8_t standard) {
+    IOSurfaceRef target = CVPixelBufferGetIOSurface(image);
+    if (!metal_ready() || target == NULL || IOSurfaceGetPlaneCount(target) != 2) return -linux_eio;
+    id<MTLTexture> in = plane_texture(surface, 0, MTLPixelFormatRGBA8Unorm, MTLTextureUsageShaderRead);
+    id<MTLTexture> luma = plane_texture(target, 0, MTLPixelFormatR8Unorm, MTLTextureUsageShaderWrite);
+    id<MTLTexture> chroma = plane_texture(target, 1, MTLPixelFormatRG8Unorm, MTLTextureUsageShaderWrite);
+    id<MTLCommandBuffer> commands = [metal_queue commandBuffer];
+    id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+    if (in == nil || luma == nil || chroma == nil || encoder == nil) {
+        [encoder endEncoding];
+        return -linux_eio;
+    }
+    const struct conversion conversion = conversion_into(image, standard);
+    [encoder setComputePipelineState:encoding_pipeline];
+    [encoder setTexture:in atIndex:0];
+    [encoder setTexture:luma atIndex:1];
+    [encoder setTexture:chroma atIndex:2];
+    [encoder setBytes:&conversion length:sizeof conversion atIndex:0];
+    [encoder dispatchThreads:MTLSizeMake(chroma.width, chroma.height, 1)
+        threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
     [encoder endEncoding];
     [commands commit];
     [commands waitUntilCompleted];
@@ -1153,6 +1224,45 @@ int minato_video_frame_render(CVPixelBufferRef image, const struct apkrt_video_t
     @try {
         return render_into(transfer, image, surface, yuv);
     } @finally {
+        CFRelease(surface);  // also when something on the way throws
+    }
+}
+
+/* The buffer's surface drawn into the image on the GPU: 0, -EINVAL for a surface it does not read, or -EIO. */
+static int draw_from(IOSurfaceRef surface, BOOL yuv, CVPixelBufferRef image, uint8_t standard,
+                     VTPixelTransferSessionRef *transfer) {
+    const OSType format = IOSurfaceGetPixelFormat(surface);
+    if (!yuv) return format == 'RGBA' ? convert_from(surface, image, standard) : -linux_einval;
+    if (format != '420v' || IOSurfaceGetPlaneCount(surface) != 2) return -linux_einval;
+    if (*transfer == NULL) VTPixelTransferSessionCreate(NULL, transfer);
+    CVPixelBufferRef from = NULL;
+    if (*transfer == NULL || CVPixelBufferCreateWithIOSurface(NULL, surface, NULL, &from) != kCVReturnSuccess) {
+        return -linux_eio;
+    }
+    const OSStatus status = VTPixelTransferSessionTransferImage(*transfer, from, image);
+    CVPixelBufferRelease(from);
+    return status == noErr ? 0 : -linux_eio;
+}
+
+int minato_video_frame_read(const struct apkrt_video_target *source, CVPixelBufferRef image, uint8_t standard,
+                            VTPixelTransferSessionRef *transfer) {
+    const uint32_t format = source != NULL ? source->description.format : 0;
+    const BOOL yuv = format == yuv_420_format;
+    if (source == NULL || source->buffers != minato_graphics_hardware_buffers()->context ||
+        source->description.layers != 1 ||
+        (!yuv && format != rgba_format && format != rgbx_format && format != private_format)) {
+        return -linux_einval;
+    }
+    IOSurfaceRef surface = (IOSurfaceRef)minato_graphics_hardware_buffer_surface(source->handle);
+    if (surface == NULL) return -linux_einval;
+    atomic_fetch_add(&renders_in_flight, 1);
+    @try {
+        if (IOSurfaceGetWidth(surface) > max_texture_side || IOSurfaceGetHeight(surface) > max_texture_side) {
+            return -linux_einval;
+        }
+        return apkrt_is_background() ? -linux_eio : draw_from(surface, yuv, image, standard, transfer);
+    } @finally {
+        atomic_fetch_sub(&renders_in_flight, 1);
         CFRelease(surface);  // also when something on the way throws
     }
 }

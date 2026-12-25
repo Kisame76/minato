@@ -10,7 +10,8 @@
 //   IllegalStateException; dequeues answer the core's INFO_* codes as they are.
 // - getImage gives a MediaCodec.MediaImage of an output buffer's NV12 frame through its MediaImage2 description (three
 //   planes, Cb and Cr interleaved: column increment 2), as the tag's getImage does for YUV buffers; an input image is
-//   null (the decoders' input is a byte stream).
+//   the video encoder's frame to fill, NV12 or I420 as its input format says, and null for the others (their input is
+//   a byte stream).
 // - A call holds the codec while it runs, as the tag's: a release on another thread ends a waiting dequeue with
 //   IllegalStateException and leaves the codec's memory to the last call [verified: media-codec-flush-test].
 // - setCallback: the core's asynchronous mode, its thread's calls posted to Java with postEventFromNative
@@ -28,9 +29,14 @@
 //   [verified: media-codec-decoders-test] and c2.android.opus.decoder [verified: media-codec-opus-test]: software
 //   only, their canonical names, AAC's profiles, and the limits of Android's media_codecs_sw.xml, 32 instances each.
 //   So is the AAC encoder, c2.android.aac.encoder with its alias, as an encoder: its limits there, but two channels
-//   and AAC-LC alone, the encoder's (named limits). An encoder made by name is made as any codec by name.
-// Left out, their natives not registered: secure input, the block model, input surfaces, tunneling, vendor parameters
-// and audio presentations (UnsatisfiedLinkError, as no codec of ours has them).
+//   and AAC-LC alone, the encoder's (named limits). An encoder made by name is made as any codec by name. The H.264
+//   encoder has the decoder's profiles and H.264 level 5.2's limits, VBR and CBR, COLOR_FormatSurface first, as
+//   Android's Codec2InfoBuilder lists it for a vendor's codec, and the YUV 4:2:0 color formats of Android's software
+//   encoder.
+// - createInputSurface gives a Surface of the core's window. A PersistentSurface has the core's persistent window as
+//   its own and, in mPersistentObject, a second reference of it, which setInputSurface takes the encoder's input by.
+// Left out, their natives not registered: secure input, the block model, tunneling, vendor parameters and audio
+// presentations (UnsatisfiedLinkError, as no codec of ours has them).
 #define LOG_TAG "MediaCodec_JNI"
 
 #include <android/native_window.h>
@@ -54,6 +60,8 @@
 // android_view_Surface.cpp's: a Java Surface's window, acquired for the caller (libandroid's
 // ANativeWindow_fromSurface).
 extern "C" ANativeWindow *minato_ANativeWindow_fromSurface(JNIEnv *env, jobject surface);
+// Its new Java Surface of a window, with a reference of its own (libandroid's ANativeWindow_toSurface).
+extern "C" jobject minato_ANativeWindow_toSurface(JNIEnv *env, ANativeWindow *window);
 
 namespace android {
 namespace {
@@ -67,6 +75,9 @@ struct {
     jmethodID postEvent;
     jclass bufferInfoClass;  // global
     jmethodID bufferInfoConstructor, bufferInfoSet;
+    jclass persistentSurfaceClass;  // global: MediaCodec.PersistentSurface
+    jmethodID persistentSurfaceConstructor, setNativeObjectLocked;
+    jfieldID persistentObject, surfaceLock;
     jclass hashMapClass, integerClass, longClass, floatClass, doubleClass, stringClass, byteBufferClass;  // global
     jmethodID hashMapConstructor, mapPut, integerValueOf, longValueOf, floatValueOf, doubleValueOf, byteBufferWrap;
     jmethodID integerValue, longValue, floatValue, doubleValue, bufferDuplicate, bufferRemaining, bufferGet;
@@ -173,6 +184,21 @@ bool throw_status(JNIEnv *env, media_status_t status, const char *what) {
                                : "java/lang/IllegalStateException";
     jniThrowExceptionFmt(env, type, "%s failed: %d", what, static_cast<int>(status));
     return true;
+}
+
+/// As throw_status, for configure and start, whose unknown failures Android throws as a CodecException of
+/// UNKNOWN_ERROR without an action [verified: media-codec-video-encoder-test, media-codec-input-surface-test].
+void throw_setup_status(JNIEnv *env, media_status_t status, const char *what) {
+    if (status != AMEDIA_ERROR_UNKNOWN) {
+        throw_status(env, status, what);
+        return;
+    }
+    jclass type = env->FindClass("android/media/MediaCodec$CodecException");
+    jmethodID make = type != nullptr ? env->GetMethodID(type, "<init>", "(IILjava/lang/String;)V") : nullptr;
+    jstring message = make != nullptr ? env->NewStringUTF("Error 0x80000000") : nullptr;
+    if (message == nullptr) return;  // with the exception of the call that failed
+    auto exception = static_cast<jthrowable>(env->NewObject(type, make, INT32_MIN, 0, message));
+    if (exception != nullptr) env->Throw(exception);
 }
 
 jobject boxed(JNIEnv *env, jclass type, jmethodID valueOf, ...) {
@@ -375,6 +401,15 @@ void on_error(AMediaCodec *, void *userdata, media_status_t, int32_t, const char
 void MediaCodec_init(JNIEnv *env, jclass clazz) {
     gFields.context = GetFieldIDOrDie(env, clazz, "mNativeContext", "J");
     gFields.postEvent = GetMethodIDOrDie(env, clazz, "postEventFromNative", "(IIILjava/lang/Object;)V");
+    jclass surface = FindClassOrDie(env, "android/view/Surface");
+    gFields.surfaceLock = GetFieldIDOrDie(env, surface, "mLock", "Ljava/lang/Object;");
+    gFields.setNativeObjectLocked = GetMethodIDOrDie(env, surface, "setNativeObjectLocked", "(J)V");
+    jclass persistent = FindClassOrDie(env, "android/media/MediaCodec$PersistentSurface");
+    gFields.persistentSurfaceConstructor = GetMethodIDOrDie(env, persistent, "<init>", "()V");
+    gFields.persistentObject = GetFieldIDOrDie(env, persistent, "mPersistentObject", "J");
+    gFields.persistentSurfaceClass = MakeGlobalRefOrDie(env, persistent);
+    env->DeleteLocalRef(persistent);
+    env->DeleteLocalRef(surface);
 }
 
 void MediaCodec_setup(JNIEnv *env, jobject thiz, jstring name, jboolean nameIsType, jboolean encoder, jint, jint) {
@@ -459,7 +494,7 @@ void MediaCodec_configure(JNIEnv *env, jobject thiz, jobjectArray keys, jobjectA
         jniThrowException(env, "java/lang/IllegalArgumentException", "configure failed: the surface is connected");
         return;
     }
-    throw_status(env, status, "configure");
+    throw_setup_status(env, status, "configure");
 }
 
 void MediaCodec_setCallback(JNIEnv *env, jobject thiz, jobject callback) {
@@ -472,7 +507,7 @@ void MediaCodec_setCallback(JNIEnv *env, jobject thiz, jobject callback) {
 }
 
 void MediaCodec_start(JNIEnv *env, jobject thiz) {
-    if (const Live codec = live(env, thiz)) throw_status(env, AMediaCodec_start(codec), "start");
+    if (const Live codec = live(env, thiz)) throw_setup_status(env, AMediaCodec_start(codec), "start");
 }
 
 void MediaCodec_stop(JNIEnv *env, jobject thiz) {
@@ -594,14 +629,17 @@ jobjectArray MediaCodec_getBuffers(JNIEnv *env, jobject thiz, jboolean input) {
 
 jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint index) {
     const Live codec = live(env, thiz);
-    if (codec == nullptr || input || index < 0) return nullptr;
+    if (codec == nullptr || index < 0) return nullptr;
     size_t size = 0;
-    uint8_t *data = AMediaCodec_getOutputBuffer(codec, static_cast<size_t>(index), &size);
+    uint8_t *data = input ? AMediaCodec_getInputBuffer(codec, static_cast<size_t>(index), &size)
+                          : AMediaCodec_getOutputBuffer(codec, static_cast<size_t>(index), &size);
     if (data == nullptr) return nullptr;
-    // The buffer's own format: the codec's may be another by now.
-    AMediaFormat *format = AMediaCodec_getBufferFormat(codec, static_cast<size_t>(index));
+    // An output buffer's own format: the codec's may be another by now.
+    AMediaFormat *format = input ? AMediaCodec_getInputFormat(codec)
+                                 : AMediaCodec_getBufferFormat(codec, static_cast<size_t>(index));
     if (format == nullptr) return nullptr;
-    int32_t width = 0, height = 0, stride = 0, slice = 0, left = 0, top = 0, right = -1, bottom = -1;
+    int32_t width = 0, height = 0, stride = 0, slice = 0, left = 0, top = 0, right = -1, bottom = -1, color = 0;
+    AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_COLOR_FORMAT, &color);
     AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_WIDTH, &width);
     AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_HEIGHT, &height);
     AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_STRIDE, &stride);
@@ -616,11 +654,13 @@ jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint inde
     }
     // MediaImage2 (media/hardware/VideoAPI.h): type, planes, width, height, bit depth, allocated bit depth, then four
     // planes of offset, column increment, row increment, horizontal and vertical subsampling, 104 bytes.
-    const int32_t chroma = stride * slice;
+    // COLOR_FormatYUV420Planar and PackedPlanar: Cb's plane, then Cr's, in rows of half the stride.
+    const bool planar = input && (color == 19 || color == 20);
+    const int32_t chroma = stride * slice, step = planar ? 1 : 2, row = planar ? stride / 2 : stride;
     const int32_t description[26] = {kTypeYuv, 3, width, height, 8, 8,
                                      0, 1, stride, 1, 1,
-                                     chroma, 2, stride, 2, 2,
-                                     chroma + 1, 2, stride, 2, 2,
+                                     chroma, step, row, 2, 2,
+                                     planar ? chroma + chroma / 4 : chroma + 1, step, row, 2, 2,
                                      0, 0, 0, 0, 0};
     jbyteArray infoBytes = env->NewByteArray(sizeof description);
     if (infoBytes == nullptr) return nullptr;
@@ -630,10 +670,10 @@ jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint inde
     env->DeleteLocalRef(env->CallObjectMethod(info, gFields.bufferOrder, order));
     jobject buffer = direct_buffer(env, data, frame);
     // MediaImage's time is in nanoseconds, the buffer's in microseconds, as the tag's getImage converts it.
-    const jlong timestamp = index < 8 ? minato_media_time_ns(codec.native->times[index]) : 0;
+    const jlong timestamp = input ? -1 : index < 8 ? minato_media_time_ns(codec.native->times[index]) : 0;
     jobject crop = env->NewObject(gFields.rectClass, gFields.rectConstructor, left, top, right + 1, bottom + 1);
-    jobject image = env->NewObject(gFields.mediaImageClass, gFields.mediaImageConstructor, buffer, info, JNI_TRUE,
-                                   timestamp, 0, 0, crop);
+    jobject image = env->NewObject(gFields.mediaImageClass, gFields.mediaImageConstructor, buffer, info,
+                                   static_cast<jboolean>(!input), timestamp, 0, 0, crop);
     env->DeleteLocalRef(infoBytes);
     env->DeleteLocalRef(order);
     return image;
@@ -764,6 +804,62 @@ void MediaCodec_setSurface(JNIEnv *env, jobject thiz, jobject surface) {
     throw_status(env, status, "setSurface");
 }
 
+jobject MediaCodec_createInputSurface(JNIEnv *env, jobject thiz) {
+    const Live codec = live(env, thiz);
+    ANativeWindow *window = nullptr;
+    if (codec == nullptr || throw_status(env, AMediaCodec_createInputSurface(codec, &window), "createInputSurface")) {
+        return nullptr;
+    }
+    jobject surface = minato_ANativeWindow_toSurface(env, window);
+    ANativeWindow_release(window);
+    return surface;
+}
+
+jobject MediaCodec_createPersistentInputSurface(JNIEnv *env, jclass) {
+    ANativeWindow *window = nullptr;
+    if (AMediaCodec_createPersistentInputSurface(&window) != AMEDIA_OK) return nullptr;
+    jobject surface = env->NewObject(gFields.persistentSurfaceClass, gFields.persistentSurfaceConstructor);
+    jobject lock = surface != nullptr ? env->GetObjectField(surface, gFields.surfaceLock) : nullptr;
+    if (lock == nullptr) {
+        ANativeWindow_release(window);
+        return nullptr;
+    }
+    env->MonitorEnter(lock);
+    env->CallVoidMethod(surface, gFields.setNativeObjectLocked, reinterpret_cast<jlong>(window));
+    ANativeWindow_acquire(window);
+    env->SetLongField(surface, gFields.persistentObject, reinterpret_cast<jlong>(window));
+    env->MonitorExit(lock);
+    env->DeleteLocalRef(lock);
+    return surface;
+}
+
+/// A PersistentSurface's own window, with a reference for the caller, or, with `end`, the one it had: NULL once
+/// released.
+ANativeWindow *persistent_window(JNIEnv *env, jobject surface, bool end) {
+    if (surface == nullptr || !env->IsInstanceOf(surface, gFields.persistentSurfaceClass)) return nullptr;
+    jobject lock = env->GetObjectField(surface, gFields.surfaceLock);
+    if (lock == nullptr) return nullptr;
+    env->MonitorEnter(lock);
+    auto *window = reinterpret_cast<ANativeWindow *>(env->GetLongField(surface, gFields.persistentObject));
+    if (end) env->SetLongField(surface, gFields.persistentObject, 0);
+    else if (window != nullptr) ANativeWindow_acquire(window);
+    env->MonitorExit(lock);
+    env->DeleteLocalRef(lock);
+    return window;
+}
+
+void MediaCodec_releasePersistentInputSurface(JNIEnv *env, jclass, jobject surface) {
+    if (ANativeWindow *window = persistent_window(env, surface, true)) ANativeWindow_release(window);
+}
+
+void MediaCodec_setInputSurface(JNIEnv *env, jobject thiz, jobject surface) {
+    const Live codec = live(env, thiz);
+    if (codec == nullptr) return;
+    ANativeWindow *window = persistent_window(env, surface, false);
+    throw_status(env, AMediaCodec_setInputSurface(codec, window), "setInputSurface");
+    if (window != nullptr) ANativeWindow_release(window);
+}
+
 jobject MediaCodec_getMetrics(JNIEnv *, jobject) {
     return nullptr;  // as the tag's without a metrics item
 }
@@ -799,6 +895,12 @@ const JNINativeMethod gMediaCodecMethods[] = {
         {"setVideoScalingMode", "(I)V", (void *)MediaCodec_setVideoScalingMode},
         {"native_enableOnFrameRenderedListener", "(Z)V", (void *)MediaCodec_enableOnFrameRenderedListener},
         {"native_setSurface", "(Landroid/view/Surface;)V", (void *)MediaCodec_setSurface},
+        {"createInputSurface", "()Landroid/view/Surface;", (void *)MediaCodec_createInputSurface},
+        {"native_createPersistentInputSurface", "()Landroid/media/MediaCodec$PersistentSurface;",
+         (void *)MediaCodec_createPersistentInputSurface},
+        {"native_releasePersistentInputSurface", "(Landroid/view/Surface;)V",
+         (void *)MediaCodec_releasePersistentInputSurface},
+        {"native_setInputSurface", "(Landroid/view/Surface;)V", (void *)MediaCodec_setInputSurface},
         {"native_getMetrics", "()Landroid/os/PersistableBundle;", (void *)MediaCodec_getMetrics},
 };
 
@@ -940,10 +1042,13 @@ jobject MediaCodecList_getCodecCapabilities(JNIEnv *env, jclass, jint index, jst
         env->SetObjectArrayElement(profiles, n, level);
         env->DeleteLocalRef(level);
     }
-    // COLOR_FormatYUV420Flexible, COLOR_FormatYUV420SemiPlanar (our buffers' NV12), COLOR_FormatSurface.
-    const jint formats[] = {0x7f420888, 21, 0x7f000789};
-    jintArray colors = env->NewIntArray(3);
-    if (colors != nullptr) env->SetIntArrayRegion(colors, 0, 3, formats);
+    // COLOR_FormatYUV420Flexible, COLOR_FormatYUV420SemiPlanar (our buffers' NV12), COLOR_FormatSurface; the encoder's
+    // Surface, Flexible, Planar, SemiPlanar, PackedPlanar and PackedSemiPlanar.
+    const bool encoder = info->encoder != 0;
+    const jint formats[] = {0x7f420888, 21, 0x7f000789}, frames[] = {0x7f000789, 0x7f420888, 19, 21, 20, 39};
+    const jsize format_count = encoder ? 6 : 3;
+    jintArray colors = env->NewIntArray(format_count);
+    if (colors != nullptr) env->SetIntArrayRegion(colors, 0, format_count, encoder ? frames : formats);
     jobject defaults = env->NewObject(gFields.hashMapClass, gFields.hashMapConstructor);
     put_string(env, defaults, "mime", info->type);
     jobject details = env->NewObject(gFields.hashMapClass, gFields.hashMapConstructor);
@@ -951,11 +1056,12 @@ jobject MediaCodecList_getCodecCapabilities(JNIEnv *env, jclass, jint index, jst
     put_string(env, details, "size-range", "16x16-4096x4096");
     put_string(env, details, "alignment", "2x2");
     put_string(env, details, "block-size", "16x16");
-    put_string(env, details, "block-count-range", "1-65536");
-    put_string(env, details, "blocks-per-second-range", "1-3932160");
+    put_string(env, details, "block-count-range", encoder ? "1-36864" : "1-65536");
+    put_string(env, details, "blocks-per-second-range", encoder ? "1-2073600" : "1-3932160");
     put_string(env, details, "frame-rate-range", "1-240");
     put_string(env, details, "bitrate-range", "1-240000000");
-    put_integer(env, details, "feature-adaptive-playback", 0);
+    if (encoder) put_string(env, details, "feature-bitrate-modes", "VBR,CBR");
+    else put_integer(env, details, "feature-adaptive-playback", 0);
     jobject capabilities = env->NewObject(gFields.capabilitiesClass, gFields.capabilitiesConstructor, profiles,
                                           colors, static_cast<jboolean>(info->encoder != 0), defaults, details);
     env->DeleteLocalRef(profiles);
@@ -1001,6 +1107,11 @@ jclass global_class(JNIEnv *env, const char *name) {
 }
 
 }  // namespace
+
+// A format of the keys and values its Java side takes, for MediaMuxer's natives (android_media_MediaMuxer.cpp).
+AMediaFormat *media_format_of(JNIEnv *env, jobjectArray keys, jobjectArray values) {
+    return format_of(env, keys, values);
+}
 
 // The format as the tag's Map<String, Object>, for MediaExtractor's natives (android_media_MediaExtractor.cpp).
 jobject media_format_to_map(JNIEnv *env, AMediaFormat *format) {

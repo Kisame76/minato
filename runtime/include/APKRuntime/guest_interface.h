@@ -1289,6 +1289,82 @@ struct apkrt_audio_encode_record {
 /// audio_effect's.
 #define APKRT_NR_AUDIO_ENCODE 4141
 
+// MARK: - Video encoders (ADR-0060, the encoders' amendment)
+//
+// libmediandk's AMediaCodec and the framework's MediaCodec encode video through the host's encoders
+// (apkrt_set_video_encoders in apkrt.h, VideoToolbox in graphics/host), as the decoders decode (video_decoder): the
+// runtime keeps the process's encoders by IDs of its own, copies the guest's frames to the host and the host's units to
+// the guest, checking every size and address on the way.
+
+/// What video_encoder does, its x0; x1 the address of a struct apkrt_video_encoder, or the ID for FLUSH and DESTROY.
+enum apkrt_video_encoder_op {
+    APKRT_VIDEO_ENCODER_CREATE = 1,  // the stream (type to color_transfer) and flags in; id out
+    APKRT_VIDEO_ENCODER_ENCODE,      // id, a frame (data, size, stride, slice_height), time_us and flags in
+    APKRT_VIDEO_ENCODER_DEQUEUE,     // id and a buffer (data, size: its capacity) in; the oldest unit out
+    APKRT_VIDEO_ENCODER_SET,         // id and bitrate in, for the frames from here on
+    APKRT_VIDEO_ENCODER_FLUSH,       // the ID: every frame and unit is dropped, and the next frame is a key frame
+    APKRT_VIDEO_ENCODER_DESTROY,     // the ID: the encoder goes, after the calls on it still running
+    APKRT_VIDEO_ENCODER_ENCODE_BUFFER,  // id, a hardware buffer's ID (data), time_us and flags in: a surface's frame
+};
+
+/// The stream an encoder makes, in Annex B with 4-byte start codes, as MediaCodec gives it.
+enum apkrt_video_encoder_type {
+    APKRT_VIDEO_ENCODER_AVC = 1,  // video/avc, H.264
+};
+
+enum apkrt_video_encoder_profile {
+    APKRT_VIDEO_ENCODER_PROFILE_BASELINE = 1,  // Constrained Baseline
+    APKRT_VIDEO_ENCODER_PROFILE_MAIN,
+    APKRT_VIDEO_ENCODER_PROFILE_HIGH,
+};
+
+enum apkrt_video_encoder_mode {
+    APKRT_VIDEO_ENCODER_MODE_VBR = 1,  // the bit rate on average
+    APKRT_VIDEO_ENCODER_MODE_CBR,      // at a constant rate, where the host's encoder has one
+};
+
+/// flags: ENCODE's last frame (size may be 0), and DEQUEUE's last unit (size 0 when the end came without a frame).
+#define APKRT_VIDEO_ENCODER_END_OF_STREAM 1u
+/// flags: ENCODE's request for a key frame, and DEQUEUE's key unit.
+#define APKRT_VIDEO_ENCODER_KEY_FRAME 2u
+/// flags: DEQUEUE's unit is the parameter sets (SPS and PPS), first and again where they change.
+#define APKRT_VIDEO_ENCODER_CONFIG 4u
+/// CREATE's flag: every key unit begins with the parameter sets as well (KEY_PREPEND_HEADER_TO_SYNC_FRAMES).
+#define APKRT_VIDEO_ENCODER_PREPEND_CONFIG 8u
+
+/// One call's arguments and answers (88 bytes). An operation leaves the fields it does not name alone.
+/// ENCODE reads a frame as NV12 of CREATE's size: `slice_height` rows of `stride` bytes of Y, then (height + 1) / 2
+/// rows of `stride` bytes of interleaved Cb and Cr, whose last row may end with the picture. ENCODE_BUFFER reads a
+/// hardware buffer of one layer, RGBA or YUV 420, scaled to CREATE's size and from RGB converted by its color standard;
+/// the buffer is the guest's again when the call returns.
+struct apkrt_video_encoder {
+    uint64_t id;             // the runtime's, never 0 and never reused
+    uint32_t type, flags;    // an enum apkrt_video_encoder_type (CREATE); APKRT_VIDEO_ENCODER_* flags
+    uint32_t width, height;  // CREATE: the picture's size
+    uint64_t data;           // the guest's bytes: ENCODE's frame, DEQUEUE's buffer; ENCODE_BUFFER: the buffer's ID
+    uint64_t size;           // their size; DEQUEUE: the buffer's capacity in, the unit's bytes out
+    int64_t time_us;         // ENCODE's time, DEQUEUE's unit's
+    uint32_t stride, slice_height;   // ENCODE: the frame's rows
+    uint32_t bitrate;                // CREATE and SET: bits per second, not 0
+    uint32_t frame_rate;             // CREATE: frames per 1000 seconds, not 0
+    int32_t key_interval_ms;         // CREATE: a key frame each so many ms; 0 each frame, below 0 the first alone
+    uint32_t profile, mode;          // CREATE: an enum apkrt_video_encoder_profile and _mode
+    uint32_t real_time;              // CREATE: 1 for an app that says so (KEY_PRIORITY 0), else 0
+    uint8_t color_standard, color_range, color_transfer;  // CREATE: MediaFormat's KEY_COLOR_* values, 0 for none
+    uint8_t reserved[5];             // 0
+};
+
+/// video_encoder: x0 an enum apkrt_video_encoder_op, x1 its argument. Returns 0; -ENOSYS without the host's encoders;
+/// -EFAULT for a struct or bytes the guest cannot read or write; -EINVAL for an unknown op, type, profile, mode or
+/// flag, a width or height of 0 or above APKRT_VIDEO_ENCODER_MAX_DIMENSION (apkrt.h), a bit rate or frame rate of 0, a
+/// frame whose rows do not hold the picture or its size, no frame without END_OF_STREAM, a frame after the end of the
+/// stream, or a stream the host's encoder does not make; -EBADF for an ID that is not there, or no more; -EBUSY for a
+/// CREATE past APKRT_VIDEO_ENCODER_MAX_ENCODERS; ENCODE and ENCODE_BUFFER -EAGAIN while the encoder takes no more
+/// frames until units are dequeued, ENCODE_BUFFER -EINVAL for an ID that is no such buffer or END_OF_STREAM; DEQUEUE
+/// -EAGAIN while no unit is ready, and -ENOSPC with the unit's size out (the unit stays) for a buffer too small. Else
+/// the host's answer. The number follows audio_encode's.
+#define APKRT_NR_VIDEO_ENCODER 4142
+
 // MARK: - Sensors (ADR-0061)
 //
 // One syscall carries every sensor operation, as the video decoder's does: x0 the op, x1 the argument. The guest opens

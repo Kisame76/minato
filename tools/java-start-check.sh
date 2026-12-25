@@ -330,6 +330,11 @@ APPS+=("image-decoder-test io.github.kisame76.minato.test.imagedecoder")
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-codec-test io.github.kisame76.minato.test.mediacodec")
 [[ "$ON_DEVICE" == no ]] ||
   APPS+=("media-codec-adaptive-test io.github.kisame76.minato.test.mediacodecadaptive")
+# MediaCodec's H.264 encoder, and MediaMuxer with its frames: on the iPhone only, as media-codec-test.
+[[ "$ON_DEVICE" == no ]] ||
+  APPS+=("media-codec-video-encoder-test io.github.kisame76.minato.test.mediacodecvideoencoder"
+         "media-codec-input-surface-test io.github.kisame76.minato.test.mediacodecinputsurface"
+         "media-muxer-test io.github.kisame76.minato.test.mediamuxer")
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-bench-test io.github.kisame76.minato.test.mediabench")
 # The microphone, camera and location (run_device_features): on the iPhone, its own sensors; in the Simulator only
 # with DEVICE_FEATURES=yes (no camera there). CAMERA2=yes adds the twin that takes Camera2.
@@ -4061,6 +4066,11 @@ EOF
 fi
 [[ "$ON_DEVICE" == no ]] || run_one media-codec-test io.github.kisame76.minato.test.mediacodec
 [[ "$ON_DEVICE" == no ]] || run_one media-codec-adaptive-test io.github.kisame76.minato.test.mediacodecadaptive
+[[ "$ON_DEVICE" == no ]] ||
+  run_one media-codec-video-encoder-test io.github.kisame76.minato.test.mediacodecvideoencoder
+[[ "$ON_DEVICE" == no ]] ||
+  run_one media-codec-input-surface-test io.github.kisame76.minato.test.mediacodecinputsurface
+[[ "$ON_DEVICE" == no ]] || run_one media-muxer-test io.github.kisame76.minato.test.mediamuxer
 [[ "$ON_DEVICE" == no ]] || ! wanted media-bench-test || run_media_bench
 run_device_features
 [[ "$ON_DEVICE" == no ]] || run_one media-window-test io.github.kisame76.minato.test.mediawindow
