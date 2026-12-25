@@ -804,6 +804,18 @@
       "digest": "79b2a182bf236b86d7295ac715515c2d6e90c284f25683d44890f3b088642bba"
     },
     {
+      "name": "frameworks_base_nfc",
+      "project": "platform/frameworks/base",
+      "commit": "4e43ad12e1b211f15152e9c5b16b0fe88e6b93f3",
+      "license": "Apache-2.0",
+      "files": [
+        "nfc/java/android/nfc/FormatException.java",
+        "nfc/java/android/nfc/NdefMessage.java",
+        "nfc/java/android/nfc/NdefRecord.java"
+      ],
+      "digest": "cc3b460a935baa5dd55757e43b4e6e8717eeb76c8471d4212d4ed9027e36c966"
+    },
+    {
       "name": "frameworks_base_soundpool",
       "project": "platform/frameworks/base",
       "commit": "4e43ad12e1b211f15152e9c5b16b0fe88e6b93f3",

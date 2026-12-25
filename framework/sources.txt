@@ -3361,6 +3361,12 @@ frameworks_base/core/java/android/hardware/SensorPrivacyManager.java
 frameworks_base/core/java/android/hardware/ISensorPrivacyListener.aidl
 frameworks_base/core/java/android/hardware/ISensorPrivacyManager.aidl
 
+# NFC's NDEF data: the messages and records an app builds for a tag or parses from bytes, which need no NFC adapter
+# (frameworks/base's nfc/java); their dumpDebug writes our NdefMessageProto and NdefRecordProto constants.
+frameworks_base_nfc/nfc/java/android/nfc/FormatException.java
+frameworks_base_nfc/nfc/java/android/nfc/NdefMessage.java
+frameworks_base_nfc/nfc/java/android/nfc/NdefRecord.java
+
 # The supertypes that framework classes stood on as stubs: such a class never loaded, the boot class loader's lookup of
 # it failed with ART's pre-allocated NoClassDefFoundError, and reflection on a class naming it threw that error again
 # (ncdfe-origin-test). TaskInfo, of ActivityManager's RecentTaskInfo and RunningTaskInfo, with the compat infos its

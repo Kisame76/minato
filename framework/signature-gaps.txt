@@ -87,7 +87,6 @@ android.telecom.CallEventCallback <- android.telecom.TelecomManager  # gap: a ha
 android.media.midi.MidiInputPort <- android.media.midi.MidiDevice  # gap: a hardware or call side type that no step takes: an app that reflects over the class's methods fails with a NoClassDefFoundError
 android.media.midi.MidiOutputPort <- android.media.midi.MidiDevice  # gap: a hardware or call side type that no step takes: an app that reflects over the class's methods fails with a NoClassDefFoundError
 android.media.projection.IMediaProjection <- android.media.projection.MediaProjection  # gap: a hardware or call side type that no step takes: an app that reflects over the class's methods fails with a NoClassDefFoundError
-android.nfc.NdefMessage <- android.nfc.NfcAdapter  # gap: a hardware or call side type that no step takes: an app that reflects over the class's methods fails with a NoClassDefFoundError
 android.nfc.NfcAntennaInfo <- android.nfc.NfcAdapter  # gap: a hardware or call side type that no step takes: an app that reflects over the class's methods fails with a NoClassDefFoundError
 android.nfc.NfcEvent <- android.nfc.NfcAdapter  # gap: a hardware or call side type that no step takes: an app that reflects over the class's methods fails with a NoClassDefFoundError
 android.nfc.Tag <- android.nfc.NfcAdapter  # gap: a hardware or call side type that no step takes: an app that reflects over the class's methods fails with a NoClassDefFoundError

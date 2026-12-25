@@ -684,6 +684,7 @@ run_app() {
       | services-f-test \
       | services-i-test \
       | net-io-test \
+      | nfc-ndef-test \
       | net-option-late-test \
       | lan-test \
       | location-manager-test-denied | location-manager-test-fine | location-manager-test-coarse \

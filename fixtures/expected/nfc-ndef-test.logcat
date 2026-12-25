@@ -1,0 +1,54 @@
+I/nfc-ndef-test: text record: tnf 1, type 54, id -, payload 02656e68656c6c6f, mime text/plain, uri null
+I/nfc-ndef-test: uri record: tnf 1, type 55, id -, payload 026578616d706c652e636f6d2f61, mime null, uri https://www.example.com/a
+I/nfc-ndef-test: mime record: tnf 2, type 746578742f706c61696e, id -, payload 010203, mime text/plain, uri null
+I/nfc-ndef-test: external record: tnf 4, type 6578616d706c652e636f6d3a74797065, id -, payload 04, mime null, uri vnd.android.nfc://ext/example.com:type
+I/nfc-ndef-test: application record: tnf 4, type 616e64726f69642e636f6d3a706b67, id -, payload 696f2e6578616d706c652e617070, mime null, uri vnd.android.nfc://ext/android.com:pkg
+I/nfc-ndef-test: empty record: tnf 0, type -, id -, payload -, mime null, uri null
+I/nfc-ndef-test: text record bytes: d101085402656e68656c6c6f
+I/nfc-ndef-test: message bytes: 9101085402656e68656c6c6f11010e55026578616d706c652e636f6d2f61120a03746578742f706c61696e0102031410016578616d706c652e636f6d3a7479706504540f0e616e64726f69642e636f6d3a706b67696f2e6578616d706c652e617070, length 98, byte array length 98
+I/nfc-ndef-test: message parsed back: 5 records, equal true, same hash true, same bytes true
+I/nfc-ndef-test: message string: NdefMessage [NdefRecord tnf=1 type=54 payload=02656E68656C6C6F]
+I/nfc-ndef-test: record from its bytes: equal true
+I/nfc-ndef-test: parcel round trip: equal true, contents 0
+I/nfc-ndef-test: smart poster: uri https://www.example.com/a
+I/nfc-ndef-test: chunked record: tnf 2, type 746578742f706c61696e, id -, payload 61626364, mime text/plain, uri null
+I/nfc-ndef-test: malformed empty: android.nfc.FormatException: expected more data
+I/nfc-ndef-test: malformed no MB flag: android.nfc.FormatException: expected MB flag
+I/nfc-ndef-test: malformed second MB flag: android.nfc.FormatException: unexpected MB flag
+I/nfc-ndef-test: malformed no ME flag: android.nfc.FormatException: expected more data
+I/nfc-ndef-test: malformed trailing data: android.nfc.FormatException: trailing data
+I/nfc-ndef-test: malformed short payload: android.nfc.FormatException: expected more data
+I/nfc-ndef-test: malformed huge payload: android.nfc.FormatException: payload above max limit: 2147483647 > 10485760
+I/nfc-ndef-test: malformed length with the top bit set: android.nfc.FormatException: payload above max limit: 4294967295 > 10485760
+I/nfc-ndef-test: malformed payload at the limit: android.nfc.FormatException: expected more data
+I/nfc-ndef-test: malformed payload one over the limit: android.nfc.FormatException: payload above max limit: 10485761 > 10485760
+I/nfc-ndef-test: malformed unchanged first: android.nfc.FormatException: unexpected TNF_UNCHANGED in first chunk or unchunked record
+I/nfc-ndef-test: malformed ME in chunk: android.nfc.FormatException: unexpected ME flag in non-trailing chunk
+I/nfc-ndef-test: malformed IL in later chunk: android.nfc.FormatException: unexpected IL flag in non-leading chunk
+I/nfc-ndef-test: malformed type in later chunk: android.nfc.FormatException: expected zero-length type in non-leading chunk
+I/nfc-ndef-test: malformed chunk without type: android.nfc.FormatException: expected non-zero type length in first chunk
+I/nfc-ndef-test: malformed later chunk not unchanged: android.nfc.FormatException: expected TNF_UNCHANGED in non-leading chunk
+I/nfc-ndef-test: malformed chunks cut before the last: android.nfc.FormatException: expected more data
+I/nfc-ndef-test: malformed empty with type: android.nfc.FormatException: unexpected data in TNF_EMPTY record
+I/nfc-ndef-test: malformed unknown with type: android.nfc.FormatException: unexpected type field in TNF_UNKNOWN or TNF_RESERVEd record
+I/nfc-ndef-test: malformed id length past end: android.nfc.FormatException: expected more data
+I/nfc-ndef-test: malformed null: java.lang.NullPointerException: data is null
+I/nfc-ndef-test: record from two records: android.nfc.FormatException: data too long
+I/nfc-ndef-test: message of no records: java.lang.IllegalArgumentException: must have at least one record
+I/nfc-ndef-test: record of tnf 8: java.lang.IllegalArgumentException: unexpected tnf value: 0x08
+I/nfc-ndef-test: text record of a 64-byte language: java.lang.IllegalArgumentException: language code is too long, must be <64 bytes.
+I/nfc-ndef-test: mime record without a slash: returned NdefRecord tnf=2 type=706C61696E
+I/nfc-ndef-test: mime record without a minor type: java.lang.IllegalArgumentException: mimeType must have minor type
+I/nfc-ndef-test: uri record of an empty uri: java.lang.IllegalArgumentException: uri is empty
+I/nfc-ndef-test: application record of an empty name: java.lang.IllegalArgumentException: packageName is empty
+I/nfc-ndef-test: uri record with prefix 0x24: returned null
+I/nfc-ndef-test: uri record with prefix 0x80: returned null
+I/nfc-ndef-test: smart poster of broken bytes: returned null
+I/nfc-ndef-test: parcel with a wrong array length: java.lang.RuntimeException: bad array lengths
+I/nfc-ndef-test: parcel with a negative length: java.lang.NegativeArraySizeException: -1
+I/nfc-ndef-test: parcel with an absent record: java.lang.NullPointerException: records cannot contain null
+I/nfc-ndef-test: parcel whose count differs from its array: java.lang.RuntimeException: bad array lengths
+I/nfc-ndef-test: parcel with a negative count: java.lang.NegativeArraySizeException: -1
+I/nfc-ndef-test: parcel with tnf 6: java.lang.IllegalArgumentException: unexpected TNF_UNCHANGED in first chunk or logical record
+I/nfc-ndef-test: parcel of no records: java.lang.IllegalArgumentException: must have at least one record
+I/nfc-ndef-test: done
