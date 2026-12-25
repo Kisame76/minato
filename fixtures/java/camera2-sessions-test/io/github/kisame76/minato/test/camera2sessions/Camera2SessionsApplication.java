@@ -44,6 +44,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -57,6 +59,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *   the mandatory stream combinations, whose recording size comes from them; what a new MediaRecorder refuses;
  * - SessionConfiguration's values; a regular session that is asked about first (isSessionConfigurationSupported) and
  *   carries session parameters, as camera libraries open theirs, configured, with a result and a frame;
+ * - a repeating burst in place of its repeating request: burst after burst whole, in the requests' order, a capture
+ *   asked meanwhile between two of them, and the stop after a whole one;
  * - of that session: offline processing, a high speed session, an extension session and an HLG10 output refused where
  *   the camera does not list them, and a regular session again after those refusals;
  * - the audio restriction read back;
@@ -344,6 +348,8 @@ public class Camera2SessionsApplication extends Application {
         add("regular session: a result " + completed.await(5, TimeUnit.SECONDS) + ", a frame "
                 + framed.await(5, TimeUnit.SECONDS));
 
+        burst(device, session, surface, handler);
+
         // Offline processing.
         boolean offline = session.supportsOfflineProcessing(surface);
         add("device offline processing " + offline);
@@ -403,6 +409,64 @@ public class Camera2SessionsApplication extends Application {
             device.setCameraAudioRestriction(2);
             return "set";
         }));
+    }
+
+    /** A repeating burst of three requests, told apart by their tags, and a capture while it runs. */
+    private void burst(CameraDevice device, CameraCaptureSession session, Surface surface, Handler handler)
+            throws Exception {
+        List<CaptureRequest> requests = new ArrayList<>();
+        for (String tag : new String[] {"a", "b", "c", "s"}) {
+            CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+            request.addTarget(surface);
+            request.setTag(tag);
+            requests.add(request.build());
+        }
+        CaptureRequest single = requests.remove(3);
+        StringBuffer tags = new StringBuffer();
+        List<Long> frames = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch twelve = new CountDownLatch(12);
+        CountDownLatch captured = new CountDownLatch(1);
+        CountDownLatch ended = new CountDownLatch(1);
+        AtomicInteger sequence = new AtomicInteger(-1);
+        AtomicLong lastFrame = new AtomicLong(-1);
+        CameraCaptureSession.CaptureCallback callback = new CameraCaptureSession.CaptureCallback() {
+            @Override
+            public void onCaptureCompleted(CameraCaptureSession from, CaptureRequest of, TotalCaptureResult total) {
+                tags.append(of.getTag());
+                frames.add(total.getFrameNumber());
+                twelve.countDown();
+                if (of.getTag().equals("s")) captured.countDown();
+            }
+
+            @Override
+            public void onCaptureSequenceCompleted(CameraCaptureSession from, int id, long frame) {
+                if (id != sequence.get()) return;
+                lastFrame.set(frame);
+                ended.countDown();
+            }
+        };
+        String thrown = thrown("repeating burst", () -> {
+            sequence.set(session.setRepeatingBurst(requests, callback, handler));
+            return "sequence " + sequence.get();
+        });
+        boolean came = twelve.await(5, TimeUnit.SECONDS);
+        add("a repeating burst of three: thrown " + thrown + ", 12 results within 5 s " + came);
+        if (!came) return;
+        session.capture(single, callback, handler);
+        add("a capture during the repeating burst: a result " + captured.await(5, TimeUnit.SECONDS));
+        session.stopRepeating();
+        add("the repeating burst's stop: its sequence completed " + ended.await(5, TimeUnit.SECONDS));
+        String all = tags.toString();
+        add("device repeating burst: " + all + ", frames " + frames + ", the last " + lastFrame);
+        boolean counted = true;
+        for (int n = 1; n < frames.size(); n++) {
+            counted &= frames.get(n) == frames.get(n - 1) + 1;
+        }
+        add("the repeating burst: in the requests' order, the last one whole too "
+                + all.replace("s", "").matches("(abc)+") + ", the capture between two of them "
+                + (all.indexOf('s') % 3 == 0) + ", one frame number after another " + counted
+                + ", the sequence's last frame its last result's "
+                + (frames.get(all.lastIndexOf('c')) == lastFrame.get()));
     }
 
     private CameraExtensionCharacteristics extensionsOf(CameraDevice device) throws CameraAccessException {

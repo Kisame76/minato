@@ -15,6 +15,10 @@
  *   go out in frame number order, so that CameraDeviceImpl's FrameNumberTracker sees every number once and in order.
  *   A repeating request that stops or is replaced ends at its last numbered frame; the host's frames of it after
  *   that are dropped.
+ * - A repeating burst goes to the host as single captures, a whole burst at a time and the next one while the last is
+ *   still being captured, so that every frame of the sensor has its request; as cameraservice's request queue takes it,
+ *   a burst that has begun is completed also when it is stopped or replaced, and a capture asked meanwhile comes after
+ *   the burst it falls into, before the next.
  * - Each frame gives onCaptureStarted, onResultReceived (the request's settings with the 3A states of ThreeA, the
  *   sensor's values and the frame's timestamp) and, for a target without a free buffer, ERROR_CAMERA_BUFFER.
  * - The device is idle (onDeviceIdle, waitUntilIdle) when no repeating request runs and every single capture's
@@ -77,6 +81,9 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     private static final int MAX_STREAMS = 4, MAX_PROCESSED = 3, MAX_STALLING = 1;
     private static final long IDLE_WAIT_MS = 5000;
     private static final int ENODEV = 19, EAGAIN = 11;
+    private static final int AF_TRIGGER = 1, AE_PRECAPTURE = 4;  // in a request's host controls
+    /** The captures of a repeating burst that wait for their frame before the next burst joins them. */
+    private static final int BURST_AHEAD = 2;
     /** The hidden android.jpeg.maxSize, a JPEG buffer's size, which no public key names. */
     private static final CameraCharacteristics.Key<Integer> JPEG_MAX_SIZE =
             new CameraCharacteristics.Key<>("android.jpeg.maxSize", int.class);
@@ -103,6 +110,9 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     private long mNextDelivery;  // the next frame number to deliver
     private final Map<Long, Pending> mByNumber = new HashMap<>();
     private Pending mRepeating;
+    private List<Pending> mBurst;  // the repeating burst's requests, in place of mRepeating
+    private int mBurstWaiting;  // its captures without a frame yet
+    /** The last frame of mRepeating or mBurst. */
     private long mRepeatingLast = ICameraDeviceUser.NO_IN_FLIGHT_REPEATING_FRAMES;
     private final ArrayDeque<Pending> mWaiting = new ArrayDeque<>();  // single captures the host has no room for yet
     private final TreeMap<Long, Ready> mReady = new TreeMap<>();
@@ -133,6 +143,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         CaptureRequest request;
         long number;
         boolean repeating;
+        List<Pending> burst;  // the repeating burst it is a capture of
         long frame = -1;  // a single capture's reserved frame number
         int targets;  // the host's stream bits
         int[] values;  // its host controls
@@ -563,12 +574,13 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
             af = afModes != null && afModes.length > 0 ? afModes[0] : ThreeA.AF_MODE_OFF;
         }
         v[0] = af;
-        v[1] = value(request, CaptureRequest.CONTROL_AF_TRIGGER, ThreeA.AF_TRIGGER_IDLE);
+        v[AF_TRIGGER] = value(request, CaptureRequest.CONTROL_AF_TRIGGER, ThreeA.AF_TRIGGER_IDLE);
         int ae = value(request, CaptureRequest.CONTROL_AE_MODE, ThreeA.AE_MODE_ON);
         v[2] = contains(c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES), ae) ? ae : ThreeA.AE_MODE_ON;
         Boolean aeLock = request.get(CaptureRequest.CONTROL_AE_LOCK);
         v[3] = Boolean.TRUE.equals(aeLock) ? 1 : 0;
-        v[4] = value(request, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, ThreeA.AE_PRECAPTURE_TRIGGER_IDLE);
+        v[AE_PRECAPTURE] = value(request, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,
+                ThreeA.AE_PRECAPTURE_TRIGGER_IDLE);
         int awb = value(request, CaptureRequest.CONTROL_AWB_MODE, ThreeA.AWB_MODE_AUTO);
         v[5] = contains(c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES), awb) ? awb : ThreeA.AWB_MODE_AUTO;
         Boolean awbLock = request.get(CaptureRequest.CONTROL_AWB_LOCK);
@@ -607,10 +619,10 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         region(request.get(CaptureRequest.CONTROL_AE_REGIONS), pending.zoomByCrop ? pending.zoom : 1f, v, 19);
         ThreeA.Controls controls = new ThreeA.Controls();
         controls.afMode = v[0];
-        controls.afTrigger = v[1];
+        controls.afTrigger = v[AF_TRIGGER];
         controls.aeMode = v[2];
         controls.aeLock = v[3] != 0;
-        controls.aePrecaptureTrigger = v[4];
+        controls.aePrecaptureTrigger = v[AE_PRECAPTURE];
         controls.awbMode = v[5];
         controls.awbLock = v[6] != 0;
         pending.controls = controls;
@@ -652,11 +664,6 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
             throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT,
                     "submitRequestList: Camera " + mCameraId + ": Empty request list");
         }
-        if (streaming && requests.length > 1) {
-            throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT,
-                    "submitRequestList: Camera " + mCameraId + ": a repeating burst is not supported (ADR-0073, a "
-                    + "named limit)");
-        }
         synchronized (mLock) {
             ensureOpen();
             List<Pending> pendings = new ArrayList<>();
@@ -666,14 +673,24 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
                 pending.requestId = requestId;
                 pending.subsequenceId = index;
                 pending.request = requests[index];
-                pending.repeating = streaming;
+                pending.repeating = streaming && requests.length == 1;
                 pending.targets = targets(requests[index]);
                 pending.values = controls(requests[index], pending);
                 pendings.add(pending);
             }
             mNextRequestId++;
             long last;
-            if (streaming) {
+            if (streaming && pendings.size() > 1) {
+                last = stopRepeatingLocked();
+                mBurst = pendings;
+                mBurstWaiting = 0;
+                int result = submitBurstLocked();
+                if (result != 0) {
+                    stopRepeatingLocked();
+                    deliverLocked();  // what repeated before has stopped
+                    throw refused(result);
+                }
+            } else if (streaming) {
                 last = stopRepeatingLocked();
                 Pending pending = pendings.get(0);
                 pending.number = mNextNumber++;
@@ -689,23 +706,62 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
             } else {
                 last = -1;
                 for (Pending pending : pendings) {
-                    pending.number = mNextNumber++;
-                    // A burst of any length is taken, as cameraservice's request queue has no limit: what the host has
-                    // no room for waits here, in its order.
-                    int result = mWaiting.isEmpty() ? requestLocked(pending) : -EAGAIN;
-                    if (result == -EAGAIN) {
-                        mWaiting.addLast(pending);
-                    } else if (result != 0) {
+                    int result = submitSingleLocked(pending);
+                    if (result != 0) {
                         throw refused(result);
                     }
-                    pending.frame = mNextFrame++;
                     last = pending.frame;
-                    mByNumber.put(pending.number, pending);
-                    mIdle = false;  // also when the host refuses a later one of the burst
                 }
             }
             return new SubmitInfo(requestId, last);
         }
+    }
+
+    /**
+     * A single capture to the host, or behind those that wait for room there: a burst of any length is taken, as
+     * cameraservice's request queue has no limit. It has its frame number then; not when the host refuses it.
+     */
+    private int submitSingleLocked(Pending pending) {
+        pending.number = mNextNumber++;
+        int result = mWaiting.isEmpty() ? requestLocked(pending) : -EAGAIN;
+        if (result == -EAGAIN) {
+            mWaiting.addLast(pending);
+        } else if (result != 0) {
+            return result;
+        }
+        pending.frame = mNextFrame++;
+        mByNumber.put(pending.number, pending);
+        mIdle = false;
+        return 0;
+    }
+
+    /** The repeating burst once more, each of its requests as a single capture; what the host answered. */
+    private int submitBurstLocked() {
+        for (Pending request : mBurst) {
+            Pending pending = new Pending();
+            pending.requestId = request.requestId;
+            pending.subsequenceId = request.subsequenceId;
+            pending.request = request.request;
+            pending.burst = mBurst;
+            pending.targets = request.targets;
+            pending.values = request.values;
+            pending.controls = request.controls;
+            pending.zoom = request.zoom;
+            pending.zoomByCrop = request.zoomByCrop;
+            int result = submitSingleLocked(pending);
+            if (result != 0) {
+                return result;
+            }
+            mBurstWaiting++;
+            mRepeatingLast = pending.frame;
+        }
+        // The host takes a trigger once, as a repeating request's.
+        for (Pending request : mBurst) {
+            request.values = request.values.clone();
+            request.values[AF_TRIGGER] = ThreeA.AF_TRIGGER_IDLE;
+            request.values[AE_PRECAPTURE] = ThreeA.AE_PRECAPTURE_TRIGGER_IDLE;
+        }
+        return 0;
     }
 
     private int requestLocked(Pending pending) {
@@ -751,14 +807,17 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
                 "submitRequestList: Camera " + mCameraId + ": the host refused the request (" + result + ")");
     }
 
-    /** The repeating request stopped at its last numbered frame, which it gives (or NO_IN_FLIGHT...). */
+    /**
+     * The repeating request stopped at its last numbered frame, or the repeating burst at the end of the one that is
+     * being captured: that frame's number (or NO_IN_FLIGHT...).
+     */
     private long stopRepeatingLocked() {
-        if (mRepeating == null) {
-            return ICameraDeviceUser.NO_IN_FLIGHT_REPEATING_FRAMES;
+        if (mRepeating != null) {
+            nativeStopRepeating(mHandle);
+            mByNumber.remove(mRepeating.number);
+            mRepeating = null;
         }
-        nativeStopRepeating(mHandle);
-        mByNumber.remove(mRepeating.number);
-        mRepeating = null;
+        mBurst = null;
         long last = mRepeatingLast;
         mRepeatingLast = ICameraDeviceUser.NO_IN_FLIGHT_REPEATING_FRAMES;
         return last;
@@ -768,7 +827,8 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     public long cancelRequest(int requestId) {
         synchronized (mLock) {
             ensureOpen();
-            if (mRepeating == null || mRepeating.requestId != requestId) {
+            Pending active = mBurst != null ? mBurst.get(0) : mRepeating;
+            if (active == null || active.requestId != requestId) {
                 throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT,
                         "cancelRequest: Camera " + mCameraId + ": Repeating request ID " + requestId
                         + " does not match the active one");
@@ -802,7 +862,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     public void waitUntilIdle() {
         synchronized (mLock) {
             ensureOpen();
-            if (mRepeating != null) {
+            if (mRepeating != null || mBurst != null) {
                 throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION,
                         "waitUntilIdle: Camera " + mCameraId + ": Camera cannot be idle while a repeating request is "
                         + "active");
@@ -852,6 +912,10 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
             } else {
                 ready.frame = pending.frame;
                 pending.admitted = true;
+                if (pending.burst != null && pending.burst == mBurst && --mBurstWaiting < BURST_AHEAD
+                        && submitBurstLocked() != 0) {
+                    mBurst = null;  // the host lost the camera, which onLost tells the app
+                }
             }
             ready.timestamp = timestamp;
             ready.exposure = exposure;
@@ -899,6 +963,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
             mWaiting.clear();
             mReady.clear();
             mRepeating = null;
+            mBurst = null;
             mLock.notifyAll();
         }
         callback(() -> mCallbacks.onDeviceError(ICameraDeviceCallbacks.ERROR_CAMERA_DISCONNECTED,
@@ -928,7 +993,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         for (Pending pending : mByNumber.values()) {
             singles |= !pending.repeating;
         }
-        if (!mIdle && mRepeating == null && !singles && mCurrent == null && mReady.isEmpty()) {
+        if (!mIdle && mRepeating == null && mBurst == null && !singles && mCurrent == null && mReady.isEmpty()) {
             mIdle = true;
             mLock.notifyAll();
             post(() -> {
@@ -1029,6 +1094,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
             mWaiting.clear();
             mReady.clear();
             mRepeating = null;
+            mBurst = null;
             mLock.notifyAll();
         }
         if (handle == 0) {

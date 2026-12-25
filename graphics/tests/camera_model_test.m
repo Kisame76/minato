@@ -2,8 +2,8 @@
    minato_graphics_set_camera_model gives the runtime, without the runtime: the two cameras' facts, one open each, a
    repeating capture at its rate with the frame numbers, tokens and times it gives, a single JPEG capture before the
    repeating one's next frame whose picture decodes to the bars and the block, the AF trigger's FOCUSING frames, the
-   waiting tokens' discard and flush, a burst of as many single captures as wait, none lost, and the close; and the
-   iPhone's photo at another size (camera_picture.m).
+   waiting tokens' discard and flush, a burst of as many single captures as wait, none lost, single captures one per
+   frame duration, and the close; and the iPhone's photo at another size (camera_picture.m).
    Usage: graphics-camera-model-test. Exits 1 after the cases when one failed. */
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -177,6 +177,26 @@ static void burst_whole(void) {
     table->close(table->context, handle);
 }
 
+/* Single captures come one per frame duration, as a sensor gives them, not all at once. */
+static void singles_at_the_frame_rate(void) {
+    uint64_t handle = 0;
+    EXPECT(table->open(table->context, 0, &handle) == 0);
+    const struct apkrt_camera_stream stream = {APKRT_CAMERA_FORMAT_YUV_420_888, 640, 480, 0};
+    EXPECT(table->configure(table->context, handle, &stream, 1) == 0);
+    const struct apkrt_camera_controls c = controls();  // 30 fps
+    for (uint64_t n = 1; n <= 3; n++) EXPECT(table->request(table->context, handle, &c, n, 1, 0) == 0);
+    int64_t last = 0;
+    for (uint64_t n = 1; n <= 3; n++) {
+        struct apkrt_camera_capture capture;
+        EXPECT(next_frame(handle, &capture) == 0 && capture.frame.number == n);
+        EXPECT(n == 1 || capture.frame.timestamp_ns - last >= 30000000);
+        last = capture.frame.timestamp_ns;
+        table->pop(table->context, handle);
+        table->discard(table->context, handle, capture.frame.tokens[0]);
+    }
+    table->close(table->context, handle);
+}
+
 /* A JPEG of width x height, blue in its top and bottom tenths and red between them, with EXIF orientation 6. */
 static NSData *banded(size_t width, size_t height) {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -245,6 +265,7 @@ int main(void) {
         facts_of_both();
         captures_in_order();
         burst_whole();
+        singles_at_the_frame_rate();
         photo_fitted();
         EXPECT(minato_graphics_set_camera_model() == 0);
     }

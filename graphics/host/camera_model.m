@@ -5,11 +5,11 @@
      orientation 270, 3088 x 2316, fixed focus, no flash), each with YUV and PRIVATE streams of 320 x 240, 640 x 480,
      1280 x 720 and 1920 x 1080 at 15 to 30 fps and a JPEG of its array's size and of those, zoom 1 to 8 (back) or 1
      to 4 (front);
-   - frames made when the guest asks for one: a request's capture is due at the request's frame rate (fps_max) after
-     the one before, a single capture at once and before the repeating one's; each is NV12 ('420v', IOSurface-backed)
-     color bars with a white block that moves 16 pixels a frame, so that a test can check their order and content,
-     and a JPEG of the same picture (ImageIO) for a JPEG stream, at the JPEG quality asked, its JPEG_ORIENTATION in
-     its EXIF orientation tag (90 as 6, 180 as 3, 270 as 8), as the emulator's camera marks it;
+   - frames made when the guest asks for one, one per frame duration as a sensor gives them: a capture is due at its
+     request's frame rate (fps_max) after the one before, a single one before the repeating one's; each is NV12
+     ('420v', IOSurface-backed) color bars with a white block that moves 16 pixels a frame, so that a test can check
+     their order and content, and a JPEG of the same picture (ImageIO) for a JPEG stream, at the JPEG quality asked,
+     its JPEG_ORIENTATION in its EXIF orientation tag (90 as 6, 180 as 3, 270 as 8), as the emulator's camera marks it;
    - its timestamp is the capture's time on CLOCK_UPTIME_RAW; the exposure 10 ms at ISO 100, the frame duration the
      rate's; after an AF trigger the FOCUSING bit for 3 frames, then FOCUSED; after an AE precapture trigger EXPOSING
      for 3 frames; a fixed-focus camera is always FOCUSED;
@@ -92,7 +92,7 @@ static const struct model models[2] = {
     NSMutableArray<MinatoModelFrame *> *captured;
     NSMutableDictionary<NSNumber *, NSValue *> *waiting;  // token to its retained CVPixelBufferRef
     uint64_t frames, next_token;
-    uint64_t due_ns;  // the repeating request's next capture, on CLOCK_UPTIME_RAW
+    uint64_t due_ns;  // the next capture, on CLOCK_UPTIME_RAW
     uint32_t focusing, exposing;
     VTPixelTransferSessionRef transfer;
     uint64_t cropped_window;
@@ -420,20 +420,18 @@ static BOOL capture(MinatoModelCamera *camera, const struct apkrt_camera_control
     return YES;
 }
 
-/* The captures due now: the single ones at once, the repeating one at its rate. */
+/* The capture due now, one per frame duration: the oldest single request's, else the repeating one's. */
 static void capture_due(MinatoModelCamera *camera) {
-    while (camera->singles.count > 0) {
-        if (!make_room(camera)) return;
-        struct single single;
-        [camera->singles[0] getValue:&single];
-        [camera->singles removeObjectAtIndex:0];
-        capture(camera, &single.controls, single.number, single.targets, YES);
-    }
-    if (!camera->repeating) return;
     const uint64_t now = uptime_ns();
-    if (now < camera->due_ns || !make_room(camera)) return;
-    const int32_t fps = camera->repeating_controls.fps_max > 0 ? camera->repeating_controls.fps_max : 30;
-    capture(camera, &camera->repeating_controls, camera->repeating_number, camera->repeating_targets, NO);
+    const BOOL single = camera->singles.count > 0;
+    if (now < camera->due_ns || (!single && !camera->repeating) || !make_room(camera)) return;
+    struct single asked = {camera->repeating_controls, camera->repeating_number, camera->repeating_targets};
+    if (single) {
+        [camera->singles[0] getValue:&asked];
+        [camera->singles removeObjectAtIndex:0];
+    }
+    const int32_t fps = asked.controls.fps_max > 0 ? asked.controls.fps_max : 30;
+    capture(camera, &asked.controls, asked.number, asked.targets, single);
     camera->due_ns = now + 1000000000ull / (uint64_t)fps;
 }
 

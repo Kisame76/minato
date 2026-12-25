@@ -13,6 +13,10 @@ I/camera2-sessions-test: SessionConfiguration: its values the given ones true
 I/camera2-sessions-test: regular session: supported true
 I/camera2-sessions-test: regular session: configured true
 I/camera2-sessions-test: regular session: a result true, a frame true
+I/camera2-sessions-test: a repeating burst of three: thrown no exception, 12 results within 5 s true
+I/camera2-sessions-test: a capture during the repeating burst: a result true
+I/camera2-sessions-test: the repeating burst's stop: its sequence completed true
+I/camera2-sessions-test: the repeating burst: in the requests' order, the last one whole too true, the capture between two of them true, one frame number after another true, the sequence's last frame its last result's true
 I/camera2-sessions-test: offline processing: switchToOffline refused where not supported, IllegalArgumentException true
 I/camera2-sessions-test: DngCreator without arguments: IllegalArgumentException
 I/camera2-sessions-test: DngCreator: made, its setters return it true
