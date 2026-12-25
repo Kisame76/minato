@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- sdk-extensions-test: android.os.ext.SdkExtensions, which libraries ask for the version of an SDK extension
-     (getExtensionVersion) and for all of them (getAllExtensionVersions). -->
+     (getExtensionVersion) and for all of them (getAllExtensionVersions), and Cronet's question whether the S
+     extension's version promises android.net.http.HttpEngine. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.kisame76.minato.test.sdkextensions" android:versionCode="1" android:versionName="1.0">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>

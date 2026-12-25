@@ -303,6 +303,8 @@ signatures. A crash names its cause when the app returns to the library.
 - No Google Play services. They are reported as absent, so push messages, Play Billing, Play Games, Google Sign-In,
   the Maps SDK and Play Integrity do not work, and an app built around one of them fails or degrades. The Privacy
   Sandbox (Ad Services) is absent as well, as on phones without Google's modules: its SDK extension version is 0.
+  Android's HttpEngine (`android.net.http`) is absent too, so the S extension version is 6, the last one without
+  it, and an app with Cronet uses the network stack Cronet brings along.
 - No bypassing of Play Integrity, license checks (LVL), anti-cheat or DRM. Apps that enforce them refuse to run,
   and protected video (Widevine) does not play.
 

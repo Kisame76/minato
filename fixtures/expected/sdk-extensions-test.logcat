@@ -12,5 +12,6 @@ I/sdk-extensions-test: getExtensionVersion 32 = 0
 I/sdk-extensions-test: getExtensionVersion 36 = 0
 I/sdk-extensions-test: getExtensionVersion 12345 = 0
 I/sdk-extensions-test: getAllExtensionVersions {30=13, 31=13, 33=13, 34=13, 35=13, 1000000=13}
+I/sdk-extensions-test: an S extension version of 7 or more comes with HttpEngine: true
 I/sdk-extensions-test: the map cannot be changed: java.lang.UnsupportedOperationException
 I/sdk-extensions-test: done
