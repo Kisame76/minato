@@ -128,7 +128,9 @@
 //   latest again, up to ten times, each repeat-previous-frame-after without another. The host reads the frame's buffer
 //   during the call, so its slot is free again after it. There are no input buffers then; signalEndOfInputStream ends
 //   the stream after the frames queued before it, on an empty buffer. The surface ends with the codec's stop or
-//   delete, a persistent one with its window. max-fps-to-encoder and capture-rate are not taken (named limits).
+//   delete, a persistent one with its window. A capture-rate more than twice the frame rate, or less than half of it,
+//   makes slow motion or a time lapse: the frames' times come out times the one over the other. max-fps-to-encoder is
+//   not taken (a named limit).
 // - After an error has reached the app, stop and flush answer AMEDIA_ERROR_INVALID_OPERATION (Android's error state)
 //   [verified: media-codec-opus-test]; the delete still ends the codec.
 // Bionic's C library and pthreads alone, as the rest of runtime/android: no C++ library.
@@ -627,6 +629,7 @@ struct SurfaceInput {
     SurfaceAction actions[kActions]; // in the order of their times
     int action_count;
     int64_t offset_us, previous_us;  // time-offset-us; the last frame's time, -1 for none
+    double time_scale;               // of slow motion and time lapse, 0 for none
     int64_t repeat_after_us;         // 0 for no repeats
     int64_t repeat_at_us;            // the clock's time of the next repeat, 0 for none
     int repeats_left;
@@ -1506,13 +1509,23 @@ void push_pictures(AMediaCodec *codec) {
     }
 }
 
-/// Gives a surface's frame to the host at `time_ns`, moved by the offset: true when it became a frame; -EAGAIN in
-/// `*answer` when the host has no room yet. One not later than the frame before it is dropped.
+/// The time that a frame of `time_us` gets, moved by the offset and scaled; false for one out of range.
+bool time_frame(const SurfaceInput &input, int64_t *time_us) {
+    if (__builtin_add_overflow(*time_us, input.offset_us, time_us)) return false;
+    if (input.time_scale <= 0) return true;
+    const double scaled = static_cast<double>(*time_us) * input.time_scale;
+    if (!(scaled > -9e18 && scaled < 9e18)) return false;
+    *time_us = static_cast<int64_t>(scaled < 0 ? scaled - 0.5 : scaled + 0.5);
+    return true;
+}
+
+/// Gives a surface's frame of `time_ns` to the host: true when it became a frame; -EAGAIN in `*answer` when the host
+/// has no room yet. One not later than the frame before it is dropped.
 bool submit_frame(AMediaCodec *codec, const minato_BufferQueue_frame &frame, int64_t time_ns, long *answer) {
     SurfaceInput &input = codec->input;
     int64_t time_us = time_ns / 1000;
     *answer = 0;
-    if (__builtin_add_overflow(time_us, input.offset_us, &time_us) || time_us <= input.previous_us) return false;
+    if (!time_frame(input, &time_us) || time_us <= input.previous_us) return false;
     uint64_t buffer = 0;
     if (AHardwareBuffer_getId(frame.buffer, &buffer) != 0) buffer = 0;
     apkrt_video_encoder call{};
@@ -1859,6 +1872,8 @@ void end_surface(AMediaCodec *codec) {
     sweep_surfaces();
 }
 
+bool get_number(AMediaFormat *format, const char *key, double *number);
+
 /// `surface` as the configured encoder's input, with the codec's lock held.
 void take_surface(AMediaCodec *codec, InputSurface *surface) {
     end_surface(codec);
@@ -1872,6 +1887,12 @@ void take_surface(AMediaCodec *codec, InputSurface *surface) {
     if (AMediaFormat_getInt64(codec->input_format, AMEDIAFORMAT_KEY_REPEAT_PREVIOUS_FRAME_AFTER, &repeat) &&
         repeat > 0 && repeat < INT64_MAX / 1000000) {
         input.repeat_after_us = repeat;
+    }
+    double capture = 0, rate = 0;
+    if (get_number(codec->input_format, AMEDIAFORMAT_KEY_CAPTURE_RATE, &capture) &&
+        get_number(codec->input_format, AMEDIAFORMAT_KEY_FRAME_RATE, &rate) && capture > 0 && rate > 0 &&
+        (rate > 2 * capture || capture > 2 * rate)) {
+        input.time_scale = capture / rate;
     }
     queue_functions()->size(surface->queue, codec->width, codec->height);
 }

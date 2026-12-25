@@ -1,18 +1,20 @@
-// The written part of MediaRecorder (audio recording to a file), which tools/managergen joins with the API's methods:
-// recording from the microphone to a file, AAC-LC in MPEG-4 or 3GPP, over the natives of
-// android_media_MediaRecorder.cpp (ours: libmediandk's AAC encoder and muxer, fed from an input stream of libaaudio,
-// which needs RECORD_AUDIO's runtime grant). The states, checks and exceptions are AOSP's at android-15.0.0_r1: the
-// Java class's (the output file, kept as a path, a File or a descriptor until prepare opens it), its JNI's (an
-// argument out of range is IllegalArgumentException; an invalid state is IllegalStateException without a message; any
-// other failure the call's own exception with "<call> failed."), the client's state machine (libmedia's
-// mediarecorder.cpp: idle, initialized, data source configured, prepared, recording, and the error state after a
-// failed call) and the service's permission check (setAudioSource without RECORD_AUDIO's grant fails; a remote submix
-// or the radio tuner needs a system permission). One call at a time, as under the service's lock: a release waits for a
-// stop on another thread. The limits (setMaxDuration, setMaxFileSize) end the recording's input
-// as MPEG4Writer's do and tell the OnInfoListener. Not written, so logged once: video, the OnErrorListener, routing,
-// metrics, the next output file, and every output format and encoder other than MPEG-4 or 3GPP with AAC, for which
-// prepare fails as Android's does for a combination it cannot record. The hidden members are those the taken AOSP
-// files call (AudioAttributes and AudioRecordingConfiguration name a source; EncoderProfiles names the annotations).
+// The written part of MediaRecorder, which tools/managergen joins with the API's methods: recording the microphone,
+// what the app draws into the recorder's surface, or both to a file, AAC-LC and H.264 in MPEG-4 or 3GPP, over the
+// natives of android_media_MediaRecorder.cpp (ours: libmediandk's encoders and muxer, fed from an input stream of
+// libaaudio, which needs RECORD_AUDIO's runtime grant, and from the video encoder's input surface). The states, checks
+// and exceptions are AOSP's at android-15.0.0_r1: the Java class's (the output file, kept as a path, a File or a
+// descriptor until prepare opens it), its JNI's (an argument out of range is IllegalArgumentException; an invalid state
+// is IllegalStateException without a message; any other failure the call's own exception with "<call> failed."), the
+// client's state machine (libmedia's mediarecorder.cpp: idle, initialized, data source configured, prepared, recording,
+// and the error state after a failed call) and the service's permission checks (setAudioSource without RECORD_AUDIO's
+// grant and a camera as the source without CAMERA's fail; a remote submix or the radio tuner needs a system
+// permission). One call at a time, as under the service's lock: a release waits for a stop on another thread. The
+// limits (setMaxDuration, setMaxFileSize) end the recording's input as MPEG4Writer's do and tell the OnInfoListener.
+// Not written, so logged once: setCamera and setProfile, the OnErrorListener, routing, metrics and the
+// next output file; the camera as a source fails at the start. Every output format and encoder other than MPEG-4 or
+// 3GPP with H.264 and AAC fails at prepare, as Android's does for a combination it cannot record. The hidden members
+// are those the taken AOSP files call (AudioAttributes and AudioRecordingConfiguration name a source; EncoderProfiles
+// names the annotations).
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Handler;
@@ -22,6 +24,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
+import android.view.Surface;
 
 import java.io.File;
 import java.io.FileDescriptor;
@@ -45,11 +48,22 @@ class MediaRecorder {
     private static final int AUDIO_SOURCE_FM_TUNER = AudioSource.RADIO_TUNER;
     private static final int OUTPUT_FORMAT_LIST_END = 12;
     private static final int AUDIO_ENCODER_LIST_END = 8;
+    private static final int VIDEO_SOURCE_LIST_END = VideoSource.SURFACE + 1;
+    private static final int VIDEO_ENCODER_LIST_END = VideoEncoder.AV1 + 1;
+    /** The output formats that no video goes into, from the first to before the last. */
+    private static final int OUTPUT_FORMAT_AUDIO_ONLY_START = OutputFormat.AMR_NB;
+    private static final int OUTPUT_FORMAT_AUDIO_ONLY_END = OutputFormat.AAC_ADTS + 1;
+
+    private static final int DEFAULT_FRAME_RATE = 30;
+    /** StagefrightRecorder's kMaxHighSpeedFps. */
+    private static final int MAX_FRAME_RATE = 1000;
 
     private final android.content.Context mContext;
     private int mState = STATE_IDLE;
     private boolean mAudioSourceSet;
     private boolean mAudioEncoderSet;
+    private boolean mVideoSourceSet;
+    private boolean mVideoEncoderSet;
     private boolean mOutputFileSet;
     private int mOutputFormat = OutputFormat.DEFAULT;
     private int mAudioEncoder = AudioEncoder.DEFAULT;
@@ -57,6 +71,21 @@ class MediaRecorder {
     private int mSampleRate = 8000;
     private int mChannels = 1;
     private int mBitRate;
+    private int mVideoSource = VideoSource.DEFAULT;
+    private int mVideoEncoder = VideoEncoder.DEFAULT;
+    /** StagefrightRecorder's defaults: 176x144 at 192 kbit/s; the frame rate is the lowest camcorder profile's. */
+    private int mVideoWidth = 176;
+    private int mVideoHeight = 144;
+    private int mVideoFrameRate = DEFAULT_FRAME_RATE;
+    private int mVideoBitRate = 192000;
+    private int mVideoProfile = -1;
+    private int mVideoLevel = -1;
+    private int mOrientation;
+    /** Frames a second of the pictures' times; 0 without setCaptureRate. */
+    private double mCaptureRate;
+    /** Latitude and longitude. */
+    private float[] mLocation;
+    private Surface mPersistentSurface;
     private int mMaxDurationMs;
     private long mMaxFileSize;
     private boolean mReleased;
@@ -115,12 +144,37 @@ class MediaRecorder {
         mAudioSourceSet = true;
     }
 
+    public synchronized void setVideoSource(int video_source) throws IllegalStateException {
+        if (video_source < VideoSource.DEFAULT || video_source >= VIDEO_SOURCE_LIST_END) {
+            throw new IllegalArgumentException("Invalid video source");
+        }
+        alive();
+        if (mVideoSourceSet) {
+            throw new IllegalStateException();
+        }
+        if (mState == STATE_IDLE) {
+            mState = STATE_INITIALIZED;  // the client's init()
+        }
+        if ((mState & STATE_INITIALIZED) == 0) {
+            throw new IllegalStateException();
+        }
+        if (video_source != VideoSource.SURFACE
+                && mContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            // The service answers PERMISSION_DENIED; the client keeps the error state.
+            mState = STATE_ERROR;
+            throw new RuntimeException("setVideoSource failed.");
+        }
+        mVideoSource = video_source;
+        mVideoSourceSet = true;
+    }
+
     public synchronized void setOutputFormat(int outputFormat) throws IllegalStateException {
         if (outputFormat < OutputFormat.DEFAULT || outputFormat >= OUTPUT_FORMAT_LIST_END) {
             throw new IllegalArgumentException("Invalid output format");
         }
         alive();
-        if ((mState & STATE_INITIALIZED) == 0) {
+        if ((mState & STATE_INITIALIZED) == 0 || (mVideoSourceSet && outputFormat >= OUTPUT_FORMAT_AUDIO_ONLY_START
+                && outputFormat < OUTPUT_FORMAT_AUDIO_ONLY_END)) {
             throw new IllegalStateException();
         }
         mOutputFormat = outputFormat;
@@ -137,6 +191,132 @@ class MediaRecorder {
         }
         mAudioEncoder = audioEncoder;
         mAudioEncoderSet = true;
+    }
+
+    public synchronized void setVideoEncoder(int video_encoder) throws IllegalStateException {
+        if (video_encoder < VideoEncoder.DEFAULT || video_encoder >= VIDEO_ENCODER_LIST_END) {
+            throw new IllegalArgumentException("Invalid video encoder");
+        }
+        alive();
+        if (mVideoEncoderSet) {
+            throw new IllegalStateException();
+        }
+        videoConfigured();
+        mVideoEncoder = video_encoder;
+        mVideoEncoderSet = true;
+    }
+
+    /** The client's check of the video calls: after setOutputFormat, before prepare, and with a video source. */
+    private void videoConfigured() {
+        if (!mVideoSourceSet || (mState & STATE_DATASOURCE_CONFIGURED) == 0) {
+            throw new IllegalStateException();
+        }
+    }
+
+    public synchronized void setVideoSize(int width, int height) throws IllegalStateException {
+        alive();
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("invalid video size");
+        }
+        videoConfigured();
+        mVideoWidth = width;
+        mVideoHeight = height;
+    }
+
+    public synchronized void setVideoFrameRate(int rate) throws IllegalStateException {
+        if (rate <= 0) {
+            throw new IllegalArgumentException("invalid frame rate");
+        }
+        alive();
+        videoConfigured();
+        if (rate > MAX_FRAME_RATE) {
+            mState = STATE_ERROR;
+            throw new RuntimeException("setVideoFrameRate failed.");
+        }
+        mVideoFrameRate = rate;
+    }
+
+    public synchronized void setVideoEncodingBitRate(int bitRate) {
+        if (bitRate <= 0) {
+            throw new IllegalArgumentException("Video encoding bit rate is not positive");
+        }
+        parameter();
+        mVideoBitRate = bitRate;
+    }
+
+    public synchronized void setVideoEncodingProfileLevel(int profile, int level) {
+        if (profile < 0) {
+            throw new IllegalArgumentException("Video encoding profile is not positive");
+        }
+        if (level < 0) {
+            throw new IllegalArgumentException("Video encoding level is not positive");
+        }
+        parameter();
+        mVideoProfile = profile;
+        mVideoLevel = level;
+    }
+
+    /** As AOSP's: each of the profile's values with its own call. */
+    public void setAudioProfile(EncoderProfiles.AudioProfile profile) {
+        setAudioEncodingBitRate(profile.getBitrate());
+        setAudioChannels(profile.getChannels());
+        setAudioSamplingRate(profile.getSampleRate());
+        setAudioEncoder(profile.getCodec());
+    }
+
+    public void setVideoProfile(EncoderProfiles.VideoProfile profile) {
+        setVideoFrameRate(profile.getFrameRate());
+        setVideoSize(profile.getWidth(), profile.getHeight());
+        setVideoEncodingBitRate(profile.getBitrate());
+        setVideoEncoder(profile.getCodec());
+        if (profile.getProfile() >= 0) {
+            setVideoEncodingProfileLevel(profile.getProfile(), 0);
+        }
+    }
+
+    /** Time lapse or slow motion: the pictures' times are of {@code fps}, and play at the video's frame rate. */
+    public synchronized void setCaptureRate(double fps) {
+        parameter();
+        if (!(fps >= 1.0 / 86400)) {
+            throw new RuntimeException("setParameter failed.");  // StagefrightRecorder: less than a frame a day
+        }
+        mCaptureRate = fps;
+    }
+
+    public synchronized void setOrientationHint(int degrees) {
+        if (degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) {
+            throw new IllegalArgumentException("Unsupported angle: " + degrees);
+        }
+        parameter();
+        mOrientation = degrees;
+    }
+
+    public synchronized void setLocation(float latitude, float longitude) {
+        final int latitudex10000 = (int) (latitude * 10000 + 0.5);
+        final int longitudex10000 = (int) (longitude * 10000 + 0.5);
+        if (latitudex10000 > 900000 || latitudex10000 < -900000) {
+            throw new IllegalArgumentException("Latitude: " + latitude + " out of range.");
+        }
+        if (longitudex10000 > 1800000 || longitudex10000 < -1800000) {
+            throw new IllegalArgumentException("Longitude: " + longitude + " out of range");
+        }
+        parameter();
+        mLocation = new float[] {latitude, longitude};
+    }
+
+    /** Where a camera would show its preview; as on Android, a surface source has no use for it. */
+    public void setPreviewDisplay(Surface sv) {
+    }
+
+    public synchronized void setInputSurface(Surface surface) {
+        if (!(surface instanceof MediaCodec.PersistentSurface)) {
+            throw new IllegalArgumentException("not a PersistentSurface");
+        }
+        alive();
+        if ((mState & (STATE_PREPARED | STATE_RECORDING)) != 0) {
+            throw new IllegalStateException();
+        }
+        mPersistentSurface = surface;
     }
 
     public synchronized void setAudioSamplingRate(int samplingRate) {
@@ -183,10 +363,14 @@ class MediaRecorder {
         mMaxFileSize = Math.max(0, max_filesize_bytes);
     }
 
-    /** The JNI's answer without a video source of SURFACE, as video is not recorded here. */
-    public synchronized android.view.Surface getSurface() {
+    /** From prepare to stop, a surface source's input surface, but for a persistent one, which the app has. */
+    public synchronized Surface getSurface() {
         alive();
-        throw new IllegalStateException("failed to get surface");
+        final Surface surface = mNative != 0 ? nativeGetSurface(mNative) : null;
+        if (surface == null) {
+            throw new IllegalStateException("failed to get surface");
+        }
+        return surface;
     }
 
     public void setOnInfoListener(OnInfoListener listener) {
@@ -237,19 +421,41 @@ class MediaRecorder {
             throw new IOException("No valid output file");
         }
         alive();
-        if ((mState & STATE_DATASOURCE_CONFIGURED) == 0 || (mAudioSourceSet && !mAudioEncoderSet)) {
+        if ((mState & STATE_DATASOURCE_CONFIGURED) == 0 || mAudioSourceSet != mAudioEncoderSet
+                || mVideoSourceSet != mVideoEncoderSet) {
             throw new IllegalStateException();
         }
-        // StagefrightRecorder takes DEFAULT as THREE_GPP.
+        // StagefrightRecorder takes DEFAULT as THREE_GPP, and H.264 for a default video encoder.
         final boolean container = mOutputFormat == OutputFormat.MPEG_4 || mOutputFormat == OutputFormat.THREE_GPP
                 || mOutputFormat == OutputFormat.DEFAULT;
-        if (!mAudioSourceSet || !container || mAudioEncoder != AudioEncoder.AAC) {
-            Log.w(TAG, "Minato records audio as AAC in MPEG-4 or 3GPP only: output format " + mOutputFormat
-                    + ", audio encoder " + mAudioEncoder + (mAudioSourceSet ? "" : ", no audio source"));
+        final boolean audio = !mAudioSourceSet || mAudioEncoder == AudioEncoder.AAC;
+        final boolean video = !mVideoSourceSet || mVideoEncoder == VideoEncoder.H264
+                || mVideoEncoder == VideoEncoder.DEFAULT;
+        if (!container || !audio || !video || (!mAudioSourceSet && !mVideoSourceSet)) {
+            Log.w(TAG, "Minato records H.264 and AAC in MPEG-4 or 3GPP only: output format " + mOutputFormat
+                    + ", video encoder " + mVideoEncoder + ", audio encoder " + mAudioEncoder
+                    + (mAudioSourceSet || mVideoSourceSet ? "" : ", no source"));
+            mState = STATE_ERROR;
+            throw new IOException("prepare failed.");
+        }
+        // With a surface source StagefrightRecorder makes the encoders here, for getSurface, else at the start.
+        if (mVideoSourceSet && mVideoSource == VideoSource.SURFACE && !makeRecording()) {
             mState = STATE_ERROR;
             throw new IOException("prepare failed.");
         }
         mState = STATE_PREPARED;
+    }
+
+    /** The native recording of the parameters; false for what an encoder refuses. */
+    private boolean makeRecording() {
+        final int[] video = !mVideoSourceSet ? null : new int[] {mVideoWidth, mVideoHeight, mVideoFrameRate,
+                mVideoBitRate, mVideoProfile, mVideoLevel, mOrientation};
+        // A time lapse has no sound.
+        final int[] audio = !mAudioSourceSet || (mVideoSourceSet && mCaptureRate > 0 && mCaptureRate < mVideoFrameRate)
+                ? null : new int[] {mSampleRate, mChannels, mBitRate};
+        mNative = nativePrepare(mOutput, mOutputFormat != OutputFormat.MPEG_4, mMaxDurationMs, mMaxFileSize, audio,
+                video, mCaptureRate, mPersistentSurface, mLocation);
+        return mNative != 0;
     }
 
     public synchronized void start() throws IllegalStateException {
@@ -257,10 +463,14 @@ class MediaRecorder {
         if ((mState & STATE_PREPARED) == 0) {
             throw new IllegalStateException();
         }
-        mNative = nativeStart(mOutput, mSampleRate, mChannels, mBitRate,
-                mOutputFormat != OutputFormat.MPEG_4, mMaxDurationMs, mMaxFileSize);
-        if (mNative == 0) {
+        final boolean camera = mVideoSourceSet && mVideoSource != VideoSource.SURFACE;
+        if (camera) {
+            Log.w(TAG, "Minato records video from getSurface or setInputSurface only, not from the camera");
+        }
+        final int status = camera || (mNative == 0 && !makeRecording()) ? -1 : nativeStart(mNative);
+        if (status != 0) {
             // No grant, a rate or channels the encoder refuses, or no encoder: Android's start failure.
+            mNative = 0;
             mState = STATE_ERROR;
             throw new RuntimeException("start failed.");
         }
@@ -281,10 +491,11 @@ class MediaRecorder {
             throw new RuntimeException("stop failed.");
         }
         cleanUp();
+        mPersistentSurface = null;
         mState = STATE_IDLE;
     }
 
-    /** What the microphone hears until resume is not in the file; a second pause changes nothing. */
+    /** What the microphone hears and the surface gets until resume is not in the file; a second one changes nothing. */
     public synchronized void pause() throws IllegalStateException {
         setPaused(true);
     }
@@ -330,6 +541,16 @@ class MediaRecorder {
         mSampleRate = 8000;
         mChannels = 1;
         mBitRate = 0;
+        mVideoWidth = 176;
+        mVideoHeight = 144;
+        mVideoFrameRate = DEFAULT_FRAME_RATE;
+        mVideoBitRate = 192000;
+        mVideoProfile = -1;
+        mVideoLevel = -1;
+        mOrientation = 0;
+        mCaptureRate = 0;
+        mLocation = null;
+        mPersistentSurface = null;
         mMaxDurationMs = 0;
         mMaxFileSize = 0;
         mState = STATE_IDLE;
@@ -348,6 +569,10 @@ class MediaRecorder {
     @Override
     protected void finalize() {
         release();
+    }
+
+    public static final int getAudioSourceMax() {
+        return AudioSource.VOICE_PERFORMANCE;
     }
 
     /** As the JNI's: a released recorder has no native side, so every call but release is an invalid state. */
@@ -412,6 +637,10 @@ class MediaRecorder {
     private void cleanUp() {
         mAudioSourceSet = false;
         mAudioEncoderSet = false;
+        mVideoSourceSet = false;
+        mVideoEncoderSet = false;
+        mVideoSource = VideoSource.DEFAULT;
+        mVideoEncoder = VideoEncoder.DEFAULT;
         mOutputFileSet = false;
         mOutputFormat = OutputFormat.DEFAULT;
         mAudioEncoder = AudioEncoder.DEFAULT;
@@ -425,9 +654,19 @@ class MediaRecorder {
         }
     }
 
-    /** Opens the encoder and the microphone and records to {@code fd}: a handle, or 0 when it cannot start. */
-    private native long nativeStart(FileDescriptor fd, int sampleRateInHz, int channelCount, int aacBitRate,
-            boolean threeGpp, int maxDurationMs, long maxFileSize);
+    /**
+     * Makes the encoders and the file at {@code fd}: a handle, or 0 for what they refuse. {@code audio} is null or the
+     * rate, the channels and the bit rate; {@code video} null or the width, the height, the frame rate, the bit rate,
+     * the profile, the level (each -1 for the encoder's) and the rotation.
+     */
+    private native long nativePrepare(FileDescriptor fd, boolean threeGpp, int maxDurationMs, long maxFileSize,
+            int[] audio, int[] video, double captureRate, Surface persistent, float[] location);
+
+    /** The video encoder's input surface; null for none or a persistent one. */
+    private native Surface nativeGetSurface(long handle);
+
+    /** Opens the microphone and records: 0, or a negative errno, with which the handle is gone. */
+    private native int nativeStart(long handle);
 
     /** Stops: the last units and the file's end written, the microphone stopped. 0, or a negative errno. */
     private native int nativeStop(long handle);

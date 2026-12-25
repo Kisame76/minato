@@ -878,6 +878,11 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       limit=120
       ;;
+    # media-recorder-video-test: what a Canvas draws recorded with MediaRecorder, with RECORD_AUDIO and without CAMERA.
+    media-recorder-video-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
+      limit=180
+      ;;
     # pad-test (ADR-0050 test 3): its activity asks for its two packs, each within 30 s, and ends with "done".
     pad-test)
       apk="build/$app/$app-local.apks" build=tools/build-pad-test.sh last=done activity_class=.PadActivity limit=90
@@ -1607,6 +1612,7 @@ run_app() {
     run cmd window user-rotation lock 0 >/dev/null
   fi
   if [[ "$app" == mic-test-granted || "$app" == audio-input-test-granted || "$app" == media-recorder-test-granted ||
+        "$app" == media-recorder-video-test ||
         "$app" == visualizer-test-granted || "$app" == audiofx-response-test ]]; then
     run pm grant "$package" android.permission.RECORD_AUDIO
   fi

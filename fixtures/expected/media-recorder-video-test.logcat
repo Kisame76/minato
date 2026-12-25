@@ -1,0 +1,48 @@
+I/media-recorder-video-test: record: a second of video: video/avc 320x240 rotation none, a key frame first true, times grow true, about 1000 ms true, about 30 frames true; a bar in its place true
+I/media-recorder-video-test: record: a second and a half of video and sound, turned by 90, with a place: video/avc 320x240 rotation 90, a key frame first true, times grow true, about 1500 ms true, about 45 frames true; audio/mp4a-latm 44100 Hz, a key frame first true, times grow true, about 1500 ms true; the place true
+I/media-recorder-video-test: record: 3GPP with the default encoder, after a reset: video/avc 320x240 rotation none, a key frame first true, times grow true, about 1000 ms true, about 30 frames true
+I/media-recorder-video-test: record: pictures of 10 a second played at 30, without the sound: 1 track, each about 500 ms: true
+I/media-recorder-video-test: record: pictures of 90 a second played at 30, with the sound: 2 tracks, each about 3000 ms: true true
+I/media-recorder-video-test: record: no picture: throws java.lang.RuntimeException: stop failed.
+I/media-recorder-video-test: pause: a second, a second's pause, a second: video/avc 320x240 rotation none, a key frame first true, times grow true, about 2000 ms true, about 60 frames true
+I/media-recorder-video-test: pause: a second, a second's pause, a second, with sound: video/avc 320x240 rotation none, a key frame first true, times grow true, about 2000 ms true, about 60 frames true; audio/mp4a-latm 44100 Hz, a key frame first true, times grow true, about 2000 ms true
+I/media-recorder-video-test: persistent: two recordings with one surface: video/avc 320x240 rotation none, a key frame first true, times grow true, about 1000 ms true, about 30 frames true; video/avc 320x240 rotation none, a key frame first true, times grow true, about 1000 ms true, about 30 frames true
+I/media-recorder-video-test: persistent: getSurface: throws java.lang.IllegalStateException: failed to get surface
+I/media-recorder-video-test: persistent: another surface: throws java.lang.IllegalArgumentException: not a PersistentSurface
+I/media-recorder-video-test: persistent: after prepare: throws java.lang.IllegalStateException
+I/media-recorder-video-test: surface: on a new recorder: throws java.lang.IllegalStateException: failed to get surface
+I/media-recorder-video-test: surface: before prepare: throws java.lang.IllegalStateException: failed to get surface
+I/media-recorder-video-test: surface: valid after prepare, and twice: true, true
+I/media-recorder-video-test: surface: after stop: throws java.lang.IllegalStateException: failed to get surface
+I/media-recorder-video-test: surface: of a recorder without a video source: throws java.lang.IllegalStateException: failed to get surface
+I/media-recorder-video-test: order: setVideoSource twice: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: setVideoSource after setOutputFormat: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: setVideoEncoder before setOutputFormat: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: setVideoEncoder twice: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: setVideoEncoder without a video source: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: setVideoSize before setOutputFormat: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: setVideoFrameRate before setOutputFormat: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: an audio format for a video source: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: prepare without a video encoder: throws java.lang.IllegalStateException
+I/media-recorder-video-test: order: setVideoEncodingBitRate, setOrientationHint and setCaptureRate on a new recorder: set
+I/media-recorder-video-test: order: setOrientationHint after prepare: throws java.lang.IllegalStateException
+I/media-recorder-video-test: argument: the largest audio source: 10
+I/media-recorder-video-test: argument: video source 99: throws java.lang.IllegalArgumentException: Invalid video source
+I/media-recorder-video-test: argument: a camera without its permission: throws java.lang.RuntimeException: setVideoSource failed.
+I/media-recorder-video-test: argument: video encoder 99: throws java.lang.IllegalArgumentException: Invalid video encoder
+I/media-recorder-video-test: argument: a size of 0x240: throws java.lang.IllegalArgumentException: invalid video size
+I/media-recorder-video-test: argument: a frame rate of 0: throws java.lang.IllegalArgumentException: invalid frame rate
+I/media-recorder-video-test: argument: a frame rate of 1001: throws java.lang.RuntimeException: setVideoFrameRate failed.
+I/media-recorder-video-test: argument: a bit rate of 0: throws java.lang.IllegalArgumentException: Video encoding bit rate is not positive
+I/media-recorder-video-test: argument: profile -1: throws java.lang.IllegalArgumentException: Video encoding profile is not positive
+I/media-recorder-video-test: argument: level -1: throws java.lang.IllegalArgumentException: Video encoding level is not positive
+I/media-recorder-video-test: argument: a capture rate of 0: throws java.lang.RuntimeException: setParameter failed.
+I/media-recorder-video-test: argument: an angle of 45: throws java.lang.IllegalArgumentException: Unsupported angle: 45
+I/media-recorder-video-test: argument: a latitude of 91: throws java.lang.IllegalArgumentException: Latitude: 91.0 out of range.
+I/media-recorder-video-test: argument: a longitude of -181: throws java.lang.IllegalArgumentException: Longitude: -181.0 out of range
+I/media-recorder-video-test: limit: none, a stop after half a second: all told true [268436456/-1011], video/avc 320x240 rotation none, a key frame first true, times grow true, about 500 ms true, about 15 frames true
+I/media-recorder-video-test: limit: none, with sound: all told true [268436456/-1011, 536871912/-1011], video/avc 320x240 rotation none, a key frame first true, times grow true, about 500 ms true, about 15 frames true; audio/mp4a-latm 44100 Hz, a key frame first true, times grow true, about 500 ms true
+I/media-recorder-video-test: limit: a duration of 1 s: all told true [268436456/0, 800/0], video/avc 320x240 rotation none, a key frame first true, times grow true, about 1000 ms true, about 30 frames true
+I/media-recorder-video-test: limit: a duration of 1 s, with sound: all told true [268436456/0, 536871912/0, 800/0, 800/0], video/avc 320x240 rotation none, a key frame first true, times grow true, about 1000 ms true, about 30 frames true; audio/mp4a-latm 44100 Hz, a key frame first true, times grow true, about 1000 ms true
+I/media-recorder-video-test: limit: a file of 60000 bytes: throws java.lang.RuntimeException: stop failed.
+I/media-recorder-video-test: done

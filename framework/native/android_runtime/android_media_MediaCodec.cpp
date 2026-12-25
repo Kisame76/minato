@@ -1108,6 +1108,9 @@ jclass global_class(JNIEnv *env, const char *name) {
 
 }  // namespace
 
+/// MediaRecorder's: a PersistentSurface's window with a reference for the caller; null for another or a released one.
+ANativeWindow *media_persistent_window(JNIEnv *env, jobject surface) { return persistent_window(env, surface, false); }
+
 // A format of the keys and values its Java side takes, for MediaMuxer's natives (android_media_MediaMuxer.cpp).
 AMediaFormat *media_format_of(JNIEnv *env, jobjectArray keys, jobjectArray values) {
     return format_of(env, keys, values);

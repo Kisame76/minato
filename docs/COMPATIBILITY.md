@@ -206,8 +206,9 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   and loops are not in. `MediaCodec` encodes AAC (AAC-LC, mono or stereo) and H.264 (from ByteBuffers, input images and
   an input surface); its other encoders are not in. Its H.264 and HEVC decoders follow a stream that changes its size
   (adaptive playback); VP8, VP9 and AV1 have no decoder.
-  `MediaRecorder` records the microphone to a file as AAC in MPEG-4 or 3GPP, with pause, level and limits; recording
-  video or another audio format is not in.
+  `MediaRecorder` records the microphone (AAC) and what an app draws into the recorder's surface (H.264) to MPEG-4 or
+  3GPP files, with pause, level, limits, slow motion and time lapse; the camera as its source and other formats are
+  not in.
   `MediaMuxer` (and the NDK's `AMediaMuxer`) writes H.264, HEVC and AAC tracks into MPEG-4 and 3GPP files; WebM, Ogg
   and HEIF files, other track types and appending to a file are not in.
 - Runtimes that need a JIT: the import names the engine and refuses an app whose engine library cannot run, and
@@ -256,7 +257,7 @@ In plain terms, as a user meets it:
   protection needs a second process.
 - The NDK's camera functions (`ACameraManager`): an app that uses them sees no camera.
 - Camera2's repeating bursts, deferred and shared surfaces, and the news that a camera came or went.
-- Recording video, or audio in a format other than AAC in MPEG-4 or 3GPP, with `MediaRecorder`.
+- Recording the camera's video, or a format other than H.264 and AAC in MPEG-4 or 3GPP, with `MediaRecorder`.
 - PDFs: `PdfRenderer` opens, measures and draws pages, but text search, selection, links and form fields in a PDF
   are not there yet; an app gets the answers of a page without text, links or a form.
 - The microphone, the camera and location are new and not yet checked on the iPhone.

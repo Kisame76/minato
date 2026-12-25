@@ -1,11 +1,12 @@
-// Ours: the natives of MediaRecorder's audio recording (framework/managers/android/media/MediaRecorder.java), which on
-// Android stand on libmediaplayerservice's StagefrightRecorder and the audio server. A recording reads the microphone
-// as AudioRecord's natives do, an AAudio input stream in float32 (runtime/android/aaudio.cpp, which reads the host's
-// microphone and needs RECORD_AUDIO's grant), and media_recorder_bridge.cpp moves it through libmediandk's AAC encoder
-// and muxer into the MPEG-4 or 3GPP file MediaRecorder.setOutputFile opened. nativeStart answers a handle or 0 when the
-// recording could not start (no grant, a rate or channels the encoder refuses, no encoder); nativeStop finishes the
-// file; nativeRelease ends a recording that was not stopped.
+// Ours: the natives of MediaRecorder (framework/managers/android/media/MediaRecorder.java), which on Android stand on
+// libmediaplayerservice's StagefrightRecorder and the audio server. A recording reads the microphone as AudioRecord's
+// natives do, an AAudio input stream in float32 (runtime/android/aaudio.cpp, which reads the host's microphone and
+// needs RECORD_AUDIO's grant); media_recorder_bridge.cpp moves it, and what the app draws into the recorder's surface,
+// through libmediandk's encoders and muxer into the MPEG-4 or 3GPP file MediaRecorder.setOutputFile opened.
+// nativePrepare answers a handle or 0 for what the encoders refuse; nativeStart 0 or a negative errno (no grant), the
+// recording gone; nativeStop finishes the file; nativeRelease ends a recording that was not stopped.
 #include <aaudio/AAudio.h>
+#include <android/native_window.h>
 #include <errno.h>
 #include <jni.h>
 #include <nativehelper/JNIHelp.h>
@@ -19,7 +20,14 @@
 #include "core_jni_helpers.h"
 #include "media_recorder_bridge.h"
 
+/// Its new Java Surface of a window, with a reference of its own (libandroid's ANativeWindow_toSurface).
+extern "C" jobject minato_ANativeWindow_toSurface(JNIEnv *env, ANativeWindow *window);
+
 namespace android {
+
+/// android_media_MediaCodec.cpp's: a PersistentSurface's window with a reference, or null.
+ANativeWindow *media_persistent_window(JNIEnv *env, jobject surface);
+
 namespace {
 
 constexpr int64_t kSlice = 20'000'000;  // ns: how long a read waits for the microphone before the thread looks again
@@ -105,25 +113,71 @@ void drop_microphone(void *context) {
     env->DeleteWeakGlobalRef(microphone->recorder);
 }
 
-jlong nativeStart(JNIEnv *env, jobject thiz, jobject file_descriptor, jint rate, jint channels, jint bitrate,
-                  jboolean threegpp, jint max_ms, jlong max_bytes) {
+/// `numbers` into `out`, which starts with what a null array leaves; false for another length.
+bool take_numbers(JNIEnv *env, jintArray numbers, jint *out, jsize count) {
+    if (numbers == nullptr) return true;
+    if (env->GetArrayLength(numbers) != count) return false;
+    env->GetIntArrayRegion(numbers, 0, count, out);
+    return !env->ExceptionCheck();
+}
+
+jlong nativePrepare(JNIEnv *env, jobject thiz, jobject file_descriptor, jboolean threegpp, jint max_ms, jlong max_bytes,
+                    jintArray audio_numbers, jintArray video_numbers, jdouble capture_rate, jobject persistent,
+                    jfloatArray location) {
     const int fd = jniGetFDFromFileDescriptor(env, file_descriptor);
-    if (fd < 0 || rate <= 0 || channels <= 0 || bitrate < 0 || max_ms < 0 || max_bytes < 0) return 0;
+    jint audio[3] = {}, video[7] = {};
+    if (fd < 0 || max_ms < 0 || max_bytes < 0 || !take_numbers(env, audio_numbers, audio, 3) ||
+        !take_numbers(env, video_numbers, video, 7)) {
+        return 0;
+    }
+    if (audio[0] < 0 || audio[1] < 0 || audio[2] < 0 || video[0] < 0 || video[1] < 0) return 0;
     auto microphone = std::make_unique<Microphone>();
     if (env->GetJavaVM(&microphone->vm) != JNI_OK) return 0;
     microphone->recorder = env->NewWeakGlobalRef(thiz);
     if (microphone->recorder == nullptr) return 0;
     media_recorder::Format format;
-    format.rate = static_cast<uint32_t>(rate);
-    format.channels = static_cast<uint32_t>(channels);
-    format.bitrate = static_cast<uint32_t>(bitrate);
+    format.audio.rate = static_cast<uint32_t>(audio[0]);
+    format.audio.channels = static_cast<uint32_t>(audio[1]);
+    format.audio.bitrate = static_cast<uint32_t>(audio[2]);
+    format.video.width = video[0];
+    format.video.height = video[1];
+    format.video.frame_rate = video[2];
+    format.video.bitrate = video[3];
+    format.video.profile = video[4];
+    format.video.level = video[5];
+    format.orientation = video[6];
+    format.video.capture_rate = capture_rate;
+    format.video.persistent = media_persistent_window(env, persistent);
     format.three_gpp = threegpp != JNI_FALSE;
     format.max_ms = static_cast<uint64_t>(max_ms);
     format.max_bytes = static_cast<uint64_t>(max_bytes);
+    if (location != nullptr && env->GetArrayLength(location) == 2) {
+        jfloat place[2] = {};
+        env->GetFloatArrayRegion(location, 0, 2, place);
+        format.has_location = true;
+        format.latitude = place[0];
+        format.longitude = place[1];
+    }
+    if (persistent != nullptr && format.video.persistent == nullptr) {  // a released one
+        env->DeleteWeakGlobalRef(microphone->recorder);
+        return 0;
+    }
     const media_recorder::Ports ports{open_microphone, read_microphone, close_microphone, tell_info, drop_microphone,
                                       microphone.release()};
-    return std::max<int64_t>(0, media_recorder::open(ports, fd, format));
+    const int64_t handle = media_recorder::prepare(ports, fd, format);
+    if (format.video.persistent != nullptr) ANativeWindow_release(format.video.persistent);
+    return std::max<int64_t>(0, handle);
 }
+
+jobject nativeGetSurface(JNIEnv *env, jobject, jlong handle) {
+    ANativeWindow *window = media_recorder::surface(handle);
+    if (window == nullptr) return nullptr;
+    jobject surface = minato_ANativeWindow_toSurface(env, window);
+    ANativeWindow_release(window);
+    return surface;
+}
+
+jint nativeStart(JNIEnv *, jobject, jlong handle) { return media_recorder::start(handle); }
 
 jint nativeStop(JNIEnv *, jobject, jlong handle) { return media_recorder::stop(handle); }
 
@@ -138,7 +192,10 @@ jint nativeMaxAmplitude(JNIEnv *, jobject, jlong handle) {
 }
 
 const JNINativeMethod kMethods[] = {
-    {"nativeStart", "(Ljava/io/FileDescriptor;IIIZIJ)J", reinterpret_cast<void *>(nativeStart)},
+    {"nativePrepare", "(Ljava/io/FileDescriptor;ZIJ[I[IDLandroid/view/Surface;[F)J",
+     reinterpret_cast<void *>(nativePrepare)},
+    {"nativeGetSurface", "(J)Landroid/view/Surface;", reinterpret_cast<void *>(nativeGetSurface)},
+    {"nativeStart", "(J)I", reinterpret_cast<void *>(nativeStart)},
     {"nativeStop", "(J)I", reinterpret_cast<void *>(nativeStop)},
     {"nativeRelease", "(J)V", reinterpret_cast<void *>(nativeRelease)},
     {"nativePause", "(JZ)I", reinterpret_cast<void *>(nativePause)},
