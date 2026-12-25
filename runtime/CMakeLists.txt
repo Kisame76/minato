@@ -9,7 +9,7 @@ set(apkrt_syscall_sources src/syscalls.cpp src/sys_files.cpp src/descriptors.cpp
   src/audio_effects.cpp
   src/proc.cpp src/sys_cpu.cpp src/properties.cpp src/sys_sockets.cpp src/log_packet.cpp src/sys_memfd.cpp
   src/hardware_buffers.cpp
-  src/netlink.cpp src/cameras.cpp
+  src/netlink.cpp src/cameras.cpp src/pdf_documents.cpp
   src/video_decoders.cpp src/media_players.cpp src/watches.cpp src/sensor_syscalls.cpp src/location_syscalls.cpp
   src/battery.cpp src/network.cpp src/audio_decode.cpp src/audio_codec.cpp src/audio_encode.cpp src/sys_inotify.cpp)
 add_library(apkrt STATIC src/apkrt.cpp src/guest_tls.c src/loader.cpp src/linker.cpp src/dl.cpp src/program.cpp
@@ -243,6 +243,11 @@ if(APK_HOST_BUILD)
   target_compile_definitions(media_players_test PRIVATE "APKRT_RUNTIME_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
   target_link_libraries(media_players_test PRIVATE apkrt apk_defaults apk_testing)
   add_test(NAME runtime.media_players COMMAND media_players_test)
+  add_executable(pdf_documents_test tests/pdf_documents_test.cpp)
+  target_include_directories(pdf_documents_test PRIVATE src)
+  target_compile_definitions(pdf_documents_test PRIVATE "APKRT_RUNTIME_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+  target_link_libraries(pdf_documents_test PRIVATE apkrt apk_defaults apk_testing)
+  add_test(NAME runtime.pdf_documents COMMAND pdf_documents_test)
 
   # ADR-0060 e2d: libmediandk's ISO BMFF parser on the host, with ASan, against Minato's own test files and hostile
   # ones; the sweep changes and cuts the test files within a time budget, so ctest stays fast.

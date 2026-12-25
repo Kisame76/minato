@@ -1,0 +1,42 @@
+I/pdf-test: shapes.pdf: 3 pages, scale for printing false
+I/pdf-test: shapes.pdf: linearization type 0, form type 0
+I/pdf-test: page 0: 200 x 100
+I/pdf-test: page 1: 200 x 100
+I/pdf-test: page 2: 300 x 300
+I/pdf-test: plain.pdf: 1 pages, scale for printing true
+I/pdf-test: no-box.pdf: page 0: 612 x 792
+I/pdf-test: xref-loop.pdf: 1 pages; page 0: 200 x 100
+I/pdf-test: pages-loop.pdf: 2 pages; page 0: 200 x 100; page 1: 0 x 0
+I/pdf-test: shared-pages.pdf: answered
+I/pdf-test: many-pages.pdf: 100000 pages; page 0: 200 x 100; page 99999: 200 x 100
+I/pdf-test: locked.pdf: java.lang.SecurityException: Password required to access document
+I/pdf-test: locked.pdf, wrong password: java.lang.SecurityException: Password required to access document
+I/pdf-test: locked.pdf, user password: 1 page, ok
+I/pdf-test: not-a-pdf.pdf: java.io.IOException: Unable to load the document!
+I/pdf-test: a pipe: java.lang.IllegalArgumentException: File descriptor not seekable
+I/pdf-test: null: java.lang.NullPointerException: File descriptor cannot be null!
+I/pdf-test: openPage(-1): java.lang.IllegalArgumentException: Invalid page index
+I/pdf-test: openPage(3): java.lang.IllegalArgumentException: Invalid page index
+I/pdf-test: a second page while one is open: page 1
+I/pdf-test: RGB_565: java.lang.IllegalArgumentException: Unsupported pixel format
+I/pdf-test: a clip outside the bitmap: java.lang.IllegalArgumentException: destClip not in bounds
+I/pdf-test: a perspective matrix: java.lang.IllegalArgumentException: Transform not affine
+I/pdf-test: both render modes: java.lang.IllegalArgumentException: Unsupported render mode
+I/pdf-test: render mode 0: java.lang.IllegalArgumentException: Unsupported render mode
+I/pdf-test: a page closed: closed
+I/pdf-test: a page closed twice: java.lang.IllegalStateException: Page already closed
+I/pdf-test: render on a closed page: rendered
+I/pdf-test: close with a page open: closed
+I/pdf-test: that page's index after close: 2
+I/pdf-test: that page closed after close: java.lang.IllegalStateException: Document already closed
+I/pdf-test: getPageCount after close: java.lang.IllegalStateException: Document already closed
+I/pdf-test: openPage after close: java.lang.IllegalStateException: Document already closed
+I/pdf-test: close twice: java.lang.IllegalStateException: Document already closed
+I/pdf-test: page 0, 200 x 100: red ok, blue ok, green ok, yellow ok; empty ok
+I/pdf-test: page 0, 400 x 200: red ok, blue ok, green ok, yellow ok
+I/pdf-test: page 0, clip [50,25][150,75]: red ok, blue ok, outside ok ok ok ok
+I/pdf-test: page 0, scale 0.5, translate 100: red ok, blue ok, left ok, below ok
+I/pdf-test: page 1, 200 x 100: top left magenta+transparent, top right transparent, bottom left transparent, bottom right transparent
+I/pdf-test: page 2, mode 1: black ok, annotation transparent
+I/pdf-test: page 2, mode 2: black ok, annotation transparent
+I/pdf-test: done

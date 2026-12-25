@@ -17,6 +17,7 @@
 #include "cameras.h"
 #include "video_decoders.h"
 #include "media_players.h"
+#include "pdf_documents.h"
 #include "sensor_syscalls.h"
 #include "location_syscalls.h"
 #include "audio_codec.h"
@@ -1103,6 +1104,8 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             return apkrt::video_decoders::call(x[0], x[1]);  // ADR-0060 e2b3
         case APKRT_NR_CAMERA:
             return apkrt::cameras::call(x[0], x[1]);  // ADR-0073
+        case APKRT_NR_PDF:
+            return apkrt::pdf_documents::call(x[0], x[1]);  // android.graphics.pdf
         case APKRT_NR_MEDIA_PLAYER:
             return apkrt::media_players::call(x[0], x[1]);  // ADR-0060 e2e1
         case APKRT_NR_AUDIO_DECODE:

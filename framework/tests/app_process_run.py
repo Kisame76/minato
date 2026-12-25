@@ -425,6 +425,10 @@ def start(art, bionic_lib, bionic_system, hwui_lib, icu_data, apk_convert, apk_r
     sqlite = os.path.join(os.path.dirname(app_process), "libsqlite.so")
     if os.path.exists(sqlite):
         convert(apk_convert, sqlite, os.path.join(system_lib64, "libsqlite.so.dylib"))
+    # PdfRenderer's natives, which framework-pdf loads by System.loadLibrary("pdfclient").
+    pdfclient = os.path.join(os.path.dirname(app_process), "libpdfclient.so")
+    if os.path.exists(pdfclient):
+        convert(apk_convert, pdfclient, os.path.join(system_lib64, "libpdfclient.so.dylib"))
     convert(apk_convert, app_process, os.path.join(work, "bin", "app_process64.dylib"))
 
     run = os.path.join(work, "run")

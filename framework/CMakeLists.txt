@@ -412,6 +412,19 @@ target_link_libraries(android_runtime PUBLIC utils PRIVATE androidfw art_libnati
                       camera_metadata
                       GLESv2 GLESv3 nativewindow input sqlite aaudio mediandk jnigraphics)
 
+# --- libpdfclient.so: android.graphics.pdf.PdfDocumentProxy's natives, which framework-pdf's PdfProcessor loads by
+# System.loadLibrary("pdfclient") (Android 15's MediaProvider module ships them over pdfium). Ours read and draw
+# through the runtime's pdf call (APKRT_NR_PDF: CoreGraphics on the host), so nothing of pdfium is built.
+add_library(pdfclient SHARED native/pdfclient/pdf_document_proxy.cpp native/pdfclient/linearized.cpp)
+target_include_directories(pdfclient PRIVATE native/pdfclient "${NATIVEHELPER}/include" "${NATIVEHELPER}/include_jni"
+                           ../runtime/include)
+# Only JNI_OnLoad is exported, as pdfClient's version script (jni.lds) has it.
+target_compile_options(pdfclient PRIVATE -Wall -Wextra -Werror -Wconversion -Wsign-conversion -fvisibility=hidden
+                       -fvisibility-inlines-hidden)
+set_target_properties(pdfclient PROPERTIES CXX_STANDARD 20)
+target_link_options(pdfclient PRIVATE -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
+target_link_libraries(pdfclient PRIVATE art_libnativehelper guest_log jnigraphics)
+
 # app_process registers libandroid_runtime's natives with register_framework_natives, so it links the library, as
 # Android's app_process does, and sets liblog's default tag as zygote's SetThreadName does.
 target_link_libraries(app_process PRIVATE android_runtime)

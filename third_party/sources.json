@@ -870,6 +870,18 @@
       "digest": "aa0671a20efec167a445ea2049956fccee3ebfa8e2272aef7bf3087d3008f894"
     },
     {
+      "name": "pdf_java",
+      "comment": "PdfRenderer and the API 35 pdf family; its natives are ours (framework/native/pdfclient)",
+      "project": "platform/packages/providers/MediaProvider",
+      "commit": "8a53c6d378a9c6ff61ef751d260a1281985b93fe",
+      "license": "Apache-2.0",
+      "directories": [
+        "pdf/framework/java",
+        "pdf/framework-v/java"
+      ],
+      "digest": "ebb737ef3958b37806a7e310a1d0b382426ca68acce9213e95949dde7d56f584"
+    },
+    {
       "name": "mime_map",
       "project": "platform/frameworks/base",
       "commit": "4e43ad12e1b211f15152e9c5b16b0fe88e6b93f3",

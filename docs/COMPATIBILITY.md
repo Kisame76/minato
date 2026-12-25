@@ -251,6 +251,8 @@ In plain terms, as a user meets it:
 - The NDK's camera functions (`ACameraManager`): an app that uses them sees no camera.
 - Camera2's repeating bursts, deferred and shared surfaces, and the news that a camera came or went.
 - Recording audio or video to a file: `MediaRecorder` takes its settings, and `prepare` fails with an `IOException`.
+- PDFs: `PdfRenderer` opens, measures and draws pages, but text search, selection, links and form fields in a PDF
+  are not there yet; an app gets the answers of a page without text, links or a form.
 - The microphone, the camera and location are new and not yet checked on the iPhone.
 - Jobs, alarms and notifications work only while the app runs: nothing runs while iOS has the app suspended.
 - A notification's tap while Minato is closed opens the app at the notification's screen with its content intent's

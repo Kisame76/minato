@@ -822,6 +822,50 @@ int apkrt_set_media_players(const struct apkrt_media_players *players);
 /// APKRT_MEDIA_PLAYER_MAX_DATA or at an offset below 0).
 int apkrt_media_player_post(uint64_t player, const struct apkrt_media_player_event *event);
 
+// MARK: - PDF documents (android.graphics.pdf)
+
+/// A page's size as the host reads it (guest_interface.h's struct apkrt_pdf): in points, rotation applied, and the
+/// rotation, 0, 90, 180 or 270.
+struct apkrt_pdf_page {
+    double width, height;
+    uint32_t rotation;
+};
+
+/// What the host draws a page into: the runtime's own memory, `height` rows of `stride` bytes, `width` pixels each,
+/// RGBA_8888 premultiplied, holding the guest's pixels, which the page is drawn over; `matrix` maps the page's points
+/// as shown (origin top left, y down) to these pixels, as guest_interface.h's, and is finite and invertible; `flags`
+/// APKRT_PDF_RENDER_PRINT.
+struct apkrt_pdf_target {
+    void *pixels;
+    uint32_t width, height, stride, flags;
+    double matrix[6];
+};
+
+/// For graphics/host: the guest's PDF documents (PdfRenderer). The runtime has checked what reaches them and keeps the
+/// IDs; the host sees a handle of its own, never 0. The runtime calls a document's functions one at a time, under a
+/// lock of that document alone, on the calling guest thread:
+/// - open: `fd` the runtime's duplicate of the guest's file, open until close has returned, which the host reads at
+///   offsets from 0 to `size` without moving its offset (a reader that may outlive close duplicates it); `password`
+///   NULL or `password_size` bytes without a NUL. 0 with the handle, the page count and the flags
+///   (APKRT_PDF_SCALE_FOR_PRINTING); -EACCES for a password missing or wrong; -EBADMSG for bytes that are not a PDF
+///   it can read; -EIO when the file could not be read to `size`; -EMFILE; -ENOMEM;
+/// - page: a page below the count: 0 with its size;
+/// - render: a page below the count into `target`: 0;
+/// - close: last, once no call on the document runs.
+/// An answer other than 0 outside -4095..-1 reaches the guest as -EIO. The context must live as long as the process.
+struct apkrt_pdf_documents {
+    int (*open)(void *context, int fd, int64_t size, const char *password, size_t password_size, uint64_t *handle,
+                uint32_t *pages, uint32_t *flags);
+    int (*page)(void *context, uint64_t handle, uint32_t page, struct apkrt_pdf_page *size);
+    int (*render)(void *context, uint64_t handle, uint32_t page, const struct apkrt_pdf_target *target);
+    void (*close)(void *context, uint64_t handle);
+    void *context;
+};
+
+/// For graphics/host: sets the PDF documents' functions, which the runtime copies, or takes them away with NULL.
+/// Returns 0, or -1 when a function is NULL.
+int apkrt_set_pdf_documents(const struct apkrt_pdf_documents *documents);
+
 // MARK: - The frame clock and touches (ADR-0036, decisions 1 to 3)
 //
 // For the app: the ticks of its display link and the motion events of its view go to the guest's vsync and

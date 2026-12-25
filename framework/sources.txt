@@ -3502,3 +3502,33 @@ frameworks_base/core/java/com/android/internal/util/function/TriPredicate.java
 frameworks_base/core/java/com/android/internal/util/function/UndecConsumer.java
 frameworks_base/core/java/com/android/internal/util/function/UndecFunction.java
 frameworks_base/core/java/com/android/internal/util/function/UndecPredicate.java
+
+# PdfRenderer and the pdf module's API 35 family (framework-pdf at the tag, framework-v's PdfRenderer), over
+# libpdfclient.so's natives (framework/native/pdfclient) and our Flags and PdfStatsLog (framework/java).
+pdf_java/pdf/framework-v/java/android/graphics/pdf/PdfRenderer.java
+pdf_java/pdf/framework/java/android/graphics/pdf/LoadParams.java
+pdf_java/pdf/framework/java/android/graphics/pdf/PdfDocumentProxy.java
+pdf_java/pdf/framework/java/android/graphics/pdf/PdfLinearizationTypes.java
+pdf_java/pdf/framework/java/android/graphics/pdf/PdfProcessor.java
+pdf_java/pdf/framework/java/android/graphics/pdf/PdfRendererPreV.java
+pdf_java/pdf/framework/java/android/graphics/pdf/RenderParams.java
+pdf_java/pdf/framework/java/android/graphics/pdf/content/PdfPageGotoLinkContent.java
+pdf_java/pdf/framework/java/android/graphics/pdf/content/PdfPageImageContent.java
+pdf_java/pdf/framework/java/android/graphics/pdf/content/PdfPageLinkContent.java
+pdf_java/pdf/framework/java/android/graphics/pdf/content/PdfPageTextContent.java
+pdf_java/pdf/framework/java/android/graphics/pdf/logging/PdfEventLogger.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/FormEditRecord.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/FormWidgetInfo.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/ListItem.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/PageMatchBounds.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/jni/LinkRects.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/jni/ListOfList.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/jni/LoadPdfResult.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/jni/MatchRects.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/jni/PageSelection.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/jni/PdfStatus.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/jni/SelectionBoundary.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/selection/PageSelection.java
+pdf_java/pdf/framework/java/android/graphics/pdf/models/selection/SelectionBoundary.java
+pdf_java/pdf/framework/java/android/graphics/pdf/utils/Preconditions.java
+pdf_java/pdf/framework/java/android/graphics/pdf/utils/StrictModeUtils.java

@@ -54,6 +54,7 @@
 # the subscription and telephony answers are those of a device without a SIM like Minato.
 # webview-camera-test (the Unity test APK probe's batch C) is one too, on apk-runner-35-bare, a device without cameras like
 # Minato; its lines of webview-camera-test-device, which the AVD's WebView answers, are only shown.
+# pdf-test (android.graphics.pdf's PdfRenderer) is one too, its PDFs from tools/make-pdf-fixtures.py in its assets.
 # packs-test and its twin packs-test-own (ADR-0050 test 2) are ones too, without pack slices, as Android gives
 # local_testing_dir only from a manifest. pad-test (ADR-0050 test 3), built with Google's Play libraries by
 # tools/build-pad-test.sh, is a Java app with its own activity: bundletool's install-apks puts its local-testing set on
@@ -667,6 +668,7 @@ run_app() {
       | jobs-test | hardware-buffer-test | telephony-test | audiotrack-test | sdl-audiotrack-test | jni-fields-test \
       | soundpool-test | soundpool-codec-test \
       | storage-test | storage-space-test | storage-access-test | location-test | gapscan-test | webview-camera-test | keystore-test \
+      | pdf-test \
       | sms-test | accounts-test \
       | pendingintent-test | alarm-test | view-fields-test | mime-test | cxx-binding-test | media-fields-test | media-format-test \
       | main-looper-test | reflect-test | sdk-types-test | ui-types-test | surface-texture-test | html-test | intent-query-test \

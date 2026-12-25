@@ -85,6 +85,11 @@ c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -o "$OUT/audio
 c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -o "$OUT/visualizer_state_test" \
   framework/tests/native/visualizer_state_test.cpp
 "$OUT/visualizer_state_test"
+# libpdfclient's linearization rule (PdfRenderer's getDocumentLinearizationType), over untrusted bytes.
+c++ -std=c++20 -Wall -Wextra -Werror -Wconversion -Wsign-conversion -fsanitize=address,undefined \
+  -I framework/native/pdfclient -o "$OUT/pdf_linearized_test" framework/tests/native/pdf_linearized_test.cpp \
+  framework/native/pdfclient/linearized.cpp
+"$OUT/pdf_linearized_test"
 python3 tools/managergen/managergen.py --api framework/tests/managergen/sample-current.txt \
   --hand framework/tests/managergen/hand --out "$OUT/gen" \
   --class com.android.minato.sample.SampleManager --class com.android.minato.sample.SampleDevice \

@@ -1989,6 +1989,65 @@ enum apkrt_camera_key {
 /// audio_read's.
 #define APKRT_NR_CAMERA 4137
 
+// MARK: - PDF documents (android.graphics.pdf)
+//
+// PdfRenderer and its API 35 family read and draw PDFs through one call (apkrt_set_pdf_documents in apkrt.h:
+// CoreGraphics' PDF reader on the iPhone and the Mac), in place of the pdfium that Android's framework-pdf links. The
+// runtime keeps the open documents by IDs of its own and hands the host its own duplicate of the guest's descriptor,
+// which the host reads at offsets (pread) and so never moves the guest's file offset. The host draws only into the
+// runtime's memory, never the guest's: the runtime copies the bitmap's pixels in and out around each draw.
+
+/// What pdf does, its x0; x1 the address of a struct apkrt_pdf.
+enum apkrt_pdf_op {
+    APKRT_PDF_OPEN = 1,  // fd and the password (data, size; size 0: none) in; id, pages and flags out
+    APKRT_PDF_PAGE,      // id and page in; the page's size in points as shown (rotation applied) and rotation out
+    APKRT_PDF_RENDER,    // id, page, the bitmap (data, width, height, stride), the clip, the matrix and flags in
+    APKRT_PDF_CLOSE,     // id: the document goes, after the call still running on it
+};
+
+/// OPEN's flags out: the document's viewer preferences do not say /PrintScaling /None
+/// (PdfRenderer.shouldScaleForPrinting).
+#define APKRT_PDF_SCALE_FOR_PRINTING 1u
+/// RENDER's flags in: the page drawn for printing (PdfRenderer.Page.RENDER_MODE_FOR_PRINT), else for the screen.
+#define APKRT_PDF_RENDER_PRINT 1u
+
+/// The documents open at once in a process, the password's bytes, and the most of the bitmap's bytes the host
+/// draws in one go: a larger clip is drawn in bands of rows, so that the runtime's own memory stays bounded whatever
+/// the bitmap.
+#define APKRT_PDF_MAX_DOCUMENTS 256u
+#define APKRT_PDF_MAX_PASSWORD 1024u
+#define APKRT_PDF_BAND_BYTES (UINT64_C(32) << 20)
+
+/// One call's arguments and answers (144 bytes). An operation leaves the fields it does not name alone.
+struct apkrt_pdf {
+    uint64_t id;                        // the runtime's, never 0 and never reused
+    int32_t fd;                         // OPEN's descriptor: a file, read from offset 0 to its size at OPEN
+    uint32_t page;                      // PAGE's and RENDER's page, from 0
+    uint64_t data, size;                // OPEN's password (no NUL); RENDER's pixels and their bytes
+    uint32_t pages, flags;              // OPEN's page count and APKRT_PDF_SCALE_FOR_PRINTING; RENDER's
+                                        // APKRT_PDF_RENDER_PRINT
+    uint32_t width, height;             // RENDER's bitmap in pixels, RGBA_8888 premultiplied (Bitmap.Config.ARGB_8888)
+    uint32_t stride, reserved;          // RENDER's bytes per row; 0
+    int32_t left, top, right, bottom;   // RENDER's clip in the bitmap's pixels, within it and not empty
+    double matrix[6];                   // RENDER's affine map from the page's points as shown (origin top left, y
+                                        // down) to the bitmap's pixels: Matrix's MSCALE_X, MSKEW_X, MTRANS_X,
+                                        // MSKEW_Y, MSCALE_Y, MTRANS_Y; finite and invertible
+    double page_width, page_height;     // PAGE's, in points (1/72 inch)
+    uint32_t rotation, reserved2;       // PAGE's /Rotate, 0, 90, 180 or 270 (clockwise); 0
+};
+
+/// pdf (android.graphics.pdf, PdfRenderer): x0 an enum apkrt_pdf_op, x1 the address of a struct apkrt_pdf. Returns 0;
+/// -ENOSYS without the host's documents; -EFAULT for a struct, password or pixels the guest cannot read or write (a
+/// RENDER may have drawn rows before the ones it could not write); -EINVAL for an unknown op, a reserved field not 0, a
+/// password above APKRT_PDF_MAX_PASSWORD or with a NUL, a page not below the count, a bitmap of 0 pixels, a stride
+/// below width * 4, data or size that do not hold height rows of the stride, a clip outside the bitmap or empty, a
+/// clip row above APKRT_PDF_BAND_BYTES, a matrix that is not finite or not invertible, or unknown flags; -EBADF for an
+/// ID that is not there, or no more, and for an fd the guest does not have; -ESPIPE for an fd that is not a file;
+/// -EBUSY for an OPEN past APKRT_PDF_MAX_DOCUMENTS; -EACCES for an OPEN whose password is missing or wrong;
+/// -EBADMSG for an OPEN of bytes that are not a PDF the host can read; -EIO for an OPEN whose file could not be read
+/// to its size; -ENOMEM without memory. Else the host's answer.
+#define APKRT_NR_PDF 4143
+
 /// What a front lib needs of an ANativeWindow (ADR-0028, decision 7); graphics/host turns the ID into the
 /// window's layer.
 struct minato_window_info {

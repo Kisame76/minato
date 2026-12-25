@@ -84,6 +84,7 @@ fi
 for needed in "$FRAMEWORK_NATIVE/app_process64:tools/build-framework-native.sh" \
               "$FRAMEWORK_NATIVE/libandroid_runtime.so:tools/build-framework-native.sh" \
               "$FRAMEWORK_NATIVE/libsqlite.so:tools/build-framework-native.sh" \
+              "$FRAMEWORK_NATIVE/libpdfclient.so:tools/build-framework-native.sh" \
               "$FRAMEWORK_JAR:tools/build-framework.sh" "$FRAMEWORK_RES/resources.arsc:tools/build-framework-res.sh" \
               "$HWUI/libhwui.so:tools/build-hwui.sh" "$PLATFORM_XML:tools/fetch-sources.py --set framework"; do
   if [[ ! -f "${needed%%:*}" ]]; then
@@ -132,6 +133,8 @@ contain "$FRAMEWORK_NATIVE/app_process64" "$OUT/bin"
 contain "$ART/bin/dex2oat" "$OUT/bin"
 contain "$FRAMEWORK_NATIVE/libandroid_runtime.so" "$OUT/lib64"
 contain "$FRAMEWORK_NATIVE/libsqlite.so" "$OUT/lib64"
+# PdfRenderer's natives (framework-pdf's System.loadLibrary("pdfclient")).
+contain "$FRAMEWORK_NATIVE/libpdfclient.so" "$OUT/lib64"
 for library in "$HWUI"/*.so; do
   contain "$library" "$OUT/lib64"
 done

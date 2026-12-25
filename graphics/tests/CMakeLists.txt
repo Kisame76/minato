@@ -381,6 +381,17 @@ if(TARGET minato_graphics_host)
   set_source_files_properties(camera_model_test.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   add_test(NAME graphics.camera_model COMMAND graphics-camera-model-test)
   set_tests_properties(graphics.camera_model PROPERTIES TIMEOUT 60)
+  # graphics/host's PDF documents (pdf_document.m) on CoreGraphics' reader, with pdf-test's PDFs
+  # (tools/make-pdf-fixtures.py) and hostile ones of its own.
+  add_executable(graphics-pdf-document-test pdf_document_test.m)
+  target_include_directories(graphics-pdf-document-test PRIVATE ../host)
+  target_compile_definitions(graphics-pdf-document-test PRIVATE
+    "MINATO_PDF_FIXTURES=\"${PROJECT_SOURCE_DIR}/fixtures/apps/pdf-test/assets\"")
+  target_link_libraries(graphics-pdf-document-test PRIVATE minato_graphics_host apkrt apk_defaults
+    "-framework Foundation" "-framework CoreGraphics")
+  set_source_files_properties(pdf_document_test.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  add_test(NAME graphics.pdf_document COMMAND graphics-pdf-document-test)
+  set_tests_properties(graphics.pdf_document PROPERTIES TIMEOUT 60)
   # ADR-0073 decision 10: the iPhone cameras' rules (camera_rules.c): their facts, formats, 3A states and controls.
   add_executable(graphics-camera-rules-test camera_rules_test.c)
   target_include_directories(graphics-camera-rules-test PRIVATE ../host)

@@ -1,0 +1,82 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 5 0 R >>
+endobj
+5 0 obj
+<<  /Length 106 >>
+stream
+1 0 0 rg 0 0 100 50 re f
+0 0 1 rg 100 50 100 50 re f
+0 1 0 rg 20 60 40 30 re f
+1 1 0 rg 140 10 40 20 re f
+
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] /Contents 7 0 R /Rotate 90 >>
+endobj
+7 0 obj
+<<  /Length 24 >>
+stream
+1 0 1 rg 0 0 30 20 re f
+
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 9 0 R /Resources << /Font << /F1 3 0 R >> >> /Annots [11 0 R 12 0 R 13 0 R] >>
+endobj
+9 0 obj
+<<  /Length 68 >>
+stream
+BT /F1 24 Tf 20 250 Td (Minato PDF) Tj ET
+0 0 0 rg 20 20 60 60 re f
+
+endstream
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 80 80] /Length 24 >>
+stream
+1 0 1 rg 0 0 80 80 re f
+
+endstream
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Square /Rect [200 20 280 100] /F 4 /AP << /N 10 0 R >> >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /Link /Rect [20 240 160 280] /Border [0 0 0] /A << /S /URI /URI <68747470733a2f2f6578616d706c652e6f72672f6d696e61746f> >> >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Link /Rect [20 20 80 80] /Border [0 0 0] /Dest [4 0 R /XYZ 0 100 0] >>
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000015 00000 n 
+0000000109 00000 n 
+0000000178 00000 n 
+0000000248 00000 n 
+0000000335 00000 n 
+0000000493 00000 n 
+0000000591 00000 n 
+0000000666 00000 n 
+0000000823 00000 n 
+0000000942 00000 n 
+0000001065 00000 n 
+0000001165 00000 n 
+0000001331 00000 n 
+trailer
+<< /Size 14 /Root 1 0 R /ID [<6d696e61746f2d7064662d7465737431> <6d696e61746f2d7064662d7465737431>] >>
+startxref
+1444
+%%EOF
