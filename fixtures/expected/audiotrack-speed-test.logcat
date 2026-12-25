@@ -1,0 +1,46 @@
+I/audiotrack-speed-test: a new track: speed 1.0, pitch 1.0, fallback 2, rate 48000
+I/audiotrack-speed-test: null: java.lang.IllegalArgumentException: params is null
+I/audiotrack-speed-test: nothing set: set, speed 1.0, pitch 1.0, fallback 2
+I/audiotrack-speed-test: speed alone: set, speed 1.5, pitch 1.0, fallback 2
+I/audiotrack-speed-test: pitch alone: set, speed 1.5, pitch 1.25, fallback 2
+I/audiotrack-speed-test: defaults: set, speed 1.0, pitch 1.0, fallback 0
+I/audiotrack-speed-test: the sample rate stays: 48000, playback rate 48000
+I/audiotrack-speed-test: a static track without data: rate -3, params set, 48000
+I/audiotrack-speed-test: speeds: -1.0 refused 0.0 refused 0.05 refused 0.1 set 6.0 set 6.1 refused 20.0 refused NaN refused, then speed 6.0, pitch 1.0, fallback 2
+I/audiotrack-speed-test: speed 0: java.lang.IllegalArgumentException: arguments out of range
+I/audiotrack-speed-test: speeds with fallback 0: 0.0 refused 0.005 refused 0.01 set 20.0 set 20.1 refused
+I/audiotrack-speed-test: speeds with fallback 1: 0.0 refused 0.005 refused 0.01 set 20.0 set 20.1 refused
+I/audiotrack-speed-test: speeds with fallback 2: 0.0 refused 0.005 refused 0.01 refused 20.0 refused 20.1 refused
+I/audiotrack-speed-test: pitches: 0.0 refused 0.1 refused 0.2 set 4.0 set 9.0 set 11.0 refused
+I/audiotrack-speed-test: pitch and speed alike: 1.0E-5 refused 0.01 set 100.0 set 256.0 set 257.0 refused
+I/audiotrack-speed-test: streaming, 1 times the least buffer: 0.5 set 1.5 refused 2.0 refused 3.0 refused
+I/audiotrack-speed-test: its pitch 2 with speed 1 and 2: java.lang.IllegalArgumentException: arguments out of range, java.lang.IllegalArgumentException: arguments out of range
+I/audiotrack-speed-test: streaming, 2 times the least buffer: 0.5 set 1.5 set 2.0 set 3.0 refused
+I/audiotrack-speed-test: its pitch 2 with speed 1 and 2: set, set
+I/audiotrack-speed-test: streaming, 3 times the least buffer: 0.5 set 1.5 set 2.0 set 3.0 set
+I/audiotrack-speed-test: its pitch 2 with speed 1 and 2: set, set
+I/audiotrack-speed-test: playback rates: 0 -2 (48000) -1 -2 (48000) 1 0 (1) 24000 0 (24000) 96000 0 (96000) 11000000 0 (11000000) 2147483647 -2 (11000000)
+I/audiotrack-speed-test: the sample rate stays: 48000, format 48000
+I/audiotrack-speed-test: a stream's playback rate: 0, 96000
+I/audiotrack-speed-test: a clip's pace: 1.0
+I/audiotrack-speed-test: speed 2.0, pitch 1.0: set, pace 2.0
+I/audiotrack-speed-test: speed 0.5, pitch 1.0: set, pace 0.5
+I/audiotrack-speed-test: speed 1.0, pitch 2.0: set, pace 1.0
+I/audiotrack-speed-test: speed 1.0, pitch 0.5: set, pace 1.0
+I/audiotrack-speed-test: speed 1.5, pitch 1.5: set, pace 1.5
+I/audiotrack-speed-test: playback rate 24000: 0, pace 0.5
+I/audiotrack-speed-test: playback rate 96000: 0, pace 2.0
+I/audiotrack-speed-test: and speed 0.5: set, pace 1.0
+I/audiotrack-speed-test: a second at speed 4: set
+I/audiotrack-speed-test: at its end: head 48000, in time true
+I/audiotrack-speed-test: again: head 48000, speed 4.0, pitch 1.0, fallback 2
+I/audiotrack-speed-test: a stream's pace: 1.0
+I/audiotrack-speed-test: at speed 2.0: set, pace 2.0
+I/audiotrack-speed-test: at speed 0.5: set, pace 0.5
+I/audiotrack-speed-test: at speed 1.0: set, pace 1.0
+I/audiotrack-speed-test: paused at speed 2: still true, speed 2.0, pitch 1.0, fallback 2
+I/audiotrack-speed-test: flushed: head 0, speed 2.0, pitch 1.0, fallback 2
+I/audiotrack-speed-test: a stream's end at speed 2: head 20000
+I/audiotrack-speed-test: stopped: head 0, speed 2.0, pitch 1.0, fallback 2
+I/audiotrack-speed-test: released: java.lang.IllegalStateException: AudioTrack not initialized; java.lang.IllegalStateException: AudioTrack not initialized; -3; java.lang.IllegalStateException: Unable to retrieve AudioTrack pointer for getSampleRate(); null: java.lang.IllegalArgumentException: params is null
+I/audiotrack-speed-test: done

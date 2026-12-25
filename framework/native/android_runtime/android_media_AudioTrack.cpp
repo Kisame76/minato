@@ -7,7 +7,9 @@
 // write that waits, which returns what it wrote; a stop plays out what is left, and the position reads 0 while stopped
 // or flushed; a flush drops the frames of a paused or stopped track; a start after a stop or a flush counts from 0. A
 // static track plays its buffer once from the start, and its write copies to the buffer's start. A release wakes a
-// waiting write and waits for it to leave. Not here: loops and markers, rate changes, timestamps, routing.
+// waiting write and waits for it to leave. Another speed, pitch or playback rate goes through audio_stretch.h, before
+// the stream as in Android's mixer: the position counts the frames taken from the buffer, and the last ones play out.
+// Not here: loops and markers, timestamps, routing.
 #include <aaudio/AAudio.h>
 #include <dlfcn.h>
 #include <jni.h>
@@ -17,9 +19,11 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <vector>
 
+#include "audio_stretch.h"
 #include "core_jni_helpers.h"
 
 namespace android {
@@ -47,6 +51,7 @@ struct Track {
     std::mutex lock;
     std::condition_variable changed;  // room, a wake-up or a writer's leave
     AAudioStream *stream = nullptr;
+    int rate = 0;  // the stream's
     int channels = 0;
     int encoding = 0;
     size_t frame_bytes = 0;
@@ -65,6 +70,7 @@ struct Track {
     int underruns = 0;
     bool starved = false;
     float left = 1.0f, right = 1.0f;
+    std::unique_ptr<AudioStretch> stretch;  // from the first other speed, pitch or playback rate on
 };
 
 float sample(const uint8_t *at, int encoding) {
@@ -94,14 +100,47 @@ float sample(const uint8_t *at, int encoding) {
     }
 }
 
-// Converts `count` frames of the buffer from frame `first` on (wrapping) into `out`, with the track's gains.
+// Converts `count` frames of the buffer from frame `first` on (wrapping) into `out`.
 void convert(const Track &track, uint64_t first, size_t count, float *out) {
     const int width = bytes_per_sample(track.encoding);
     for (size_t frame = 0; frame < count; ++frame) {
         const uint8_t *at = track.buffer.data() + ((first + frame) % track.frames) * track.frame_bytes;
         for (int channel = 0; channel < track.channels; ++channel) {
-            const float gain = channel == 1 ? track.right : track.left;
-            *out++ = sample(at + channel * width, track.encoding) * gain;
+            *out++ = sample(at + channel * width, track.encoding);
+        }
+    }
+}
+
+// Takes up to `count` frames from the buffer into `out`.
+size_t take(Track &track, size_t count, float *out) {
+    const uint64_t available = track.is_static ? track.frames - track.read : track.written - track.read;
+    count = static_cast<size_t>(std::min<uint64_t>(available, count));
+    convert(track, track.read, count, out);
+    track.read += count;
+    track.position += static_cast<uint32_t>(count);
+    return count;
+}
+
+// As take, at the track's speed, pitch and playback rate; `out` gets the stream's frames, fewer when the buffer is
+// empty. A static track's last frames and those left at a stop play out of the stretcher too.
+size_t take_stretched(Track &track, size_t asked, float *out) {
+    AudioStretch &stretch = *track.stretch;
+    bool ended = false;
+    for (size_t given = 0;;) {
+        given += stretch.take(out + given * track.channels, asked - given);
+        if (given == asked || ended) {
+            if (stretch.drained()) stretch.reset(), track.draining = false;
+            return given;
+        }
+        const uint64_t available = track.is_static ? track.frames - track.read : track.written - track.read;
+        const size_t count = static_cast<size_t>(std::min<uint64_t>(available, stretch.wanted()));
+        if (count > 0) {
+            take(track, count, stretch.add(count));
+        } else if (track.is_static || track.draining) {
+            stretch.end();
+            ended = true;
+        } else {
+            return given;
         }
     }
 }
@@ -129,19 +168,21 @@ aaudio_data_callback_result_t pull(AAudioStream *stream, void *user, void *audio
     {
         std::lock_guard<std::mutex> hold(track.lock);
         if (track.state == State::active || track.draining) {
-            const uint64_t available = track.is_static ? track.frames - track.read : track.written - track.read;
-            given = static_cast<size_t>(std::min<uint64_t>(available, asked));
-            convert(track, track.read, given, out);
-            track.read += given;
-            track.position += static_cast<uint32_t>(given);
+            const uint64_t before = track.read;
+            given = track.stretch != nullptr ? take_stretched(track, asked, out) : take(track, asked, out);
+            for (size_t frame = 0; frame < given; ++frame) {
+                for (int channel = 0; channel < track.channels; ++channel) {
+                    out[frame * track.channels + channel] *= channel == 1 ? track.right : track.left;
+                }
+            }
             if (given < asked && !track.is_static && track.state == State::active) {
                 if (!track.starved) ++track.underruns;
                 track.starved = true;
             } else {
                 track.starved = false;
             }
-            if (track.draining && track.written == track.read) track.draining = false;
-            if (given > 0) track.changed.notify_all();
+            if (track.draining && track.stretch == nullptr && track.written == track.read) track.draining = false;
+            if (track.read != before) track.changed.notify_all();
         }
     }
     std::fill(out + given * track.channels, out + asked * track.channels, 0.0f);
@@ -160,6 +201,7 @@ jlong create(JNIEnv *, jclass, jint sample_rate, jint channels, jint encoding, j
     const int width = bytes_per_sample(encoding);
     if (width == 0 || channels < 1 || frames < 1) return 0;
     auto *track = new Track;
+    track->rate = sample_rate;
     track->channels = channels;
     track->encoding = encoding;
     track->frame_bytes = static_cast<size_t>(channels) * width;
@@ -212,6 +254,7 @@ void start(JNIEnv *, jclass, jlong handle) {
             if (track->is_static && track->state == State::flushed) track->read = 0;
         }
         track->state = State::active;
+        track->draining = false;  // what a stop left plays on, and more follows it
         track->starved = false;
         run = !track->running;
         track->running = true;
@@ -225,11 +268,13 @@ void stop(JNIEnv *, jclass, jlong handle) {
     if (track->state != State::active && track->state != State::paused) return;
     if (track->is_static) {
         track->read = 0;
+        if (track->stretch != nullptr) track->stretch->reset();
     } else if (track->state == State::paused) {
         // A paused track's frames do not play.
         track->read = track->written;
+        if (track->stretch != nullptr) track->stretch->reset();
     } else {
-        track->draining = track->written != track->read;
+        track->draining = track->written != track->read || track->stretch != nullptr;
     }
     track->state = State::stopped;
     ++track->wakes;
@@ -256,6 +301,7 @@ void flush(JNIEnv *, jclass, jlong handle) {
     std::lock_guard<std::mutex> hold(track->lock);
     if (track->is_static || track->state == State::active) return;
     track->read = track->written;
+    if (track->stretch != nullptr) track->stretch->reset();
     track->draining = false;
     track->position = 0;
     track->state = State::flushed;
@@ -266,6 +312,7 @@ jint reload_static(JNIEnv *, jclass, jlong handle) {
     Track *track = track_of(handle);
     std::lock_guard<std::mutex> hold(track->lock);
     if (track->state == State::active) return kInvalidOperation;
+    if (track->stretch != nullptr) track->stretch->reset();
     track->read = 0;
     track->position = 0;
     return kSuccess;
@@ -360,6 +407,17 @@ void set_volume(JNIEnv *, jclass, jlong handle, jfloat left, jfloat right) {
     track->right = right;
 }
 
+/// `speed`: the buffer's frames for each stretched one; `rate`: the stretched ones a second.
+void set_playback(JNIEnv *, jclass, jlong handle, jfloat speed, jint rate) {
+    Track *track = track_of(handle);
+    // Made before the lock, which the stream's thread waits for; Java's lock lets one caller in at a time.
+    std::unique_ptr<AudioStretch> made;
+    if (track->stretch == nullptr) made = std::make_unique<AudioStretch>(track->channels, track->rate);
+    std::lock_guard<std::mutex> hold(track->lock);
+    if (made != nullptr) track->stretch = std::move(made);
+    track->stretch->set(speed, static_cast<double>(static_cast<uint32_t>(rate)) / track->rate);
+}
+
 const JNINativeMethod kMethods[] = {
     {"nativeCreate", "(IIIIZZI)J", reinterpret_cast<void *>(create)},
     {"nativeRelease", "(J)V", reinterpret_cast<void *>(release)},
@@ -376,6 +434,7 @@ const JNINativeMethod kMethods[] = {
     {"nativeUnderruns", "(J)I", reinterpret_cast<void *>(underruns)},
     {"nativeBufferFrames", "(J)I", reinterpret_cast<void *>(buffer_frames)},
     {"nativeSetVolume", "(JFF)V", reinterpret_cast<void *>(set_volume)},
+    {"nativeSetPlayback", "(JFI)V", reinterpret_cast<void *>(set_playback)},
 };
 
 const JNINativeMethod kSystemMethods[] = {

@@ -90,6 +90,9 @@ c++ -std=c++20 -Wall -Wextra -Werror -Wconversion -Wsign-conversion -fsanitize=a
   -I framework/native/pdfclient -o "$OUT/pdf_linearized_test" framework/tests/native/pdf_linearized_test.cpp \
   framework/native/pdfclient/linearized.cpp
 "$OUT/pdf_linearized_test"
+c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -o "$OUT/audio_stretch_test" \
+  -Iframework/native/android_runtime framework/tests/native/audio_stretch_test.cpp
+"$OUT/audio_stretch_test"
 python3 tools/managergen/managergen.py --api framework/tests/managergen/sample-current.txt \
   --hand framework/tests/managergen/hand --out "$OUT/gen" \
   --class com.android.minato.sample.SampleManager --class com.android.minato.sample.SampleDevice \

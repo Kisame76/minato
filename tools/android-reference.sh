@@ -666,6 +666,7 @@ run_app() {
       | contexts-test | traffic-test | widgets-test | breadth-test | priorities-test | json-test | hardware-bitmap-test \
       | graphics-classes-test \
       | jobs-test | hardware-buffer-test | telephony-test | audiotrack-test | sdl-audiotrack-test | jni-fields-test \
+      | audiotrack-speed-test \
       | soundpool-test | soundpool-codec-test \
       | storage-test | storage-space-test | storage-access-test | location-test | gapscan-test | webview-camera-test | keystore-test \
       | pdf-test \

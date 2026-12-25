@@ -18,12 +18,13 @@
 // tools/managergen joins with the API's methods. The checks, states and messages are those of AOSP's AudioTrack.java
 // at android-15.0.0_r1, without PlayerBase and the audio server: the natives (android_media_AudioTrack.cpp, ours) keep
 // the track's buffer and play it on a libaaudio stream. Not written, so logged once: routing, codec and stream event
-// callbacks, position notifications, loop points, playback rate and params, offload, timestamps, aux effects.
+// callbacks, position notifications, loop points, offload, timestamps, aux effects.
 import android.annotation.NonNull;
 import android.util.Log;
 
 import java.nio.ByteBuffer;
 import java.nio.NioUtils;
+import java.util.function.Supplier;
 
 class AudioTrack {
     private static final String TAG = "android.media.AudioTrack";
@@ -37,6 +38,12 @@ class AudioTrack {
     private int mState = STATE_UNINITIALIZED;
     private int mPlayState = PLAYSTATE_STOPPED;
     private int mSampleRate;
+    /** Under mPlayStateLock: what setPlaybackRate and setPlaybackParams set last. */
+    private int mPlaybackRate;
+    private float mPlaybackSpeed = 1.0f;
+    private float mPlaybackPitch = 1.0f;
+    private int mFallbackMode = PlaybackParams.AUDIO_FALLBACK_MODE_FAIL;
+    private int mStretchMode = PlaybackParams.AUDIO_STRETCH_MODE_DEFAULT;
     private int mChannelCount = 1;
     private int mChannelMask = AudioFormat.CHANNEL_OUT_MONO;
     private int mChannelIndexMask;
@@ -110,9 +117,10 @@ class AudioTrack {
         if (mSampleRate == 0) {
             mSampleRate = OUTPUT_SAMPLE_RATE;
         }
+        mPlaybackRate = mSampleRate;
         int frames = mNativeBufferSizeInFrames;
         if (mDataLoadMode == MODE_STREAM) {
-            frames = Math.max(frames, minFrameCount(mSampleRate));
+            frames = Math.max(frames, (int) minFrameCount(mSampleRate, 1.0f));
         }
         // The session comes first: the native stream plays through that session's audio effects. A new one comes
         // from the process's one counter (AudioSystem.newAudioSessionId), as AudioTrack::set takes one from the audio
@@ -130,15 +138,15 @@ class AudioTrack {
     }
 
     /**
-     * The fewest frames of a streaming track at a rate: AOSP's calculateMinFrameCount over the output's rate, mixer
-     * period and latency (OUTPUT_SAMPLE_RATE, MIXER_FRAMES and MIXER_LATENCY_MS), as AudioTrack::getMinFrameCount asks
-     * the audio server for them.
+     * The fewest frames of a streaming track at a rate and speed: AOSP's calculateMinFrameCount over the output's rate,
+     * mixer period and latency (OUTPUT_SAMPLE_RATE, MIXER_FRAMES and MIXER_LATENCY_MS), as
+     * AudioTrack::getMinFrameCount asks the audio server for them.
      */
-    private static int minFrameCount(int sampleRate) {
+    private static long minFrameCount(long sampleRate, float speed) {
         int buffers = Math.max(2, MIXER_LATENCY_MS / ((1000 * MIXER_FRAMES) / OUTPUT_SAMPLE_RATE));
         long needed = sampleRate == OUTPUT_SAMPLE_RATE ? MIXER_FRAMES
-                : (long) MIXER_FRAMES * sampleRate / OUTPUT_SAMPLE_RATE + 1 + 1;
-        return (int) (buffers * needed);
+                : MIXER_FRAMES * sampleRate / OUTPUT_SAMPLE_RATE + 1 + 1;
+        return buffers * (long) (needed * (double) speed + 1 + 1);
     }
 
     /** The output mixer's period in frames and its latency, which a minimum buffer covers. */
@@ -317,7 +325,108 @@ class AudioTrack {
     }
 
     public int getPlaybackRate() {
-        return mSampleRate;
+        synchronized (mPlayStateLock) {
+            if (mNative == 0) {
+                throw new IllegalStateException("Unable to retrieve AudioTrack pointer for getSampleRate()");
+            }
+            return mPlaybackRate;
+        }
+    }
+
+    public int setPlaybackRate(int sampleRateInHz) {
+        if (mState != STATE_INITIALIZED) {
+            return ERROR_INVALID_OPERATION;
+        }
+        if (sampleRateInHz <= 0) {
+            return ERROR_BAD_VALUE;
+        }
+        synchronized (mPlayStateLock) {
+            if (mNative == 0) {
+                return ERROR_INVALID_OPERATION;
+            }
+            if (sampleRateInHz == mPlaybackRate) {
+                return SUCCESS;
+            }
+            final long rate = pitched(sampleRateInHz, mPlaybackPitch);
+            if (rate > (long) OUTPUT_SAMPLE_RATE * MAX_DOWNSAMPLING) {
+                return ERROR_BAD_VALUE;
+            }
+            mPlaybackRate = sampleRateInHz;
+            nativeSetPlayback(mNative, mPlaybackSpeed / Math.max(mPlaybackPitch, MIN_DELTA), mixerRate(rate));
+            return SUCCESS;
+        }
+    }
+
+    public @NonNull PlaybackParams getPlaybackParams() {
+        synchronized (mPlayStateLock) {
+            if (mNative == 0) {
+                throw new IllegalStateException("AudioTrack not initialized");
+            }
+            return new PlaybackParams().setSpeed(mPlaybackSpeed).setPitch(mPlaybackPitch)
+                    .setAudioFallbackMode(mFallbackMode).setAudioStretchMode(mStretchMode);
+        }
+    }
+
+    /**
+     * As libaudioclient's AudioTrack::setPlaybackRate: what the parameters do not set stays, and the pitch is a
+     * playback rate that much higher, with the speed that much lower to make up for it.
+     */
+    public void setPlaybackParams(@NonNull PlaybackParams params) {
+        if (params == null) {
+            throw new IllegalArgumentException("params is null");
+        }
+        synchronized (mPlayStateLock) {
+            if (mNative == 0) {
+                throw new IllegalStateException("AudioTrack not initialized");
+            }
+            final float speed = setOr(params::getSpeed, mPlaybackSpeed);
+            final float pitch = setOr(params::getPitch, mPlaybackPitch);
+            final int fallback = setOr(params::getAudioFallbackMode, mFallbackMode);
+            final int stretch = setOr(params::getAudioStretchMode, mStretchMode);
+            if (Math.abs(speed - mPlaybackSpeed) < MIN_DELTA && Math.abs(pitch - mPlaybackPitch) < MIN_DELTA
+                    && fallback == mFallbackMode && stretch == mStretchMode) {
+                return;
+            }
+            final long rate = pitched(mPlaybackRate, pitch);
+            final float stretched = speed / Math.max(pitch, MIN_DELTA);
+            final boolean strict = fallback == PlaybackParams.AUDIO_FALLBACK_MODE_FAIL
+                    && (stretch == PlaybackParams.AUDIO_STRETCH_MODE_DEFAULT
+                            || stretch == PlaybackParams.AUDIO_STRETCH_MODE_VOICE);
+            // Written so that a speed that is not a number is out of range.
+            if (!(stretched >= (strict ? 0.1f : 0.01f) && stretched <= (strict ? 6.0f : 20.0f))
+                    || (mDataLoadMode == MODE_STREAM && getBufferSizeInFrames() < minFrameCount(rate, stretched))
+                    || rate > (long) mPlaybackRate * MAX_DOWNSAMPLING || rate * MAX_UPSAMPLING < mPlaybackRate) {
+                throw new IllegalArgumentException("arguments out of range");
+            }
+            mPlaybackSpeed = speed;
+            mPlaybackPitch = pitch;
+            mFallbackMode = fallback;
+            mStretchMode = stretch;
+            nativeSetPlayback(mNative, stretched, mixerRate(rate));
+        }
+    }
+
+    /** libaudioprocessing's limits, and the smallest difference of a speed or pitch that counts. */
+    private static final int MAX_DOWNSAMPLING = 256;
+    private static final int MAX_UPSAMPLING = 65536;
+    private static final float MIN_DELTA = 0.0001f;
+
+    private static long pitched(int rate, float pitch) {
+        return (long) (rate * pitch + 0.5);
+    }
+
+    /** The rate AudioFlinger's mixer plays a track of `rate` at: its own for 0, and no more than it can resample. */
+    private static int mixerRate(long rate) {
+        return rate == 0 ? OUTPUT_SAMPLE_RATE : (int) Math.min(rate, (long) OUTPUT_SAMPLE_RATE * MAX_DOWNSAMPLING);
+    }
+
+    /** What `value` of a PlaybackParams answers, or `otherwise` where it is not set. */
+    private static <T> T setOr(Supplier<T> value, T otherwise) {
+        try {
+            return value.get();
+        } catch (IllegalStateException notSet) {
+            return otherwise;
+        }
     }
 
     public int getAudioFormat() {
@@ -422,7 +531,7 @@ class AudioTrack {
             Log.e(TAG, "getMinBufferSize(): " + sampleRateInHz + " Hz is not a supported sample rate.");
             return ERROR_BAD_VALUE;
         }
-        int frames = minFrameCount(sampleRateInHz);
+        int frames = (int) minFrameCount(sampleRateInHz, 1.0f);
         return AudioFormat.isEncodingLinearFrames(audioFormat)
                 ? frames * channelCount * AudioFormat.getBytesPerSample(audioFormat) : frames;
     }
@@ -734,6 +843,7 @@ class AudioTrack {
     private static native int nativeUnderruns(long track);
     private static native int nativeBufferFrames(long track);
     private static native void nativeSetVolume(long track, float left, float right);
+    private static native void nativeSetPlayback(long track, float speed, int rate);
 
     /** @hide Encapsulated audio is not offered, but AudioDevicePort and the encoding checks name its types. */
     @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.SOURCE)
