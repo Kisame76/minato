@@ -1,14 +1,15 @@
 /*
  * The camera service (ADR-0073 decision 5): cameraserver's ICameraService, local in the app's process, which
  * ServiceManager's table gives as "media.camera" and AOSP's CameraManager asks. Its cameras are the host's (the
- * camera call, guest_interface.h): "0", "1"... in the host's order, each PRESENT from the start, none concurrent, no
+ * camera call, guest_interface.h): "0", "1"... in the host's order, each there from the start, none concurrent, no
  * vendor tags. A camera's characteristics are built by the natives from its facts as a LIMITED device lists them
  * (camera_characteristics.cpp); without the app's CAMERA grant the keys that need it are left out, as cameraservice
  * leaves them out for such a client [read: CameraService.cpp at android-15.0.0_r1]. An ID that is not a camera is
  * refused with cameraservice's ILLEGAL_ARGUMENT and its message. The torch of a camera with a flash unit
  * (setTorchMode, the camera call's TORCH): its status goes to every listener on a thread of their own, as
- * cameraservice's oneway calls arrive: AVAILABLE_OFF for each such camera once a listener is added, AVAILABLE_ON or
- * AVAILABLE_OFF at a change, NOT_AVAILABLE while a device holds the camera (a torch that was on goes off before the
+ * cameraservice's oneway calls arrive (and so does the camera's own: NOT_AVAILABLE once a device holds it, PRESENT
+ * after its close, each after the torch's): AVAILABLE_OFF for each such camera once a listener is added, AVAILABLE_ON
+ * or AVAILABLE_OFF at a change, NOT_AVAILABLE while a device holds the camera (a torch that was on goes off before the
  * device opens) and AVAILABLE_OFF after its close. Every other call is AIDL's Default answer. Not under
  * com.android.minato, whose classes tools/framework-host-check.sh compiles on the host without android.*.
  */
@@ -174,7 +175,7 @@ public final class LocalCameraService extends ICameraService.Default {
         for (int index = 0; index < statuses.length; index++) {
             CameraStatus status = new CameraStatus();
             status.cameraId = Integer.toString(index);
-            status.status = ICameraServiceListener.STATUS_PRESENT;
+            status.status = cameraStatus(index);
             status.unavailablePhysicalCameras = new String[0];
             status.clientPackage = "";
             status.deviceId = 0;
@@ -186,7 +187,7 @@ public final class LocalCameraService extends ICameraService.Default {
             boolean[] flash = flashUnits();
             for (int index = 0; index < flash.length; index++) {
                 if (flash[index]) {
-                    tell(listener, torchStatus(index), index);
+                    tellTorch(listener, torchStatus(index), index);
                 }
             }
         }
@@ -255,18 +256,26 @@ public final class LocalCameraService extends ICameraService.Default {
 
     private void tellAll(int index, int status) {
         for (ICameraServiceListener listener : mListeners) {
-            tell(listener, status, index);
+            tellTorch(listener, status, index);
         }
     }
 
+    private void tellTorch(ICameraServiceListener listener, int status, int index) {
+        tell(() -> listener.onTorchStatusChanged(status, Integer.toString(index), 0));
+    }
+
+    private interface Call {
+        void run() throws android.os.RemoteException;
+    }
+
     /**
-     * Tells one listener a torch status on the listeners' thread, after the call that caused it, as cameraservice's
+     * Tells one listener something on the listeners' thread, after the call that caused it, as cameraservice's
      * oneway calls arrive, and never under a lock of this service's (CameraManager's listener takes its own).
      */
-    private void tell(ICameraServiceListener listener, int status, int index) {
+    private void tell(Call call) {
         notifier().execute(() -> {
             try {
-                listener.onTorchStatusChanged(status, Integer.toString(index), 0);
+                call.run();
             } catch (android.os.RemoteException e) {
                 // A listener in this process does not throw it.
             }
@@ -321,7 +330,7 @@ public final class LocalCameraService extends ICameraService.Default {
         // One client per camera, the newer one first, as cameraservice evicts an app's older client of a camera.
         LocalCameraDevice older;
         synchronized (mOpen) {
-            older = mOpen.remove(index);
+            older = mOpen.get(index);
         }
         if (older != null) {
             older.close(true);
@@ -353,6 +362,7 @@ public final class LocalCameraService extends ICameraService.Default {
             mOpen.put(index, device);
         }
         torchChanged(index, ICameraServiceListener.TORCH_STATUS_NOT_AVAILABLE);
+        statusChanged(index, ICameraServiceListener.STATUS_NOT_AVAILABLE);
         return device;
     }
 
@@ -364,6 +374,22 @@ public final class LocalCameraService extends ICameraService.Default {
         }
         if (was) {
             torchChanged(index, ICameraServiceListener.TORCH_STATUS_AVAILABLE_OFF);
+            statusChanged(index, ICameraServiceListener.STATUS_PRESENT);
+        }
+    }
+
+    /** Camera {@code index}'s status: NOT_AVAILABLE while a device holds it. */
+    private int cameraStatus(int index) {
+        synchronized (mOpen) {
+            return mOpen.containsKey(index) ? ICameraServiceListener.STATUS_NOT_AVAILABLE
+                    : ICameraServiceListener.STATUS_PRESENT;
+        }
+    }
+
+    /** A camera's status changes: every listener hears it, after its torch's, as cameraservice tells them. */
+    private void statusChanged(int index, int status) {
+        for (ICameraServiceListener listener : mListeners) {
+            tell(() -> listener.onStatusChanged(status, Integer.toString(index), 0));
         }
     }
 

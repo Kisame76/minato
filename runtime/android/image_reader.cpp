@@ -13,8 +13,9 @@
 //   which closes every image still held and abandons the queue, is fine; a closed image answers
 //   AMEDIA_ERROR_INVALID_OBJECT. Its planes lock the buffer for the CPU at the first call, which needs the reader's
 //   CPU_READ usage (AMEDIA_IMGREADER_CANNOT_LOCK_IMAGE without); its hardware buffer is its own, without a reference
-//   for the caller; its size is the producer's crop's when it set one, else the buffer's, and its crop rectangle that
-//   size from the origin, as the tag's. A failed acquire leaves NULL; a NULL fence of the Async variants is fine.
+//   for the caller; its size is the producer's crop's when it set one, else the buffer's (a JPEG's the reader's, as its
+//   buffer is a row of bytes), and its crop rectangle that size from the origin, as the tag's. A failed acquire leaves
+//   NULL; a NULL fence of the Async variants is fine.
 // Departures: maxImages below 1 or past the queue's 62 answers AMEDIA_ERROR_INVALID_PARAMETER, where Android's
 // BufferItemConsumer aborts the process (the tag ignores validateParameters' answer); a buffer-removed listener is
 // kept but never called, as the queue frees no buffer a producer would hear of. YUV formats: a YUV reader's
@@ -122,6 +123,17 @@ bool hal_format(int32_t format, int32_t *hal) {
     }
 }
 
+// The length of a JPEG in a BLOB buffer of `capacity` bytes: a camera writes it into the buffer's last bytes, as
+// camera3_jpeg_blob_v2 {id, size}; without it the whole buffer, as AOSP's getJpegSize.
+uint32_t jpeg_bytes(const void *data, uint32_t capacity) {
+    constexpr uint32_t kBlobId = 0x00FF;
+    uint32_t blob[2] = {};
+    if (capacity > sizeof blob) {
+        memcpy(blob, static_cast<const uint8_t *>(data) + capacity - sizeof blob, sizeof blob);
+    }
+    return blob[0] == kBlobId && blob[1] != 0 && blob[1] <= capacity - sizeof blob ? blob[1] : capacity;
+}
+
 // The bytes of a pixel of an AHardwareBuffer format with one plane, else 0.
 int32_t pixel_bytes(uint32_t format) {
     switch (format) {
@@ -200,7 +212,8 @@ struct AImage {
     AHardwareBuffer *buffer;  // with the image's reference; null once closed
     int64_t timestamp;
     int32_t data_space;
-    int32_t width, height;  // the producer's crop's when it has one, else the buffer's, as the tag's getBufferWidth
+    int32_t width, height;  // the producer's crop's when it has one, else the buffer's, as the tag's getBufferWidth;
+                            // a BLOB's the reader's
     void *locked;
     AHardwareBuffer_Planes planes;  // a YUV image's, while locked
     AImage *next;  // the reader's images still open
@@ -294,6 +307,10 @@ media_status_t acquire_locked(AImageReader *reader, AImage **out) {
     const bool cropped = frame.crop_right > frame.crop_left && frame.crop_bottom > frame.crop_top;
     image->width = cropped ? frame.crop_right - frame.crop_left : static_cast<int32_t>(description.width);
     image->height = cropped ? frame.crop_bottom - frame.crop_top : static_cast<int32_t>(description.height);
+    if (reader->hal == kHalBlob) {
+        image->width = reader->width;
+        image->height = reader->height;
+    }
     image->next = reader->images;
     reader->images = image;
     reader->references++;
@@ -700,6 +717,12 @@ media_status_t AImage_getPlaneData(const AImage *image, int planeIdx, uint8_t **
         *data = static_cast<uint8_t *>(plane.data);
         *dataLength =
             static_cast<int>(int64_t{plane.rowStride} * (height - 1) + int64_t{plane.pixelStride} * (width - 1) + 1);
+        return AMEDIA_OK;
+    }
+    if (image->reader->hal == kHalBlob) {
+        if (description.height != 1) return AMEDIA_ERROR_UNKNOWN;
+        *data = static_cast<uint8_t *>(address);
+        *dataLength = static_cast<int>(jpeg_bytes(address, description.width));
         return AMEDIA_OK;
     }
     const int32_t bytes = pixel_bytes(description.format);

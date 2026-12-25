@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ADR-0073 step f's NDK camera test without the CAMERA grant (camera2-ndk-test): the app's own JNI library links the
+     NDK's libcamera2ndk and libmediandk, as a native camera app does; the cameras are listed and their characteristics
+     read, and the open is refused. Its twin camera2-ndk-test-granted, from its sources, gets CAMERA before the start.
+     The launcher activity is the framework's own android.app.Activity, so that `am start` starts the process on
+     Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.camera2ndk" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <application android:label="Camera2 NDK Test"
+      android:name="io.github.kisame76.minato.test.camera2ndk.Camera2NdkApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

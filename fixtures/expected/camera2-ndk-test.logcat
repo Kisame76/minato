@@ -1,0 +1,11 @@
+I/camera2-ndk-test: CAMERA granted: false
+I/camera2-ndk-test: a manager: true
+I/camera2-ndk-test: the camera list: 0, a camera true
+I/camera2-ndk-test: a list into nothing: -10001
+I/camera2-ndk-test: an unknown camera's characteristics: -10001
+I/camera2-ndk-test: an unknown camera's open: -10001
+I/camera2-ndk-test: no Java exception left true
+I/camera2-ndk-test: a pthread's camera list: 0, a camera true, its characteristics 0
+I/camera2-ndk-test: Java's camera IDs in Java's order true, each camera's characteristics Java's, tag by tag but for dynamic depth's and HEIC's streams true
+I/camera2-ndk-test: a camera's open: -10013, no device true, no Java exception left true
+I/camera2-ndk-test: done

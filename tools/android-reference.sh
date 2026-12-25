@@ -777,11 +777,11 @@ run_app() {
       ;;
     # camera-characteristics-test and its twin camera-characteristics-test-granted (ADR-0073), from the same sources:
     # the twin gets CAMERA before the start and opens each camera; camera-legacy-test and camera-preview-test (step e)
-    # get CAMERA too, and so do camera2-test's twin camera2-test-granted, camera2-controls-test and
-    # camera2-sessions-test.
+    # get CAMERA too, and so do camera2-test's twin camera2-test-granted, camera2-controls-test, camera2-sessions-test
+    # and camera2-ndk-test's twin camera2-ndk-test-granted.
     camera-characteristics-test | camera-characteristics-test-granted | camera-legacy-test | camera-preview-test \
       | camera-picture-test | camera2-test | camera2-test-granted | camera2-controls-test \
-      | camera2-sessions-test)
+      | camera2-sessions-test | camera2-ndk-test | camera2-ndk-test-granted)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       limit=120
       ;;
@@ -1628,7 +1628,8 @@ run_app() {
   if [[ "$app" == camera-view-test || "$app" == camera-characteristics-test-granted ||
         "$app" == camera-legacy-test ||
         "$app" == camera-preview-test || "$app" == camera-picture-test || "$app" == camera2-test-granted ||
-        "$app" == camera2-controls-test || "$app" == camera2-sessions-test ]]; then
+        "$app" == camera2-controls-test || "$app" == camera2-sessions-test ||
+        "$app" == camera2-ndk-test-granted ]]; then
     run pm grant "$package" android.permission.CAMERA
   fi
   if [[ "$app" == permission-request-test-notifications || "$app" == notify-test-granted ||

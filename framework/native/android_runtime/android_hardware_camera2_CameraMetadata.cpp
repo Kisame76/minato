@@ -23,6 +23,7 @@
 #include <mutex>
 #include <string>
 
+#include "camera_metadata_native.h"
 #include "core_jni_helpers.h"
 
 namespace android {
@@ -56,47 +57,48 @@ size_t type_size(int type) {
     return type >= 0 && type < NUM_TYPES ? camera_metadata_type_size[type] : 0;
 }
 
+}  // namespace
+
 // Sets `count` values of `tag` from `data`, growing the buffer when it lacks room, as CameraMetadata::update does:
 // 0, or -EINVAL for data of another type or count, -ENOMEM.
-int update(Holder *holder, uint32_t tag, const void *data, size_t count) {
-    const int type = get_local_camera_metadata_tag_type(tag, holder->buffer);
+int camera_metadata_set(camera_metadata_t **buffer, uint32_t tag, const void *data, size_t count) {
+    const int type = get_local_camera_metadata_tag_type(tag, *buffer);
     if (type < 0) return -EINVAL;
     const size_t data_size = calculate_camera_metadata_entry_data_size(static_cast<uint8_t>(type), count);
-    if (holder->buffer == nullptr) {
-        holder->buffer = allocate_camera_metadata(10, data_size + 10);
-        if (holder->buffer == nullptr) return -ENOMEM;
+    if (*buffer == nullptr) {
+        *buffer = allocate_camera_metadata(10, data_size + 10);
+        if (*buffer == nullptr) return -ENOMEM;
     }
     camera_metadata_entry_t entry;
-    if (find_camera_metadata_entry(holder->buffer, tag, &entry) == 0) {
+    if (find_camera_metadata_entry(*buffer, tag, &entry) == 0) {
         // In place when the old entry's room holds the new data, else delete and add again below.
         const size_t old_size = calculate_camera_metadata_entry_data_size(entry.type, entry.count);
-        if (data_size <= old_size || get_camera_metadata_data_count(holder->buffer) + data_size - old_size <=
-                                             get_camera_metadata_data_capacity(holder->buffer)) {
-            return update_camera_metadata_entry(holder->buffer, entry.index, data, count, nullptr) == 0 ? 0
-                                                                                                        : -EINVAL;
+        if (data_size <= old_size || get_camera_metadata_data_count(*buffer) + data_size - old_size <=
+                                             get_camera_metadata_data_capacity(*buffer)) {
+            return update_camera_metadata_entry(*buffer, entry.index, data, count, nullptr) == 0 ? 0 : -EINVAL;
         }
-        if (delete_camera_metadata_entry(holder->buffer, entry.index) != 0) return -EINVAL;
+        if (delete_camera_metadata_entry(*buffer, entry.index) != 0) return -EINVAL;
     }
-    const size_t entries = get_camera_metadata_entry_count(holder->buffer);
-    const size_t used = get_camera_metadata_data_count(holder->buffer);
-    if (entries + 1 > get_camera_metadata_entry_capacity(holder->buffer) ||
-        used + data_size > get_camera_metadata_data_capacity(holder->buffer)) {
+    const size_t entries = get_camera_metadata_entry_count(*buffer);
+    const size_t used = get_camera_metadata_data_count(*buffer);
+    if (entries + 1 > get_camera_metadata_entry_capacity(*buffer) ||
+        used + data_size > get_camera_metadata_data_capacity(*buffer)) {
         camera_metadata_t *grown = allocate_camera_metadata((entries + 1) * 2, (used + data_size) * 2);
         if (grown == nullptr) return -ENOMEM;
-        if (append_camera_metadata(grown, holder->buffer) != 0) {
+        if (append_camera_metadata(grown, *buffer) != 0) {
             free_camera_metadata(grown);
             return -ENOMEM;
         }
-        set_camera_metadata_vendor_id(grown, get_camera_metadata_vendor_id(holder->buffer));
-        free_camera_metadata(holder->buffer);
-        holder->buffer = grown;
+        set_camera_metadata_vendor_id(grown, get_camera_metadata_vendor_id(*buffer));
+        free_camera_metadata(*buffer);
+        *buffer = grown;
     }
-    return add_camera_metadata_entry(holder->buffer, tag, data, count) == 0 ? 0 : -EINVAL;
+    return add_camera_metadata_entry(*buffer, tag, data, count) == 0 ? 0 : -EINVAL;
 }
 
 // CameraMetadata::getTagFromName without vendor tags: the section whose name and a '.' begin the key, then the tag
 // of that section with the rest as its name.
-bool tag_from_name(const char *name, uint32_t *tag) {
+bool camera_metadata_tag_from_name(const char *name, uint32_t *tag) {
     for (uint32_t section = 0; section < ANDROID_SECTION_COUNT; section++) {
         const char *section_name = camera_metadata_section_names[section];
         const size_t length = strlen(section_name);
@@ -112,6 +114,25 @@ bool tag_from_name(const char *name, uint32_t *tag) {
         }
     }
     return false;
+}
+
+camera_metadata_t *camera_metadata_copy_of(jlong ptr) {
+    Holder *holder = holder_of(ptr);
+    const std::lock_guard<std::mutex> guard(holder->lock);
+    return holder->buffer == nullptr ? nullptr : clone_camera_metadata(holder->buffer);
+}
+
+void camera_metadata_give(jlong ptr, const camera_metadata_t *metadata) {
+    Holder *holder = holder_of(ptr);
+    const std::lock_guard<std::mutex> guard(holder->lock);
+    if (holder->buffer != nullptr) free_camera_metadata(holder->buffer);
+    holder->buffer = metadata == nullptr ? nullptr : clone_camera_metadata(metadata);
+}
+
+namespace {
+
+int update(Holder *holder, uint32_t tag, const void *data, size_t count) {
+    return camera_metadata_set(&holder->buffer, tag, data, count);
 }
 
 jlong CameraMetadata_allocate(JNIEnv *, jclass) {
@@ -363,7 +384,7 @@ jint tag_from_key(JNIEnv *env, jstring key) {
     ScopedUtfChars name(env, key);
     if (name.c_str() == nullptr) return 0;
     uint32_t tag = 0;
-    if (!tag_from_name(name.c_str(), &tag)) {
+    if (!camera_metadata_tag_from_name(name.c_str(), &tag)) {
         jniThrowExceptionFmt(env, "java/lang/IllegalArgumentException", "Could not find tag for key '%s')",
                              name.c_str());
     }

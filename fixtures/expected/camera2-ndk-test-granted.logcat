@@ -1,0 +1,76 @@
+I/camera2-ndk-test-granted: CAMERA granted: true
+I/camera2-ndk-test-granted: a manager: true
+I/camera2-ndk-test-granted: the camera list: 0, a camera true
+I/camera2-ndk-test-granted: a list into nothing: -10001
+I/camera2-ndk-test-granted: an unknown camera's characteristics: -10001
+I/camera2-ndk-test-granted: an unknown camera's open: -10001
+I/camera2-ndk-test-granted: no Java exception left true
+I/camera2-ndk-test-granted: a pthread's camera list: 0, a camera true, its characteristics 0
+I/camera2-ndk-test-granted: Java's camera IDs in Java's order true, each camera's characteristics Java's, tag by tag but for dynamic depth's and HEIC's streams true
+I/camera2-ndk-test-granted: availability callback: 0
+I/camera2-ndk-test-granted: each camera heard as available within 5 s true
+I/camera2-ndk-test-granted: a back camera: true
+I/camera2-ndk-test-granted: characteristics: 0
+I/camera2-ndk-test-granted: LENS_FACING: 0, type 0, count 1
+I/camera2-ndk-test-granted: SENSOR_INFO_ACTIVE_ARRAY_SIZE: 0, type 1, count 4
+I/camera2-ndk-test-granted: a request's key in the characteristics: -10004
+I/camera2-ndk-test-granted: no metadata: -10001
+I/camera2-ndk-test-granted: all tags: 0, more than 40 true
+I/camera2-ndk-test-granted: a copy after its source is freed: the same facing true
+I/camera2-ndk-test-granted: open: 0
+I/camera2-ndk-test-granted: its ID the one asked true
+I/camera2-ndk-test-granted: preview request: 0
+I/camera2-ndk-test-granted: its capture intent: 0, preview true
+I/camera2-ndk-test-granted: JPEG_ORIENTATION set: 0
+I/camera2-ndk-test-granted: JPEG_ORIENTATION read back: 0, 90
+I/camera2-ndk-test-granted: JPEG_ORIENTATION as a byte: -10001
+I/camera2-ndk-test-granted: a characteristic as a request's key: -10001
+I/camera2-ndk-test-granted: user context: 0
+I/camera2-ndk-test-granted: its copy: JPEG_ORIENTATION 90 true, the same user context true
+I/camera2-ndk-test-granted: still request: 0
+I/camera2-ndk-test-granted: sizes for YUV and JPEG: true true
+I/camera2-ndk-test-granted: outputs: 0 0 0 0 0
+I/camera2-ndk-test-granted: an output of no window: -10001
+I/camera2-ndk-test-granted: session: 0
+I/camera2-ndk-test-granted: onReady within 5 s false
+I/camera2-ndk-test-granted: the session's device the one opened true
+I/camera2-ndk-test-granted: a request without a target: -10001
+I/camera2-ndk-test-granted: targets: 0 0 0 0
+I/camera2-ndk-test-granted: repeating request: 0, a sequence ID true
+I/camera2-ndk-test-granted: onActive within 5 s true
+I/camera2-ndk-test-granted: 5 results within 10 s true
+I/camera2-ndk-test-granted: an image with a result's timestamp, which onCaptureStarted gave, within 5 s true
+I/camera2-ndk-test-granted: the request's user context in onCaptureCompleted true
+I/camera2-ndk-test-granted: still: 0, another sequence ID true
+I/camera2-ndk-test-granted: its JPEG within 10 s true, from FFD8 to FFD9 true, its size the reader's true, planes 1, row stride -10002, pixel stride -10002
+I/camera2-ndk-test-granted: its sequence's end within 5 s true
+I/camera2-ndk-test-granted: captureV2 there true
+I/camera2-ndk-test-granted: captureV2: 0
+I/camera2-ndk-test-granted: its frame number the one its sequence ends with, within 5 s true
+I/camera2-ndk-test-granted: stopRepeating: 0
+I/camera2-ndk-test-granted: the repeating sequence's end within 5 s true
+I/camera2-ndk-test-granted: onReady again within 5 s true
+I/camera2-ndk-test-granted: open again: 0
+I/camera2-ndk-test-granted: the first device's onDisconnected within 5 s true
+I/camera2-ndk-test-granted: a request on the first device's session: -10007
+I/camera2-ndk-test-granted: the session's onClosed within 5 s true
+I/camera2-ndk-test-granted: closes: 0 0
+I/camera2-ndk-test-granted: onError 0, the second device's onDisconnected 0
+I/camera2-ndk-test-granted: without a callback: open, request and session 0 0 0
+I/camera2-ndk-test-granted: its captures: 0 0, 2 images within 10 s true
+I/camera2-ndk-test-granted: open again: 0
+I/camera2-ndk-test-granted: closes: 0 0
+I/camera2-ndk-test-granted: another open, request and session: 0 0 0
+I/camera2-ndk-test-granted: a repeating request whose first result closes the session: 0
+I/camera2-ndk-test-granted: closed there within 10 s true, its onClosed within 5 s true
+I/camera2-ndk-test-granted: the next session: 0
+I/camera2-ndk-test-granted: 5 captures: 0 0 0 0 0
+I/camera2-ndk-test-granted: one started within 5 s true
+I/camera2-ndk-test-granted: the device's close with captures on their way: 0
+I/camera2-ndk-test-granted: no capture's callback after it true
+I/camera2-ndk-test-granted: a request on its session: -10007
+I/camera2-ndk-test-granted: the session's close after the device's: onClosed within 5 s true
+I/camera2-ndk-test-granted: onError 0, onDisconnected 0
+I/camera2-ndk-test-granted: the camera heard as unavailable once it was open true, available again within 5 s true
+I/camera2-ndk-test-granted: availability callback gone: 0
+I/camera2-ndk-test-granted: done

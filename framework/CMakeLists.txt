@@ -373,6 +373,8 @@ add_library(android_runtime SHARED ${android_runtime_sources} ${gles_sources} ${
             native/android_runtime/android_hardware_camera2_DngCreator.cpp
             native/android_runtime/android_hardware_LocalCameraService.cpp
             native/android_runtime/android_hardware_LocalCameraDevice.cpp
+            native/android_runtime/camera_ndk.cpp native/android_runtime/camera_ndk_manager.cpp
+            native/android_runtime/camera_ndk_device.cpp
             native/android_runtime/camera_characteristics.cpp
             "${SOURCES}/frameworks_native_graphics/libs/ui/PublicFormat.cpp"
             "${SOURCES}/frameworks_native_etc1/opengl/libs/ETC1/etc1.cpp"

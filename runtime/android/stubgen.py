@@ -129,15 +129,8 @@ LIBRARIES = {
     # OpenSL ES on libaaudio (opensles.cpp, ADR-0036, decision 7): its 3 functions and 53 interface IDs, every name
     # written by hand.
     "libOpenSLES": {"version": None, "implemented": ["*"], "stubbed": [], "private": []},
-    # No camera (ADR-0042 b), so that an app that links the library loads, as Godot's libgodot_android.so
-    # does: the camera manager answers an empty ID list (camera_manager.c), every other function an error.
-    "libcamera2ndk": {
-        "version": None,
-        "implemented": ["ACameraManager_create", "ACameraManager_delete", "ACameraManager_getCameraIdList",
-                        "ACameraManager_deleteCameraIdList"],
-        "stubbed": [],
-        "private": [],
-    },
+    # The camera of libandroid_runtime (camera2ndk.cpp, ADR-0073 decision 7), every name written by hand.
+    "libcamera2ndk": {"version": None, "implemented": ["*"], "stubbed": [], "private": []},
     # AImageReader and AImage (ADR-0058 e1, runtime/android/image_reader.cpp), the key strings
     # (AMEDIAFORMAT_KEY_*, AMEDIACODEC_KEY_*, data with Android 15's values, runtime/android/media_keys.cpp,
     # ADR-0060 e2b), AMediaFormat (media_format.cpp), AMediaCodec's codecs (media_codec.cpp),
@@ -243,8 +236,6 @@ VALUES = {
     "android_res_nquery": "-ENOSYS", "android_res_nresult": "-ENOSYS", "android_res_nsend": "-ENOSYS",
     "android_setprocdns": _ERRNO, "android_setprocnetwork": _ERRNO, "android_setsocknetwork": _ERRNO,
     "android_tag_socket": "-ENOSYS", "android_tag_socket_with_uid": "-ENOSYS", "android_untag_socket": "-ENOSYS",
-    # Cameras: none exists (ADR-0042 b); their status results come from STATUS_VALUES
-    "ACameraMetadata_isLogicalMultiCamera": "0",
     # Media beyond the codecs, the extractor and the muxer: no crypto, so nothing is supported or counted
     "AMediaCodecActionCode_isRecoverable": "0", "AMediaCodecActionCode_isTransient": "0",
     "AMediaCrypto_isCryptoSchemeSupported": "0", "AMediaCrypto_requiresSecureDecoderComponent": "0",
@@ -262,9 +253,8 @@ HEADERS = [
     "permission_manager", "sensor", "sharedmem", "sharedmem_jni", "storage_manager", "surface_control",
     "surface_control_input_receiver", "surface_control_jni", "surface_texture", "surface_texture_jni",
     "system_fonts", "thermal", "trace", "window",
-    # Not in android/: the camera's and the media's (ADR-0042 b).
-    "camera/NdkCameraCaptureSession", "camera/NdkCameraDevice", "camera/NdkCameraManager", "camera/NdkCameraMetadata",
-    "camera/NdkCaptureRequest", "media/NdkImage", "media/NdkImageReader", "media/NdkMediaCodec",
+    # Not in android/: the media's (ADR-0042 b).
+    "media/NdkImage", "media/NdkImageReader", "media/NdkMediaCodec",
     "media/NdkMediaCrypto", "media/NdkMediaDataSource", "media/NdkMediaDrm", "media/NdkMediaExtractor",
     "media/NdkMediaFormat", "media/NdkMediaMuxer",
     # The libraries with nothing behind them.
@@ -275,7 +265,6 @@ HEADERS = [
 # The value of every stub whose result is its API's status type and that VALUES does not name: the error that fits
 # a call when nothing of the API exists (the NDK's NdkCameraError.h and NdkMediaError.h).
 STATUS_VALUES = {
-    "camera_status_t": "-10001",  # ACAMERA_ERROR_INVALID_PARAMETER: no camera ID is valid, no camera object exists
     "media_status_t": "-10002",  # AMEDIA_ERROR_UNSUPPORTED
     "binder_status_t": "-ENOSYS",  # STATUS_INVALID_OPERATION
 }

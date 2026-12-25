@@ -294,21 +294,20 @@ apk_bionic_unit(apk_opensles SOURCES "${android_sources}/opensles.cpp" INCLUDES 
   CFLAGS -Wall -Wextra STRICT)
 apk_bionic_library(libOpenSLES UNITS apk_opensles NEEDED libc libm liblog libaaudio VERSION_SCRIPTS "${opensles_map}")
 
-# libcamera2ndk.so and libmediandk.so (ADR-0042 b): no camera and no media codecs, so that an app that
-# links them, as Godot's libgodot_android.so does, loads. The camera manager has no camera
-# (runtime/android/camera_manager.c); libmediandk's AImageReader and AImage are on libnativewindow's buffer queue
+# libcamera2ndk.so and libmediandk.so (ADR-0042 b). libcamera2ndk's functions forward to libandroid_runtime's camera
+# (runtime/android/camera2ndk.cpp, ADR-0073 decision 7), without a Java runtime to none; libmediandk's AImageReader
+# and AImage are on libnativewindow's buffer queue
 # (runtime/android/image_reader.cpp, ADR-0058 e1)), and its key strings have Android 15's values
 # (runtime/android/media_keys.cpp, ADR-0060 e2b), and its AMediaExtractor reads mp4 files through Minato's parser
 # (media_extractor.cpp and mp4_extractor.cpp, e2d) and its AMediaMuxer writes them (media_muxer.cpp and
 # mp4_writer.cpp); every other function is a generated stub that answers its API's error.
 set(camera2ndk_map "${android_generated}/libcamera2ndk.map")
-set(camera2ndk_stubs "${android_generated}/libcamera2ndk_stubs.c")
-add_custom_command(OUTPUT "${camera2ndk_map}" "${camera2ndk_stubs}"
-  COMMAND ${stubgen} libcamera2ndk ${stubgen_tools} --map "${camera2ndk_map}" --stubs "${camera2ndk_stubs}"
+add_custom_command(OUTPUT "${camera2ndk_map}"
+  COMMAND ${stubgen} libcamera2ndk ${stubgen_tools} --map "${camera2ndk_map}"
   DEPENDS "${android_sources}/stubgen.py" "${ndk_stubs}/libcamera2ndk.so" VERBATIM)
-apk_bionic_unit(apk_camera2ndk SOURCES "${android_sources}/camera_manager.c" "${camera2ndk_stubs}"
+apk_bionic_unit(apk_camera2ndk SOURCES "${android_sources}/camera2ndk.cpp"
   INCLUDES ${android_includes} CFLAGS -Wall -Wextra STRICT)
-apk_bionic_library(libcamera2ndk UNITS apk_camera2ndk NEEDED libc liblog VERSION_SCRIPTS "${camera2ndk_map}")
+apk_bionic_library(libcamera2ndk UNITS apk_camera2ndk NEEDED libc libdl liblog VERSION_SCRIPTS "${camera2ndk_map}")
 set(mediandk_map "${android_generated}/libmediandk.map")
 set(mediandk_stubs "${android_generated}/libmediandk_stubs.c")
 add_custom_command(OUTPUT "${mediandk_map}" "${mediandk_stubs}"

@@ -65,6 +65,8 @@ extern int register_android_hardware_camera2_CameraMetadata(JNIEnv *env);
 extern int register_android_hardware_camera2_DngCreator(JNIEnv *env);
 extern int register_android_hardware_LocalCameraService(JNIEnv *env);
 extern int register_android_hardware_LocalCameraDevice(JNIEnv *env);
+// The NDK's camera functions, on the same service (camera_ndk_manager.cpp).
+extern int register_android_hardware_NdkCamera(JNIEnv *env);
 extern int register_android_hardware_display_DisplayService(JNIEnv *env);
 extern int register_android_os_MessageQueue(JNIEnv *env);
 extern int register_android_os_Trace(JNIEnv *env);
@@ -211,6 +213,7 @@ int register_framework_natives(JNIEnv *env) {
           register_android_hardware_camera2_utils_SurfaceUtils, register_android_hardware_camera2_CameraMetadata,
           register_android_hardware_camera2_DngCreator,
           register_android_hardware_LocalCameraService, register_android_hardware_LocalCameraDevice,
+          register_android_hardware_NdkCamera,
           register_android_opengl_classes,
           register_android_app_ActivityThread, register_android_animation_PropertyValuesHolder,
           register_android_util_EventLog, register_android_app_Activity, register_android_app_NativeActivity,
