@@ -1,0 +1,19 @@
+I/absent-modules-test: sdk: true
+I/absent-modules-test: ad services version: 13
+I/absent-modules-test: ad services among all versions: true
+I/absent-modules-test: ad services topics class: present
+I/absent-modules-test: ad services common class: present
+I/absent-modules-test: package com.android.adservices.api: present
+I/absent-modules-test: package com.google.android.adservices.api: throws android.content.pm.PackageManager$NameNotFoundException
+I/absent-modules-test: app search class: present
+I/absent-modules-test: app search service: present
+I/absent-modules-test: health connect class: present
+I/absent-modules-test: health connect service: present
+I/absent-modules-test: package com.android.healthconnect.controller: present
+I/absent-modules-test: package com.google.android.healthconnect.controller: throws android.content.pm.PackageManager$NameNotFoundException
+I/absent-modules-test: package com.google.android.apps.healthdata: throws android.content.pm.PackageManager$NameNotFoundException
+I/absent-modules-test: health permissions intent: 1
+I/absent-modules-test: health permission READ_STEPS: 1
+I/absent-modules-test: health permission READ_STEPS held: false
+I/absent-modules-test: health permission group: android.permission-group.HEALTH
+I/absent-modules-test: done

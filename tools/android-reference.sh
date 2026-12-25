@@ -712,6 +712,7 @@ run_app() {
       | module-walk-test \
       | android-walk-test \
       | platform-modules-test \
+      | absent-modules-test \
       | obb-scanner-test \
       | security-state-test \
       | framework-answers-test \

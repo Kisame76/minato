@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The probe of Android's modules that Minato lacks (absent-modules-test): what an app reads before it uses Ad
+     Services, AppSearch and Health Connect (the SDK extension, the services, their classes, packages, intents and
+     permissions). The launcher activity is the framework's own android.app.Activity, so that `am start` starts the
+     process on Android; the probes run in the application's onCreate. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.absentmodules" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.health.READ_STEPS"/>
+  <queries>
+    <package android:name="com.android.adservices.api"/>
+    <package android:name="com.google.android.adservices.api"/>
+    <package android:name="com.android.healthconnect.controller"/>
+    <package android:name="com.google.android.healthconnect.controller"/>
+    <package android:name="com.google.android.apps.healthdata"/>
+    <intent>
+      <action android:name="android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"/>
+    </intent>
+    <intent>
+      <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"/>
+    </intent>
+  </queries>
+  <application android:label="absent-modules-test"
+      android:name="io.github.kisame76.minato.test.absentmodules.ModulesApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
