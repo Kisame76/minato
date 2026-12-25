@@ -1,0 +1,12 @@
+I/motion-predictor-test: created
+I/motion-predictor-test: isPredictionAvailable(1, 0x1002) = false
+I/motion-predictor-test: isPredictionAvailable(1, 0x4002) = false
+I/motion-predictor-test: isPredictionAvailable(1, 0x5002) = false
+I/motion-predictor-test: isPredictionAvailable(1, 0x2002) = false
+I/motion-predictor-test: isPredictionAvailable(1, 0x0) = false
+I/motion-predictor-test: isPredictionAvailable(-1, touchscreen) = false
+I/motion-predictor-test: touch: predict = null
+I/motion-predictor-test: stylus: predict = null
+I/motion-predictor-test: stylus without a down: predict = null
+I/motion-predictor-test: new MotionPredictor(null) throws java.lang.NullPointerException
+I/motion-predictor-test: done
