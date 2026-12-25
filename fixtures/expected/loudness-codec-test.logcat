@@ -1,0 +1,17 @@
+I/loudness-codec-test: created: true
+I/loudness-codec-test: add an encoder: false
+I/loudness-codec-test: add the decoder: true
+I/loudness-codec-test: add the decoder again: throws java.lang.IllegalArgumentException
+I/loudness-codec-test: parameters: {aac-drc-heavy-compression=1, aac-target-ref-level=64}
+I/loudness-codec-test: played: true
+I/loudness-codec-test: parameters while playing: {aac-drc-heavy-compression=1, aac-target-ref-level=64}
+I/loudness-codec-test: remove the decoder: removed
+I/loudness-codec-test: remove the decoder again: throws java.lang.IllegalArgumentException
+I/loudness-codec-test: parameters after the remove: throws java.lang.IllegalArgumentException
+I/loudness-codec-test: closed
+I/loudness-codec-test: unknown session: add: true
+I/loudness-codec-test: unknown session: parameters: {aac-drc-heavy-compression=1, aac-target-ref-level=64}
+I/loudness-codec-test: unknown session: remove: removed
+I/loudness-codec-test: listener calls: 1
+I/loudness-codec-test: CAS exceptions: android.media.MediaCasException, java.lang.IllegalStateException
+I/loudness-codec-test: done

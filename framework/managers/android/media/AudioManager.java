@@ -10,6 +10,7 @@ import android.annotation.Nullable;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.ServiceManager;
 import android.util.Log;
 
 import java.io.IOException;
@@ -27,6 +28,15 @@ class AudioManager {
     private final Context context;
     /** AOSP's: the context of the last manager made, which hasHapticChannels takes without one. */
     private static WeakReference<Context> sContext = new WeakReference<>(null);
+    private static IAudioService sService;
+
+    /** @hide AOSP's: the audio service, LocalAudioService, which LoudnessCodecController's dispatcher calls. */
+    static IAudioService getService() {
+        if (sService == null) {
+            sService = IAudioService.Stub.asInterface(ServiceManager.getService(Context.AUDIO_SERVICE));
+        }
+        return sService;
+    }
 
     /**
      * @hide SystemServiceRegistry's, with the context it builds the manager for. Android's AudioManager keeps its

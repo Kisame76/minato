@@ -3508,6 +3508,19 @@ frameworks_base/core/java/com/android/internal/util/function/UndecPredicate.java
 frameworks_base/core/java/android/os/ISecurityStateManager.aidl
 frameworks_base/core/java/android/os/SecurityStateManager.java
 
+# Loudness: LoudnessCodecController over Minato's local audio service (LocalAudioService), which answers as Android
+# 15's for a phone's built-in speaker, with media's listener helpers; and the CAS exceptions, which players name in
+# their catch clauses.
+frameworks_base_types/media/java/android/media/CallbackUtil.java
+frameworks_base_types/media/java/android/media/permission/ClearCallingIdentityContext.java
+frameworks_base_types/media/java/android/media/permission/SafeCloseable.java
+frameworks_base_types/media/java/android/media/ILoudnessCodecUpdatesDispatcher.aidl
+frameworks_base_types/media/java/android/media/LoudnessCodecInfo.aidl
+frameworks_base_types/media/java/android/media/LoudnessCodecController.java
+frameworks_base_types/media/java/android/media/LoudnessCodecDispatcher.java
+frameworks_base_types/media/java/android/media/MediaCasException.java
+frameworks_base_types/media/java/android/media/MediaCasStateException.java
+
 # PdfRenderer and the pdf module's API 35 family (framework-pdf at the tag, framework-v's PdfRenderer), over
 # libpdfclient.so's natives (framework/native/pdfclient) and our Flags and PdfStatsLog (framework/java).
 pdf_java/pdf/framework-v/java/android/graphics/pdf/PdfRenderer.java

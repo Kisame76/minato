@@ -269,6 +269,8 @@ In plain terms, as a user meets it:
 - Audio effects: the reverbs are an approximation of Android's (a tail of four feedback lines; an auxiliary reverb
   acts as an insert on its session), `MediaPlayer` files whose audio the tap cannot take play without the Equalizer,
   Bass Boost, Virtualizer and Loudness Enhancer, and their curves approximate Android's.
+- Loudness control: `LoudnessCodecController` hands an app's AAC decoder Android's loudness parameters, but the
+  decoder does not apply them (no target level, no dynamic range compression), so the sound keeps the level it has.
 
 ## What the library tells you
 

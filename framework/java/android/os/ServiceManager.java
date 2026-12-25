@@ -81,6 +81,7 @@ public final class ServiceManager {
         sMakers.put(Context.POWER_SERVICE, PowerService::newBinder);
         sMakers.put(Context.THERMAL_SERVICE, ThermalService::newBinder);
         sMakers.put(Context.SECURITY_STATE_SERVICE, SecurityStateService::newBinder);
+        sMakers.put(Context.AUDIO_SERVICE, android.media.LocalAudioService::newBinder);
         sMakers.put(Context.USER_SERVICE, UserService::newBinder);
         sMakers.put(Context.NOTIFICATION_SERVICE, NotificationService::newBinder);
         sMakers.put(Context.JOB_SCHEDULER_SERVICE, LocalJobScheduler::newBinder);
