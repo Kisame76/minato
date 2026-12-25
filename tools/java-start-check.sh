@@ -328,6 +328,8 @@ APPS+=("graphics-classes-test io.github.kisame76.minato.test.graphicsclasses")
 APPS+=("image-decoder-test io.github.kisame76.minato.test.imagedecoder")
 # ADR-0060 e2c's decoder apps on the iPhone only, on its hardware VideoToolbox (the Mac has checks of their own).
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-codec-test io.github.kisame76.minato.test.mediacodec")
+[[ "$ON_DEVICE" == no ]] ||
+  APPS+=("media-codec-adaptive-test io.github.kisame76.minato.test.mediacodecadaptive")
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-bench-test io.github.kisame76.minato.test.mediabench")
 # The microphone, camera and location (run_device_features): on the iPhone, its own sensors; in the Simulator only
 # with DEVICE_FEATURES=yes (no camera there). CAMERA2=yes adds the twin that takes Camera2.
@@ -4058,6 +4060,7 @@ compare_log("program-binary-test", subprocess.CompletedProcess([], 0, "", log), 
 EOF
 fi
 [[ "$ON_DEVICE" == no ]] || run_one media-codec-test io.github.kisame76.minato.test.mediacodec
+[[ "$ON_DEVICE" == no ]] || run_one media-codec-adaptive-test io.github.kisame76.minato.test.mediacodecadaptive
 [[ "$ON_DEVICE" == no ]] || ! wanted media-bench-test || run_media_bench
 run_device_features
 [[ "$ON_DEVICE" == no ]] || run_one media-window-test io.github.kisame76.minato.test.mediawindow

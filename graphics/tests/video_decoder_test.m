@@ -9,9 +9,10 @@
    decoders' own sources under AddressSanitizer and VideoToolbox's decode call replaced (MINATO_VIDEO_DECODER_TESTING),
    for three more: units whose call back never comes with a session iOS ended, units VideoToolbox holds with the end
    of the stream after them, exceptions, and surfaces the Metal pass cannot wrap; and a frame drawn into a host
-   window (ADR-0060 e2c3), whose drawable's pixels only the testing build reads back.
-   Usage: graphics-video-decoder-test <assets directory> <media-codec-test.logcat>. Exits 1 after the cases when one
-   failed. */
+   window (ADR-0060 e2c3), whose drawable's pixels only the testing build reads back. A stream that changes its size, in
+   H.264, in HEVC and by an SPS of another ID, gives every frame with its own size.
+   Usage: graphics-video-decoder-test <assets directory> <media-codec-test.logcat> <media-codec-adaptive-test's assets>.
+   Exits 1 after the cases when one failed. */
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
@@ -45,12 +46,12 @@ struct stream {
     NSMutableArray<NSArray<NSNumber *> *> *units;
 };
 
-static struct stream load(NSString *assets, NSString *name) {
+static struct stream load_as(NSString *assets, NSString *name, NSString *bytes, NSString *lines) {
     struct stream stream = {[NSData dataWithContentsOfFile:[assets stringByAppendingPathComponent:
-                                                                        [name stringByAppendingString:@".h264"]]],
+                                                                        [name stringByAppendingString:bytes]]],
                             [NSMutableArray array]};
     NSString *index = [NSString stringWithContentsOfFile:[assets stringByAppendingPathComponent:
-                                                                     [name stringByAppendingString:@".idx"]]
+                                                                     [name stringByAppendingString:lines]]
                                                 encoding:NSUTF8StringEncoding
                                                    error:NULL];
     for (NSString *line in [index componentsSeparatedByString:@"\n"]) {
@@ -61,6 +62,10 @@ static struct stream load(NSString *assets, NSString *name) {
         }
     }
     return stream;
+}
+
+static struct stream load(NSString *assets, NSString *name) {
+    return load_as(assets, name, @".h264", @".idx");
 }
 
 /* Android's frame lines of one part of the log ("baseline", "main", "baseline reader", ...):
@@ -422,6 +427,76 @@ static void aNewSessionHandsOutTheOldOnesFramesFirst(NSString *assets, NSString 
     if (want.count != 15 + expected_frames(log, @"baseline").count) fail(test, @"not 15 of Main's frames in the log");
     compare(test, lines, want);
     table->destroy(table->context, handle);
+}
+
+/* Takes the decoder's frames into `lines`, each with its size; true once the end of the stream came. */
+static BOOL drain_sizes(uint64_t handle, NSMutableArray<NSString *> *lines) {
+    struct apkrt_video_frame frame;
+    while (table->peek(table->context, handle, &frame) == 0) {
+        const BOOL end = (frame.flags & APKRT_VIDEO_DECODER_END_OF_STREAM) != 0;
+        if (frame.size > 0) {
+            [lines addObject:[NSString stringWithFormat:@"%ux%u %@", frame.width, frame.height, frame_line(&frame)]];
+        }
+        table->pop(table->context, handle);
+        if (end) return YES;
+    }
+    return NO;
+}
+
+/* The streams one after another in one decoder, each frame with its size; nil without the end of the stream. */
+static NSArray<NSString *> *decode_in_one(uint32_t type, const struct stream *streams, NSUInteger count) {
+    const uint64_t handle = make(type);
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSUInteger index = 0; index < count; index++) {
+        const uint8_t *bytes = streams[index].bytes.bytes;
+        for (NSArray<NSNumber *> *unit in streams[index].units) {
+            for (int tries = 0; table->queue(table->context, handle, bytes + unit[0].longLongValue,
+                                             (size_t)unit[1].longLongValue, unit[2].longLongValue,
+                                             0) == -linux_eagain && tries < 1000; tries++) {
+                drain_sizes(handle, lines);
+                usleep(1000);
+            }
+        }
+    }
+    BOOL ended = NO;
+    int queued = -linux_eagain;
+    for (int tries = 0; !ended && tries < 5000; tries++) {
+        if (queued == -linux_eagain) {  // refused while eight frames are ready
+            queued = table->queue(table->context, handle, NULL, 0, 0, APKRT_VIDEO_DECODER_END_OF_STREAM);
+        }
+        ended = drain_sizes(handle, lines);
+        if (!ended) usleep(1000);
+    }
+    table->destroy(table->context, handle);
+    return ended ? lines : nil;
+}
+
+/* A stream of 320 x 180, one of 640 x 360 and the first again in one decoder, H.264, HEVC, and H.264 with the larger
+   one's SPS under ID 1 beside the smaller one's: every frame of each comes with its own size and samples, as each
+   stream gives them alone. */
+static void aStreamThatChangesItsSizeKeepsEveryFrame(NSString *sizes) {
+    const struct {
+        const char *test;
+        uint32_t type;
+        __unsafe_unretained NSString *other, *bytes, *index;
+    } kinds[] = {{"H.264 changes its size", APKRT_VIDEO_DECODER_AVC, @"large", @".h264", @".idx"},
+                 {"HEVC changes its size", APKRT_VIDEO_DECODER_HEVC, @"large", @".h265", @".idx5"},
+                 {"H.264 changes its size by another SPS", APKRT_VIDEO_DECODER_AVC, @"moved", @".h264", @".idx"}};
+    for (size_t kind = 0; kind < sizeof kinds / sizeof *kinds; kind++) {
+        const struct stream small = load_as(sizes, @"small", kinds[kind].bytes, kinds[kind].index);
+        const struct stream large = load_as(sizes, kinds[kind].other, kinds[kind].bytes, kinds[kind].index);
+        NSArray<NSString *> *small_alone = decode_in_one(kinds[kind].type, &small, 1);
+        NSArray<NSString *> *large_alone = decode_in_one(kinds[kind].type, &large, 1);
+        const struct stream all[] = {small, large, small};
+        NSArray<NSString *> *together = decode_in_one(kinds[kind].type, all, 3);
+        if (small_alone.count != 12 || large_alone.count != 12 || ![small_alone[0] hasPrefix:@"320x180 "] ||
+            ![large_alone[0] hasPrefix:@"640x360 "]) {
+            fail(kinds[kind].test, @"a stream alone does not decode to its 12 frames");
+            continue;
+        }
+        compare(kinds[kind].test, together,
+                [[small_alone arrayByAddingObjectsFromArray:large_alone] arrayByAddingObjectsFromArray:small_alone]);
+    }
 }
 
 #ifdef MINATO_VIDEO_DECODER_TESTING
@@ -1179,8 +1254,9 @@ static void aDestroyWithFramesAndInputHeldFreesThem(NSString *assets) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 3) {
-            fprintf(stderr, "Usage: graphics-video-decoder-test <assets directory> <media-codec-test.logcat>\n");
+        if (argc != 4) {
+            fprintf(stderr, "Usage: graphics-video-decoder-test <assets directory> <media-codec-test.logcat> "
+                            "<media-codec-adaptive-test's assets>\n");
             return 2;
         }
         table = minato_graphics_video_decoders();
@@ -1205,7 +1281,8 @@ int main(int argc, char **argv) {
 #ifdef MINATO_VIDEO_DECODER_TESTING
         aTurnedFrameIsTheFrameTurned(assets);
 #endif
-        int cases = 12;
+        aStreamThatChangesItsSizeKeepsEveryFrame(@(argv[3]));
+        int cases = 13;
 #ifdef MINATO_VIDEO_DECODER_TESTING
         lostUnitsAndAnEndedSessionLeaveTheDecoderWorking(assets, log);
         unitsVideoToolboxHoldsAndTheEndAreTaken(assets, log);

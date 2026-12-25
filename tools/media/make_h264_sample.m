@@ -9,7 +9,11 @@
    <1 for a key frame, else 0>"), which media-codec-test reads to queue one access unit per input buffer.
    With --bench (ADR-0060 e2c's iPhone measurement, media-bench-test): hd at 1920 x 1080 and uhd at 3840 x 2160, Main
    with reordering, 60 frames at 30 per second, the same picture, key frames every 15, at 8 and 20 Mbit/s.
-   Usage: make-h264-sample [--bench] <output directory> */
+   With --sizes (media-codec-adaptive-test, a stream that changes its size): small at 320 x 180 and large at 640 x 360,
+   Main with reordering, 12 frames at 30 per second, the same picture, one key frame, at 400 and 800 kbit/s; each as
+   H.264 (.h264) and as HEVC Main (.h265), with an index of its own (.idx, .idx5); and moved, large as H.264 with its
+   SPS under ID 1.
+   Usage: make-h264-sample [--bench | --sizes] <output directory> */
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
@@ -51,6 +55,8 @@ static CVPixelBufferRef frame_pixels(int frame) {
 @property NSMutableData *bytes;
 @property NSMutableString *index;
 @property OSStatus status;
+@property BOOL hevc;
+@property BOOL moved;  // the SPS under ID 1, which the PPS (still ID 0) names
 @end
 @implementation Stream
 @end
@@ -58,6 +64,45 @@ static CVPixelBufferRef frame_pixels(int frame) {
 static void append_start_code(NSMutableData *bytes) {
     static const uint8_t start[4] = {0, 0, 0, 1};
     [bytes appendBytes:start length:sizeof start];
+}
+
+/* One of the format's parameter sets, or their count. */
+static void parameter_set(BOOL hevc, CMFormatDescriptionRef description, size_t index, const uint8_t **set,
+                          size_t *size, size_t *count) {
+    if (hevc) {
+        CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(description, index, set, size, count, NULL);
+    } else {
+        CMVideoFormatDescriptionGetH264ParameterSetAtIndex(description, index, set, size, count, NULL);
+    }
+}
+
+/* An H.264 SPS or PPS of the encoder's (IDs 0) with the SPS's ID as 1: its Exp-Golomb code '1' written as '010', the
+   bits after it moved, without and again with the emulation prevention bytes. */
+static NSData *with_sps_id_one(const uint8_t *set, size_t size) {
+    NSMutableData *plain = [NSMutableData data], *out = [NSMutableData data];
+    for (size_t at = 0; at < size; at++) {
+        if (at >= 2 && set[at] == 3 && set[at - 1] == 0 && set[at - 2] == 0) continue;
+        [plain appendBytes:set + at length:1];
+    }
+    const uint8_t *in = plain.bytes;
+    // The SPS's ID after its header, profile, constraints and level; the PPS's second code after its own ID's '1'.
+    const size_t id = (in[0] & 31) == 7 ? 4 * 8 : 8 + 1;
+    size_t end = plain.length * 8;
+    while (end > 0 && ((in[(end - 1) / 8] >> (7 - (end - 1) % 8)) & 1) == 0) end--;  // after the stop bit
+    NSMutableData *moved = [NSMutableData dataWithLength:(end + 2 + 7) / 8];
+    uint8_t *bits = moved.mutableBytes;
+    for (size_t at = 0; at < end; at++) {
+        const size_t to = at < id ? at : at == id ? at + 1 : at + 2;
+        if ((in[at / 8] >> (7 - at % 8)) & 1) bits[to / 8] |= (uint8_t)(1 << (7 - to % 8));
+    }
+    int zeros = 0;
+    for (size_t at = 0; at < moved.length; at++) {
+        static const uint8_t prevention = 3;
+        if (zeros >= 2 && bits[at] <= 3) [out appendBytes:&prevention length:1], zeros = 0;
+        [out appendBytes:bits + at length:1];
+        zeros = bits[at] == 0 ? zeros + 1 : 0;
+    }
+    return out;
 }
 
 /* Appends one encoded frame as an Annex B access unit and its index line. */
@@ -75,13 +120,14 @@ static void encoded(void *context, void *frame, OSStatus status, VTEncodeInfoFla
     if (key) {
         CMFormatDescriptionRef description = CMSampleBufferGetFormatDescription(sample);
         size_t count = 0;
-        CMVideoFormatDescriptionGetH264ParameterSetAtIndex(description, 0, NULL, NULL, &count, NULL);
+        parameter_set(stream.hevc, description, 0, NULL, NULL, &count);
         for (size_t index = 0; index < count; index++) {
             const uint8_t *set = NULL;
             size_t size = 0;
-            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(description, index, &set, &size, NULL, NULL);
+            parameter_set(stream.hevc, description, index, &set, &size, NULL);
             append_start_code(stream.bytes);
-            [stream.bytes appendBytes:set length:size];
+            [stream.bytes appendData:stream.moved ? with_sps_id_one(set, size)
+                                                  : [NSData dataWithBytes:set length:size]];
         }
     }
     CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
@@ -109,15 +155,18 @@ static void encoded(void *context, void *frame, OSStatus status, VTEncodeInfoFla
                                (long long)(CMTimeGetSeconds(pts) * 1000000.0 + 0.5), key ? 1 : 0];
 }
 
-static int make(NSString *directory, NSString *name, CFStringRef profile, BOOL reorder, int bit_rate) {
+static int make(NSString *directory, NSString *name, CFStringRef profile, BOOL reorder, int bit_rate, BOOL hevc) {
     Stream *stream = [Stream new];
+    stream.hevc = hevc;
+    stream.moved = [name isEqualToString:@"moved"];
     stream.bytes = [NSMutableData data];
     stream.index = [NSMutableString string];
     VTCompressionSessionRef session = NULL;
-    OSStatus status = VTCompressionSessionCreate(NULL, stream_width, stream_height, kCMVideoCodecType_H264, NULL, NULL,
+    OSStatus status = VTCompressionSessionCreate(NULL, stream_width, stream_height,
+                                                 hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264, NULL, NULL,
                                                  NULL, encoded, (__bridge void *)stream, &session);
     if (status != noErr) {
-        fprintf(stderr, "make-h264-sample: no H.264 encoder (%d)\n", (int)status);
+        fprintf(stderr, "make-h264-sample: no %s encoder (%d)\n", hevc ? "HEVC" : "H.264", (int)status);
         return 1;
     }
     VTSessionSetProperty(session, kVTCompressionPropertyKey_ProfileLevel, profile);
@@ -149,8 +198,9 @@ static int make(NSString *directory, NSString *name, CFStringRef profile, BOOL r
         return 1;
     }
     NSString *base = [directory stringByAppendingPathComponent:name];
-    if (![stream.bytes writeToFile:[base stringByAppendingString:@".h264"] atomically:YES] ||
-        ![stream.index writeToFile:[base stringByAppendingString:@".idx"] atomically:YES
+    if (![stream.bytes writeToFile:[base stringByAppendingString:hevc ? @".h265" : @".h264"]
+                       atomically:YES] ||
+        ![stream.index writeToFile:[base stringByAppendingString:hevc ? @".idx5" : @".idx"] atomically:YES
                           encoding:NSUTF8StringEncoding
                              error:NULL]) {
         fprintf(stderr, "make-h264-sample: cannot write %s\n", base.UTF8String);
@@ -164,19 +214,33 @@ static int make(NSString *directory, NSString *name, CFStringRef profile, BOOL r
 int main(int argc, char **argv) {
     @autoreleasepool {
         const BOOL bench = argc == 3 && strcmp(argv[1], "--bench") == 0;
-        if (argc != 2 && !bench) {
-            fprintf(stderr, "Usage: make-h264-sample [--bench] <output directory>\n");
+        const BOOL sizes = argc == 3 && strcmp(argv[1], "--sizes") == 0;
+        if (argc != 2 && !bench && !sizes) {
+            fprintf(stderr, "Usage: make-h264-sample [--bench | --sizes] <output directory>\n");
             return 2;
         }
         NSString *directory = @(argv[argc - 1]);
+        const CFStringRef main_profile = kVTProfileLevel_H264_Main_AutoLevel;
+        if (sizes) {
+            const CFStringRef hevc_main = kVTProfileLevel_HEVC_Main_AutoLevel;
+            stream_frames = 12;
+            if (make(directory, @"small", main_profile, YES, 400000, NO) ||
+                make(directory, @"small", hevc_main, YES, 400000, YES)) {
+                return 1;
+            }
+            stream_width = 640, stream_height = 360;
+            return make(directory, @"large", main_profile, YES, 800000, NO) ||
+                   make(directory, @"moved", main_profile, YES, 800000, NO) ||
+                   make(directory, @"large", hevc_main, YES, 800000, YES);
+        }
         if (!bench) {
-            return make(directory, @"baseline", kVTProfileLevel_H264_Baseline_AutoLevel, NO, 400000) ||
-                   make(directory, @"main", kVTProfileLevel_H264_Main_AutoLevel, YES, 400000);
+            return make(directory, @"baseline", kVTProfileLevel_H264_Baseline_AutoLevel, NO, 400000, NO) ||
+                   make(directory, @"main", main_profile, YES, 400000, NO);
         }
         stream_frames = 60;
         stream_width = 1920, stream_height = 1080;
-        if (make(directory, @"hd", kVTProfileLevel_H264_Main_AutoLevel, YES, 8000000)) return 1;
+        if (make(directory, @"hd", main_profile, YES, 8000000, NO)) return 1;
         stream_width = 3840, stream_height = 2160;
-        return make(directory, @"uhd", kVTProfileLevel_H264_Main_AutoLevel, YES, 20000000);
+        return make(directory, @"uhd", main_profile, YES, 20000000, NO);
     }
 }

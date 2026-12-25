@@ -10,14 +10,17 @@
 //   stop, which ends the asynchronous mode too, and at reset, which every state and an error lead to. flush keeps the
 //   codec started; in asynchronous mode it is flushed then, without a callback until start [verified:
 //   media-codec-flush-test]. A call in the wrong state answers AMEDIA_ERROR_INVALID_OPERATION.
-// - Input: four buffers of max-input-size bytes (the format's, else width x height x 3 / 2, at least 1 MiB); a queued
-//   one is copied at once, so its buffer is free again; the units the host does not take yet wait in order and go
-//   at the next call, so that queueInputBuffer never fails for a host that is behind.
+// - Input: four buffers of max-input-size bytes (the format's, else width x height x 3 / 2, at least 1 MiB, with
+//   max-width and max-height where those are larger); a queued one is copied at once, so its buffer is free again; the
+//   units the host does not take yet wait in order and go at the next call, so that queueInputBuffer never fails for a
+//   host that is behind.
 // - Output: eight buffers. Each call pumps the host: queued units in, decoded frames out into free output buffers,
 //   NV12 (COLOR_FormatYUV420SemiPlanar, 21) with the host's rows. INFO_OUTPUT_FORMAT_CHANGED comes before the first
-//   frame and before a frame of another size; the output format has the size, stride, slice height, color format and
-//   the crop ("crop", a rect, AMEDIAFORMAT_KEY_DISPLAY_CROP). The end of the stream is an output buffer of size 0 with
-//   AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM.
+//   frame and before a frame of another size, which the stream may change to at any key frame (adaptive playback); the
+//   output format has the size, stride, slice height, color format and the crop ("crop", a rect,
+//   AMEDIAFORMAT_KEY_DISPLAY_CROP). The change rides the buffer it comes with, after every frame of the old size, and
+//   a buffer the app holds keeps its own format (AMediaCodec_getBufferFormat) [verified: media-codec-adaptive-test].
+//   The end of the stream is an output buffer of size 0 with AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM.
 // - A wait (dequeue with a timeout) polls the host every 2 ms, as its decoder calls back on its own threads. A flush,
 //   stop, reset or delete on another thread ends it with AMEDIA_ERROR_INVALID_OPERATION, as Android cancels a pending
 //   dequeue; the delete frees the codec after the last wait has ended.
@@ -26,8 +29,9 @@
 // - Surface output (ADR-0060 e2c): configured with a window of libnativewindow's queue (a SurfaceTexture's, an
 //   ImageReader's, an AImageReader's), the host keeps the frames and an output buffer holds a frame's token, with no
 //   bytes (getOutputBuffer NULL, as Android's) and the frame's NV12 size as its BufferInfo size; the output format's
-//   color format is COLOR_FormatSurface. releaseOutputBuffer with render dequeues a slot of the window, has the host
-//   draw the frame into its buffer and queues it at the frame's time (or releaseOutputBufferAtTime's), else the frame
+//   color format is COLOR_FormatSurface. releaseOutputBuffer with render dequeues a slot of the window in the frame's
+//   size, whatever its consumer's default size, as Android's codec does, has the host draw the frame into its buffer
+//   and queues it at the frame's time (or releaseOutputBufferAtTime's), else the frame
 //   goes undrawn; setOutputSurface changes the window to another queue's. The codec claims the window as its producer
 //   from configure to its end (minato_ANativeWindow_claim, as Android's codec connects to its surface): a CPU lock, a
 //   writer, an EGL window surface or another codec on it is refused after the claim, so that no other producer holds
@@ -425,8 +429,10 @@ struct Output {
     Bytes bytes;
     AMediaCodecBufferInfo info;
     uint64_t token;  // a surface decoder's frame, 0 for none
+    int32_t width, height;  // the token's frame's
     enum { kFree, kReady, kHeld } state;
-    AMediaFormat *format;  // an audio decoder's format change that comes with the buffer, NULL for none
+    AMediaFormat *format;  // the format change that comes with the buffer, NULL for none
+    AMediaFormat *own;     // a held buffer's format once the codec's is another, NULL while it is the codec's
     bool decoded;          // the format is the decoder's, not configure's again after a flush
     bool format_only;      // no buffer for the app: the format change alone (configure's again after a flush)
 };
@@ -488,8 +494,7 @@ struct AMediaCodec {
     Output outputs[kOutputs];
     int ready[kOutputs];  // output buffers in order, from ready_head
     int ready_head, ready_count;
-    bool format_changed;  // to report before the next output buffer
-    uint32_t frame_width, frame_height, frame_stride, frame_slice;
+    uint32_t frame_width, frame_height, frame_stride, frame_slice;  // of the last format a buffer came with
     bool ended;  // the end of the stream came out
     media_status_t error;
     bool failed;  // an error reached the app: stop and flush answer AMEDIA_ERROR_INVALID_OPERATION from then on
@@ -567,10 +572,9 @@ void push_units(AMediaCodec *codec) {
 }
 
 /// The output format of a frame of this size and rows, with the codec's lock held.
-void set_output_format(AMediaCodec *codec, const apkrt_video_decoder &frame) {
-    if (codec->output_format == nullptr) codec->output_format = AMediaFormat_new();
-    AMediaFormat *format = codec->output_format;
-    if (format == nullptr) return;
+AMediaFormat *frame_format(const AMediaCodec *codec, const apkrt_video_decoder &frame) {
+    AMediaFormat *format = AMediaFormat_new();
+    if (format == nullptr) return nullptr;
     AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, "video/raw");
     AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, static_cast<int32_t>(frame.width));
     AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, static_cast<int32_t>(frame.height));
@@ -582,9 +586,7 @@ void set_output_format(AMediaCodec *codec, const apkrt_video_decoder &frame) {
                           codec->window != nullptr ? kColorFormatSurface : kColorFormatYuv420SemiPlanar);
     AMediaFormat_setRect(format, AMEDIAFORMAT_KEY_DISPLAY_CROP, frame.crop_left, frame.crop_top, frame.crop_right,
                          frame.crop_bottom);
-    codec->frame_width = frame.width, codec->frame_height = frame.height;
-    codec->frame_stride = frame.stride, codec->frame_slice = frame.slice_height;
-    codec->format_changed = true;
+    return format;
 }
 
 /// Takes the host's decoded frames into free output buffers, with the codec's lock held.
@@ -620,9 +622,12 @@ void pull_frames(AMediaCodec *codec) {
         const bool end = (call.flags & APKRT_VIDEO_DECODER_END_OF_STREAM) != 0;
         if (!end && (call.width != codec->frame_width || call.height != codec->frame_height ||
                      call.stride != codec->frame_stride || call.slice_height != codec->frame_slice)) {
-            set_output_format(codec, call);
+            output.format = frame_format(codec, call);
+            codec->frame_width = call.width, codec->frame_height = call.height;
+            codec->frame_stride = call.stride, codec->frame_slice = call.slice_height;
         }
         output.token = codec->window != nullptr && !end ? call.data : 0;
+        output.width = static_cast<int32_t>(call.width), output.height = static_cast<int32_t>(call.height);
         // A surface's frame has no bytes here: its size is its NV12's, as a ByteBuffer frame's would be.
         const uint64_t size = output.token != 0 ? uint64_t{call.width} * call.height * 3 / 2 : call.size;
         output.info = AMediaCodecBufferInfo{0, static_cast<int32_t>(size), call.time_us,
@@ -1076,11 +1081,17 @@ void push_audio(AMediaCodec *codec) {
     }
 }
 
-/// Whether the next ready buffer comes with a format change; it is then the output format, given to the app.
+/// Whether the next ready buffer comes with a format change; it is then the output format, given to the app. The
+/// buffers the app holds keep the one they came with.
 bool take_format(AMediaCodec *codec) {
     if (codec->ready_count == 0) return false;
     Output &next = codec->outputs[codec->ready[codec->ready_head]];
     if (next.format == nullptr) return false;
+    for (Output &output : codec->outputs) {
+        if (output.state != Output::kHeld || output.own != nullptr || codec->output_format == nullptr) continue;
+        output.own = AMediaFormat_new();
+        if (output.own != nullptr) AMediaFormat_copy(output.own, codec->output_format);
+    }
     AMediaFormat_delete(codec->output_format);
     codec->output_format = next.format;
     next.format = nullptr;
@@ -1350,13 +1361,23 @@ int take_ready(AMediaCodec *codec) {
     return index;
 }
 
-/// Drops every unit and frame, with the codec's lock held.
+/// An output buffer the app gave back, free again.
+void free_output_buffer(Output &output) {
+    output.state = Output::kFree;
+    AMediaFormat_delete(output.own);
+    output.own = nullptr;
+}
+
+/// Drops every unit and frame, with the codec's lock held. A video format the app never saw comes again with the next
+/// frame.
 void drop_buffers(AMediaCodec *codec) {
     codec->waiting_head = codec->waiting_count = 0;
     codec->ready_head = codec->ready_count = 0;
     for (auto &output : codec->outputs) {
-        output.state = Output::kFree, output.token = 0;  // the runtime ended the tokens
+        free_output_buffer(output);
+        output.token = 0;  // the runtime ended the tokens
         output.format_only = false;
+        if (output.format != nullptr) codec->frame_width = 0;
         AMediaFormat_delete(output.format);
         output.format = nullptr;
     }
@@ -1406,6 +1427,8 @@ void end_decoder(AMediaCodec *codec) {
 /// Ends the surface and the codec's claim of it, with the codec's lock held.
 void end_window(AMediaCodec *codec) {
     if (codec->window != nullptr) {
+        // The size release_frame gave a queue's window, as Android's disconnect does; a host window's is the app's.
+        if (codec->host_window == 0) ANativeWindow_setBuffersGeometry(codec->window, 0, 0, 0);
         window_functions()->unclaim(codec->window);
         ANativeWindow_release(codec->window);
     }
@@ -1431,13 +1454,13 @@ void make_anew(AMediaCodec *codec) {
 /// What release_frame did with a frame.
 enum class Released { kDropped, kRendered, kWindowGone };
 
-/// A surface decoder's frame of `token` drawn into a slot of the window and queued at `timestamp_ns`, or with
-/// `render` false dropped, with the codec's lock held. A slot the host cannot draw into goes back free, and the
+/// A surface decoder's frame drawn into a slot of the window, in the frame's size, and queued at `timestamp_ns`, or
+/// with `render` false dropped, with the codec's lock held. A slot the host cannot draw into goes back free, and the
 /// frame with it. Into a host window the host draws and presents it itself, at `timestamp_ns` when `at_time`.
-Released release_frame(AMediaCodec *codec, uint64_t token, bool render, int64_t timestamp_ns, bool at_time) {
+Released release_frame(AMediaCodec *codec, const Output &frame, bool render, int64_t timestamp_ns, bool at_time) {
     apkrt_video_decoder call{};
     call.id = codec->decoder;
-    call.data = token;
+    call.data = frame.token;
     if (render && codec->host_window != 0) {
         call.size = codec->host_window;
         call.time_us = at_time && timestamp_ns > 0 ? timestamp_ns / 1000 : 0;
@@ -1451,6 +1474,7 @@ Released release_frame(AMediaCodec *codec, uint64_t token, bool render, int64_t 
     AHardwareBuffer *buffer = nullptr;
     int32_t slot = -1;
     uint64_t buffer_id = 0;
+    if (render) ANativeWindow_setBuffersGeometry(codec->window, frame.width, frame.height, 0);
     if (!render || functions == nullptr || functions->dequeue(codec->window, &buffer, &slot) != 0) {
         video_call(APKRT_VIDEO_DECODER_DISCARD, reinterpret_cast<uintptr_t>(&call));
         return Released::kDropped;
@@ -1508,7 +1532,7 @@ media_status_t release_output(AMediaCodec *codec, size_t index, bool render, int
         if (output.token != 0) {
             time_us = output.info.presentationTimeUs;
             rendered_ns = timestamp_ns >= 0 ? timestamp_ns : minato_media_time_ns(time_us);
-            const Released released = release_frame(codec, output.token, render, rendered_ns, timestamp_ns >= 0);
+            const Released released = release_frame(codec, output, render, rendered_ns, timestamp_ns >= 0);
             output.token = 0;
             if (released == Released::kWindowGone) {
                 release_itself(codec);
@@ -1519,7 +1543,7 @@ media_status_t release_output(AMediaCodec *codec, size_t index, bool render, int
                 userdata = codec->rendered_userdata;
             }
         }
-        output.state = Output::kFree;
+        free_output_buffer(output);
         pump(codec);
     }
     if (callback != nullptr) callback(codec, userdata, time_us, rendered_ns);
@@ -1574,8 +1598,7 @@ void *run_callbacks(void *argument) {
             called = true;
         }
         if (codec->ready_count > 0 && calling()) {
-            if (take_format(codec) || (codec->format_changed && codec->output_format != nullptr)) {
-                codec->format_changed = false;
+            if (take_format(codec)) {
                 AMediaFormat *format = AMediaFormat_new();
                 if (format != nullptr) AMediaFormat_copy(format, codec->output_format);
                 call_out([&](const auto &callbacks, void *userdata) {
@@ -1882,7 +1905,6 @@ media_status_t flush_audio(AMediaCodec *codec) {
 
 /// The end of start: the codec started, and in asynchronous mode its thread, with the codec's lock held.
 media_status_t start_running(AMediaCodec *codec) {
-    codec->format_changed = false;
     codec->state = AMediaCodec::kStarted;
     if (codec->asynchronous) {
         codec->stopping = false;
@@ -2021,7 +2043,13 @@ media_status_t AMediaCodec_configure(AMediaCodec *codec, const AMediaFormat *for
         }
         memcpy(codec->codec_data.data + used, data, size);
     }
-    const size_t frame = static_cast<size_t>(width) * static_cast<size_t>(height) * 3 / 2;
+    // The largest frame the stream may change to, where the format names one.
+    int32_t max_width = 0, max_height = 0;
+    if (!AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_MAX_WIDTH, &max_width) || max_width < width) max_width = width;
+    if (!AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_MAX_HEIGHT, &max_height) || max_height < height) {
+        max_height = height;
+    }
+    const size_t frame = static_cast<size_t>(max_width) * static_cast<size_t>(max_height) * 3 / 2;
     size_t capacity = AMediaFormat_getInt32(asked, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, &max_input) && max_input > 0
                           ? static_cast<size_t>(max_input)
                           : (frame > (1u << 20) ? frame : (1u << 20));
@@ -2169,10 +2197,6 @@ ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *codec, AMediaCodecBufferInf
     const ssize_t waited = wait_for(codec, timeout_us, [&] { return codec->ready_count > 0; });
     if (waited != AMEDIA_OK) return waited;
     if (take_format(codec)) return AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED;
-    if (codec->format_changed) {
-        codec->format_changed = false;
-        return AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED;
-    }
     const int index = take_ready(codec);
     *info = codec->outputs[index].info;
     return index;
@@ -2213,8 +2237,15 @@ AMediaFormat *AMediaCodec_getInputFormat(AMediaCodec *codec) {
     return copy;
 }
 
-AMediaFormat *AMediaCodec_getBufferFormat(AMediaCodec *codec, size_t) {
-    return AMediaCodec_getOutputFormat(codec);
+AMediaFormat *AMediaCodec_getBufferFormat(AMediaCodec *codec, size_t index) {
+    if (codec == nullptr || index >= kOutputs) return nullptr;
+    Lock hold(&codec->mutex);
+    const Output &output = codec->outputs[index];
+    if (codec->state != AMediaCodec::kStarted || output.state != Output::kHeld) return nullptr;  // not the app's
+    AMediaFormat *copy = AMediaFormat_new();
+    AMediaFormat *format = output.own != nullptr ? output.own : codec->output_format;
+    if (copy != nullptr && format != nullptr) AMediaFormat_copy(copy, format);
+    return copy;
 }
 
 media_status_t AMediaCodec_signalEndOfInputStream(AMediaCodec *) {

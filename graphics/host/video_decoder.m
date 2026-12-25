@@ -1,9 +1,12 @@
 /* graphics/host's video decoders (ADR-0060 e2b3), which minato_graphics_set_providers gives the runtime
    (apkrt_set_video_decoders, whose contract they keep): one VTDecompressionSession per decoder, H.264 and HEVC.
    - Input: an access unit in Annex B, as MediaCodec takes it. Its parameter sets (H.264's SPS and PPS, HEVC's VPS,
-     SPS and PPS), from the codec data or in the stream, are kept by their IDs (video_parameters.c), every one of them
-     in the format description; a set of a new ID, or one whose ID comes with other bytes, makes a new session, after
-     the old one's frames, and a set that comes again as it was changes nothing (H.264's nal_ref_idc aside). Access
+     SPS and PPS), from the codec data or in the stream, are kept by their IDs (video_parameters.c). The format
+     description has the active SPS, the one the access unit's first slice names through its PPS, with every PPS that
+     names it and HEVC's VPS that it names: VideoToolbox takes the size from the first SPS, so that an older one beside
+     it would lose every frame of a stream that goes on in another size under another ID. Where these change, a new
+     session decodes the unit, after the old one's frames; a set that comes again as it was (H.264's nal_ref_idc aside),
+     or that the active one has no part in, changes nothing. Without a slice whose sets can be read, all of them. Access
      unit delimiters go; the other NAL units are decoded, each with a 4-byte length as VideoToolbox takes them. A
      unit before any parameter set, or one VideoToolbox refuses, decodes to nothing, as garbage does on Android's
      software decoder [inferred].
@@ -107,7 +110,9 @@ enum { max_sps_ids = 32, max_pps_ids = 256 };
     int sps_depth[max_sps_ids];                          // each SPS's reorder depth, -1 for none
     int pps_sps[max_pps_ids];                            // the SPS each PPS names, -1 for none
     int pending_depth;                                   // the active SPS's, for the next unit's session; -1 for none
-    BOOL parameters_changed;  // since the session's format description
+    int active_sps;                                      // the last slice's, -1 for none
+    BOOL parameters_changed;             // a set or the active SPS, since the session's sets were chosen
+    NSArray<NSData *> *session_sets;     // the session's format description's
     CMVideoFormatDescriptionRef format;
     VTDecompressionSessionRef session;
     pthread_mutex_t mutex;  // for the fields below, VideoToolbox's threads and the runtime's
@@ -131,6 +136,7 @@ enum { max_sps_ids = 32, max_pps_ids = 256 };
         held = [NSMutableArray array];
         reorder_depth = 16;
         pending_depth = -1;
+        active_sps = -1;
         in_flight = [NSMutableIndexSet indexSet];
         next_token = 1;
         waiting = [NSMutableDictionary dictionary];
@@ -279,6 +285,7 @@ static void read_units(MinatoVideoDecoder *decoder, const uint8_t *bytes, size_t
             const int sps = pps >= 0 && pps < max_pps_ids ? decoder->pps_sps[pps] : -1;
             const int depth = sps >= 0 && sps < max_sps_ids ? decoder->sps_depth[sps] : -1;
             if (depth >= 0) decoder->pending_depth = depth;  // after the old session's frames
+            if (sps != decoder->active_sps) decoder->active_sps = sps, decoder->parameters_changed = YES;
         }
         if (length > UINT32_MAX) return;
         const uint8_t length_bytes[4] = {(uint8_t)(length >> 24), (uint8_t)(length >> 16), (uint8_t)(length >> 8),
@@ -417,30 +424,51 @@ static void session_gone(MinatoVideoDecoder *decoder) {
     });
 }
 
-/* A session for the stream's parameter sets, the old one's frames first; NO while they are incomplete or refused. */
+/* The parameter sets of the active SPS, the VPS first (HEVC), then the SPS and its PPSs by their IDs; every set the
+   stream gave while no slice named one. */
+static NSArray<NSData *> *active_sets(MinatoVideoDecoder *decoder, BOOL hevc) {
+    NSData *sps = decoder->active_sps >= 0 ? decoder->sets[1][@(decoder->active_sps)] : nil;
+    // HEVC's sps_video_parameter_set_id: the four bits after the NAL unit's header of two bytes.
+    const int vps = hevc && sps.length > 2 ? ((const uint8_t *)sps.bytes)[2] >> 4 : -1;
+    NSMutableArray<NSData *> *chosen = [NSMutableArray array];
+    for (int which = hevc ? 0 : 1; which < 3; which++) {
+        NSArray<NSNumber *> *ids = [decoder->sets[which].allKeys sortedArrayUsingSelector:@selector(compare:)];
+        for (NSNumber *id in ids) {
+            const int number = id.intValue;
+            const BOOL named = which == 0   ? number == vps
+                               : which == 1 ? number == decoder->active_sps
+                                            : decoder->pps_sps[number] == decoder->active_sps;
+            if (sps == nil || named) [chosen addObject:decoder->sets[which][id]];
+        }
+    }
+    return chosen;
+}
+
+/* A session for the active parameter sets, the old one's frames first; NO while they are incomplete or refused. */
 static BOOL ensure_session(MinatoVideoDecoder *decoder) {
     if (decoder->session != NULL && !decoder->parameters_changed) return YES;
     const BOOL hevc = decoder->type == APKRT_VIDEO_DECODER_HEVC;
     if (decoder->sets[1].count == 0 || decoder->sets[2].count == 0 || (hevc && decoder->sets[0].count == 0)) return NO;
+    NSArray<NSData *> *chosen = active_sets(decoder, hevc);
+    if (decoder->session != NULL && [chosen isEqualToArray:decoder->session_sets]) {
+        decoder->parameters_changed = NO;
+        return YES;
+    }
     if (decoder->session != NULL) {
         VTDecompressionSessionFinishDelayedFrames(decoder->session);
         end_session(decoder);
         session_gone(decoder);
     }
     decoder->parameters_changed = NO;
+    decoder->session_sets = chosen;
     CMVideoFormatDescriptionRef format = NULL;
     OSStatus status;
-    // Every set, VPSs first (HEVC), then SPSs and PPSs, each kind by its IDs: at most 16 + 32 + 256, which the
-    // parser's limits on the IDs keep to; more are refused here as well.
+    // At most 16 + 32 + 256, which the parser's limits on the IDs keep to; more are refused here as well.
     const uint8_t *sets[16 + 32 + 256];
     size_t sizes[16 + 32 + 256], count = 0;
-    for (int which = hevc ? 0 : 1; which < 3; which++) {
-        NSArray<NSNumber *> *ids = [decoder->sets[which].allKeys sortedArrayUsingSelector:@selector(compare:)];
-        for (NSNumber *id in ids) {
-            if (count == sizeof sets / sizeof *sets) return NO;
-            NSData *data = decoder->sets[which][id];
-            sets[count] = data.bytes, sizes[count] = data.length, count++;
-        }
+    for (NSData *data in chosen) {
+        if (count == sizeof sets / sizeof *sets) return NO;
+        sets[count] = data.bytes, sizes[count] = data.length, count++;
     }
     if (hevc) {
         status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, count, sets, sizes, 4, NULL, &format);

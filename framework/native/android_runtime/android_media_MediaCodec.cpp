@@ -597,7 +597,10 @@ jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint inde
     if (codec == nullptr || input || index < 0) return nullptr;
     size_t size = 0;
     uint8_t *data = AMediaCodec_getOutputBuffer(codec, static_cast<size_t>(index), &size);
-    AMediaFormat *format = AMediaCodec_getOutputFormat(codec);
+    if (data == nullptr) return nullptr;
+    // The buffer's own format: the codec's may be another by now.
+    AMediaFormat *format = AMediaCodec_getBufferFormat(codec, static_cast<size_t>(index));
+    if (format == nullptr) return nullptr;
     int32_t width = 0, height = 0, stride = 0, slice = 0, left = 0, top = 0, right = -1, bottom = -1;
     AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_WIDTH, &width);
     AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_HEIGHT, &height);
@@ -608,7 +611,7 @@ jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint inde
     }
     AMediaFormat_delete(format);
     const size_t frame = static_cast<size_t>(stride) * static_cast<size_t>(slice + (slice + 1) / 2);
-    if (data == nullptr || width <= 0 || height <= 0 || stride < width || slice < height || size < frame) {
+    if (width <= 0 || height <= 0 || stride < width || slice < height || size < frame) {
         return nullptr;
     }
     // MediaImage2 (media/hardware/VideoAPI.h): type, planes, width, height, bit depth, allocated bit depth, then four
@@ -645,8 +648,17 @@ jobject MediaCodec_getFormatNative(JNIEnv *env, jobject thiz, jboolean input) {
     return map;
 }
 
-jobject MediaCodec_getOutputFormatNative(JNIEnv *env, jobject thiz, jint) {
-    return MediaCodec_getFormatNative(env, thiz, JNI_FALSE);
+jobject MediaCodec_getOutputFormatNative(JNIEnv *env, jobject thiz, jint index) {
+    const Live codec = live(env, thiz);
+    if (codec == nullptr) return nullptr;
+    AMediaFormat *format = index >= 0 ? AMediaCodec_getBufferFormat(codec, static_cast<size_t>(index)) : nullptr;
+    if (format == nullptr) {  // not a buffer the app holds
+        throw_status(env, AMEDIA_ERROR_INVALID_OPERATION, "getOutputFormat");
+        return nullptr;
+    }
+    jobject map = map_of(env, format);
+    AMediaFormat_delete(format);
+    return map;
 }
 
 jstring MediaCodec_getCanonicalName(JNIEnv *env, jobject thiz) {

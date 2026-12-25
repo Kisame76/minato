@@ -414,7 +414,7 @@ if(TARGET minato_graphics_host)
   add_test(NAME graphics.window_readback COMMAND graphics-window-readback-test)
   set_tests_properties(graphics.window_readback PROPERTIES TIMEOUT 60)
   # ADR-0060 e2b3: graphics/host's video decoders (video_decoder.m) on media-codec-test's streams, each frame against
-  # Android 15's (fixtures/expected/media-codec-test.logcat).
+  # Android 15's (fixtures/expected/media-codec-test.logcat); and on media-codec-adaptive-test's, which change the size.
   add_executable(graphics-video-decoder-test video_decoder_test.m)
   target_include_directories(graphics-video-decoder-test PRIVATE ../host)
   target_link_libraries(graphics-video-decoder-test PRIVATE minato_graphics_host apkrt apk_defaults z
@@ -422,7 +422,8 @@ if(TARGET minato_graphics_host)
   set_source_files_properties(video_decoder_test.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   add_test(NAME graphics.video_decoder COMMAND graphics-video-decoder-test
     "${PROJECT_SOURCE_DIR}/fixtures/apps/media-codec-test/assets"
-    "${PROJECT_SOURCE_DIR}/fixtures/expected/media-codec-test.logcat")
+    "${PROJECT_SOURCE_DIR}/fixtures/expected/media-codec-test.logcat"
+    "${PROJECT_SOURCE_DIR}/fixtures/apps/media-codec-adaptive-test/assets")
   set_tests_properties(graphics.video_decoder PROPERTIES TIMEOUT 120)
   # The same cases with the decoders' own sources under AddressSanitizer, which the library's copies run without (on
   # guest stacks): the NAL units' split, the units' copy with their lengths, the parameter sets' list, the images' copy;
@@ -443,7 +444,8 @@ if(TARGET minato_graphics_host)
     "-fmodules;-fobjc-arc")
   add_test(NAME graphics.video_decoder_asan COMMAND graphics-video-decoder-asan-test
     "${PROJECT_SOURCE_DIR}/fixtures/apps/media-codec-test/assets"
-    "${PROJECT_SOURCE_DIR}/fixtures/expected/media-codec-test.logcat")
+    "${PROJECT_SOURCE_DIR}/fixtures/expected/media-codec-test.logcat"
+    "${PROJECT_SOURCE_DIR}/fixtures/apps/media-codec-adaptive-test/assets")
   set_tests_properties(graphics.video_decoder_asan PROPERTIES TIMEOUT 240)
   # The reorder depth from a stream's SPS (graphics/host/video_parameters.c), against hostile bytes.
   add_executable(graphics-video-parameters-test video_parameters_test.c ../host/video_parameters.c)

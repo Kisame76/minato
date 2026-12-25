@@ -6,7 +6,8 @@
 # media-codec-test): H.264 decoded in ByteBuffer mode from Minato's own streams, synchronously, asynchronously and
 # across a flush, each frame by its time, flags and its samples' CRC32s, the refusals, and the NDK's AMediaCodec
 # through the app's JNI library; ADR-0060 e2c: frames rendered into ImageReader's, AImageReader's and a
-# SurfaceTexture's surfaces. The decoder runs on graphics/host's VideoToolbox through graphics-run.
+# SurfaceTexture's surfaces. The decoder runs on graphics/host's VideoToolbox through graphics-run. Then
+# media-codec-adaptive-test the same way: H.264 and HEVC streams that change their size in one decoder.
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh, tools/build-framework-res.sh and
 # tools/build-angle.sh first.
 # Usage: tools/media-codec-check.sh
@@ -24,11 +25,14 @@ cmake --preset macos -B "$NATIVE" >/dev/null
 cmake --build "$NATIVE" --target apk-run apk-convert graphics-run >/dev/null
 tools/build-framework-native.sh >/dev/null
 tools/build-framework.sh >/dev/null
-tools/build-java-test-app.sh media-codec-test >/dev/null
-app=media-codec-test
-MINATO_ANGLE="$ANGLE" python3 framework/tests/java_app_run.py "$app" io.github.kisame76.minato.test.mediacodec \
-  io.github.kisame76.minato.test.mediacodec.MediaCodecApplication build/art build/bionic/lib \
-  build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
-  "$NATIVE/importer/converter/apk-convert" "$NATIVE/graphics/tests/graphics-run" "build/$app-check" \
-  build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
-  "build/$app/$app.apk" fixtures/expected/media-codec-test.logcat
+for app in media-codec-test:mediacodec.MediaCodecApplication \
+  media-codec-adaptive-test:mediacodecadaptive.AdaptiveApplication; do
+  class="io.github.kisame76.minato.test.${app#*:}"
+  app="${app%%:*}"
+  tools/build-java-test-app.sh "$app" >/dev/null
+  MINATO_ANGLE="$ANGLE" python3 framework/tests/java_app_run.py "$app" "${class%.*}" "$class" build/art \
+    build/bionic/lib build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
+    "$NATIVE/importer/converter/apk-convert" "$NATIVE/graphics/tests/graphics-run" "build/$app-check" \
+    build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
+    "build/$app/$app.apk" "fixtures/expected/$app.logcat"
+done

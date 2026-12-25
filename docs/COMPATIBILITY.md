@@ -204,7 +204,8 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   the app's whole mix, `MediaPlayer` included, after the effects and the player's volume, also while a player plays at a
   speed other than 1. An `AudioTrack` plays at the speed, pitch and playback rate the app sets; its timestamps, markers
   and loops are not in. `MediaCodec` encodes AAC (AAC-LC, mono or stereo); its other encoders and recording to a file
-  (`MediaRecorder`) are not in.
+  (`MediaRecorder`) are not in. Its H.264 and HEVC decoders follow a stream that changes its size (adaptive playback);
+  VP8, VP9 and AV1 have no decoder.
 - Runtimes that need a JIT: the import names the engine and refuses an app whose engine library cannot run, and
   Get Info says when an engine needs a JIT, which iOS does not allow (Mono without AOT images, CoreCLR, a LuaJIT the
   switch cannot reach, emulators' recompilers). Minato switches Mono to its interpreter when the app starts it, so a

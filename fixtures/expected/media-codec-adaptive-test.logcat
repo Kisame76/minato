@@ -1,0 +1,16 @@
+I/media-codec-adaptive-test: a decoder of video/avc, adaptive playback: true
+I/media-codec-adaptive-test: a decoder of video/hevc, adaptive playback: true
+I/media-codec-adaptive-test: an input buffer holds half of the largest frame: true
+I/media-codec-adaptive-test: buffers: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples 8dfc9fbd
+I/media-codec-adaptive-test: HEVC: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples e9ddfd08
+I/media-codec-adaptive-test: queued ahead: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples 8dfc9fbd
+I/media-codec-adaptive-test: three held: format 320x180, 10 frames 320x180, format 640x360, 2 frames 320x180, 10 frames 640x360, format 320x180, 2 frames 640x360, 12 frames 320x180, end; samples 8dfc9fbd
+I/media-codec-adaptive-test: three held: the format of a buffer given back: IllegalStateException
+I/media-codec-adaptive-test: codec config: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples 8dfc9fbd
+I/media-codec-adaptive-test: another ID: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples 8dfc9fbd
+I/media-codec-adaptive-test: flush: format 320x180, 3 frames 320x180, flush, format 640x360, 12 frames 640x360, end; samples fa9665ec
+I/media-codec-adaptive-test: flush of a new format: format 320x180, 6 frames 320x180, flush, format 640x360, 12 frames 640x360, end; samples 564c0b7c
+I/media-codec-adaptive-test: asynchronous: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples 8dfc9fbd
+I/media-codec-adaptive-test: reader: format 320x180, 12 frames 320x180, format 640x360, 12 frames 640x360, format 320x180, 12 frames 320x180, end; samples 8dfc9fbd
+I/media-codec-adaptive-test: texture: format 320x180, 12 frames with the gradient, format 640x360, 12 frames with the gradient, format 320x180, 12 frames with the gradient, end; samples 9c9bf71d
+I/media-codec-adaptive-test: done
