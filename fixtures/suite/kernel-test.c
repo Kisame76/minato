@@ -2,7 +2,8 @@
 // decision 8), through bionic as an app's code reaches it: uname, init's environment (ADR-0039,
 // decision 2), the main thread's stack from /proc/self/stat and /proc/self/maps, realpath through
 // /proc/self/fd, the CPU count, priorities, affinity and capabilities, and FUTEX_REQUEUE as ART's
-// condition variables use it. Every line is the same on any arm64 device with Android 15.
+// condition variables use it, and the CPU a thread runs on (sched_getcpu, getcpu). Every line is the same on any arm64
+// device with Android 15.
 // With the argument "maps" it prints its /proc/self/maps instead, to compare the format by eye.
 // Expected output: fixtures/expected/kernel-test.out
 #define _GNU_SOURCE
@@ -187,6 +188,17 @@ static void processors(void) {
     printf("capget: %ld\n", syscall(SYS_capget, &header, sets));
 }
 
+/// sched_getcpu and getcpu: a CPU among the online ones and node 0 (no NUMA on a phone). Only the range is compared:
+/// the CPU is whichever the thread runs on.
+static void cpu_number(void) {
+    const long online = sysconf(_SC_NPROCESSORS_ONLN);
+    const int cpu = sched_getcpu();
+    unsigned number = ~0u, node = ~0u;
+    const long got = syscall(SYS_getcpu, &number, &node, NULL);
+    printf("sched_getcpu: among the online CPUs: %s; getcpu: %ld, among them: %s, node %u\n",
+           yes(cpu >= 0 && cpu < online), got, yes(number < (unsigned)online), node);
+}
+
 static int condition, mutex;
 
 static long futex(int *word, int operation, int value, uintptr_t count, int *other) {
@@ -228,5 +240,6 @@ int main(int argc, char **argv) {
     links();
     processors();
     requeue();
+    cpu_number();
     return 0;
 }

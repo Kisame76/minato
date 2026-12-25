@@ -1087,6 +1087,45 @@ constexpr std::size_t webview_limit = 16;  // live views of the session, as wind
 std::mutex webviews_lock;
 std::vector<std::uint64_t> live_webviews;  // the tokens with an open channel, under webviews_lock
 
+/// APKRT_REQUEST_PAD_VIBRATE: the pattern at `address` copied, checked and handed to the host's pad handler, with the
+/// steps past its count zeroed so that no leftover of the guest's reaches the host.
+long pad_vibrate(std::uint64_t address) {
+    if (described.pad_vibration == nullptr) return -linux_errno::eopnotsupp;
+    apkrt_pad_vibration vibration;
+    if (address == 0 ||
+        !sys::memory::copy_checked(reinterpret_cast<std::uint64_t>(&vibration), address, sizeof vibration)) {
+        return -linux_errno::efault;
+    }
+    if (vibration.device_id < 1 || vibration.count < 1 || vibration.count > APKRT_PAD_VIBRATION_STEPS ||
+        vibration.repeat < -1 || vibration.repeat >= vibration.count) {
+        return -linux_errno::einval;
+    }
+    const auto steps = static_cast<std::size_t>(vibration.count);
+    for (std::size_t step = 0; step < steps; ++step) {
+        if (vibration.durations_ms[step] < 0) return -linux_errno::einval;
+    }
+    for (std::size_t step = steps; step < APKRT_PAD_VIBRATION_STEPS; ++step) {
+        vibration.durations_ms[step] = 0;
+        vibration.strong[step] = 0;
+        vibration.weak[step] = 0;
+    }
+    as_host([&] { described.pad_vibration(described.context, &vibration); });
+    return 0;
+}
+
+/// APKRT_REQUEST_PAD_VIBRATE_CANCEL: the device and the token (the low 32 bits of a1) handed to the host's pad
+/// handler as a pattern of no steps.
+long pad_vibrate_cancel(std::uint64_t device, std::uint64_t token) {
+    if (described.pad_vibration == nullptr) return -linux_errno::eopnotsupp;
+    if (device < 1 || device > static_cast<std::uint64_t>(INT32_MAX)) return -linux_errno::einval;
+    apkrt_pad_vibration cancel{};
+    cancel.device_id = static_cast<std::int32_t>(device);
+    cancel.token = static_cast<std::int32_t>(static_cast<std::uint32_t>(token));
+    cancel.repeat = -1;
+    as_host([&] { described.pad_vibration(described.context, &cancel); });
+    return 0;
+}
+
 /// APKRT_REQUEST_WEBVIEW: the request at `address` checked and handed to the host's WebView handler as an
 /// apkrt_webview_call with host-safe fields (guest_interface.h). MAKE opens the record channel and returns its fd;
 /// PLACE, CALL, ANSWER and REMOVE return 0 or a negative errno; REMOVE closes the channel. The host side is step c).
@@ -1345,6 +1384,10 @@ long request(std::uint64_t type, std::uint64_t a0, std::uint64_t a1) {
             return ime(a0, a1);
         case APKRT_REQUEST_WEBVIEW:
             return webview(a0);
+        case APKRT_REQUEST_PAD_VIBRATE:
+            return pad_vibrate(a0);
+        case APKRT_REQUEST_PAD_VIBRATE_CANCEL:
+            return pad_vibrate_cancel(a0, a1);
         case APKRT_REQUEST_BACK_AT_ROOT:
             // Guest only, a0/a1 reserved (ADR-0041 decision 10): fire-and-forget, like FINISH. The runtime
             // forwards a plain notification (argument 0, no text); the host opens its overlay menu, no answer.

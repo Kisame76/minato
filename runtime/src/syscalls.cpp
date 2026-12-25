@@ -249,6 +249,7 @@ constexpr std::uint64_t getrlimit = 163;
 constexpr std::uint64_t setrlimit = 164;
 constexpr std::uint64_t umask = 166;
 constexpr std::uint64_t prctl = 167;
+constexpr std::uint64_t getcpu = 168;
 constexpr std::uint64_t gettimeofday = 169;
 constexpr std::uint64_t getpid = 172;
 constexpr std::uint64_t getppid = 173;
@@ -392,6 +393,17 @@ long sys_sched_getaffinity(int pid, std::uint64_t size, std::uint64_t mask) {
     if (size < kernel_mask_size) return -linux_errno::einval;
     *as_pointer<std::uint64_t>(mask) = active_cpu_mask();
     return static_cast<long>(kernel_mask_size);
+}
+
+/// getcpu: the CPU the thread runs on now, by Darwin's own number (pthread_cpu_number_np, 0 to the active CPUs - 1),
+/// and node 0, as an arm64 device without NUMA answers; Linux skips a NULL pointer and ignores the cache argument.
+/// bionic's sched_getcpu asks this; rseq stays ENOSYS, so bionic registers none, as on an older kernel.
+long sys_getcpu(std::uint64_t cpu, std::uint64_t node) {
+    std::size_t number = 0;
+    if (::pthread_cpu_number_np(&number) != 0) number = 0;
+    if (cpu != 0) *as_pointer<std::uint32_t>(cpu) = static_cast<std::uint32_t>(number);
+    if (node != 0) *as_pointer<std::uint32_t>(node) = 0;
+    return 0;
 }
 
 /// Unity pins its threads to cores and sets their priorities (ADR-0033, decision 8). Both succeed
@@ -820,6 +832,8 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
 
         case nr::prctl:
             return sys_prctl(as_int(x[0]), x[1], x[2], x[4]);
+        case nr::getcpu:
+            return sys_getcpu(x[0], x[1]);
         case nr::uname:
             return sys_uname(x[0]);
         case nr::sysinfo:

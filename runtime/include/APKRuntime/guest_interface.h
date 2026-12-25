@@ -567,6 +567,15 @@ enum apkrt_request_type {
                                         // this only for an app that holds REQUEST_DELETE_PACKAGES; the host names the
                                         // target to the user, who decides, and answers once with
                                         // APKRT_EVENT_UNINSTALL_RESULT. Never a silent removal
+    APKRT_REQUEST_PAD_VIBRATE,          // guest only (a pad's InputDevice vibrator): a0 the address of a struct
+                                        // apkrt_pad_vibration, which the runtime copies and checks: device_id 1 or
+                                        // more, count 1 to APKRT_PAD_VIBRATION_STEPS, repeat -1 or below count,
+                                        // every duration 0 or more (-EINVAL), -EFAULT when it cannot be read,
+                                        // -EOPNOTSUPP without the host's pad handler. The host checks again, plays it
+                                        // on the pad's motors (a newer one on the pad replaces it) and gives no answer
+    APKRT_REQUEST_PAD_VIBRATE_CANCEL,   // guest only: a0 the device ID (1 or more, -EINVAL), a1 the token of the
+                                        // vibration to stop (an int32 in the low 32 bits); the host stops it if that
+                                        // token still plays on that pad. No answer; -EOPNOTSUPP as above
 };
 
 // MARK: - Permissions (ADR-0063 location, ADR-0064 microphone)
@@ -1611,6 +1620,22 @@ struct apkrt_device_event {
     int32_t vendor_id;
     int32_t product_id;
     char name[64];        // UTF-8 with its NUL: valid, nothing above U+FFFF, no NUL inside (Java takes it as it is)
+    int32_t vibrators;    // a pad's: 2 (Android's strong and weak FF_RUMBLE motors) with haptics, else 0; every other
+                          // device 0. Last, so that every field before it keeps its place
+};
+
+/// APKRT_REQUEST_PAD_VIBRATE's pattern, as Android's InputManagerService turns a VibrationEffect into steps (at most
+/// 100): step i lasts durations_ms[i], with the strong motor at strong[i] and the weak one at weak[i] (0 to 255);
+/// after the last step the pattern goes back to step `repeat`, -1 for none. `token` names it for a cancel.
+#define APKRT_PAD_VIBRATION_STEPS 100
+struct apkrt_pad_vibration {
+    int32_t device_id;  // the pad's, as its device record named it
+    int32_t token;
+    int32_t repeat;     // -1, or a step below count
+    int32_t count;      // the steps, 1 to APKRT_PAD_VIBRATION_STEPS; 0 only in a cancel the runtime hands the host
+    int64_t durations_ms[APKRT_PAD_VIBRATION_STEPS];
+    uint8_t strong[APKRT_PAD_VIBRATION_STEPS];
+    uint8_t weak[APKRT_PAD_VIBRATION_STEPS];
 };
 // The host posts a device record to one channel, the first window's, and the guest ignores a record that repeats the
 // device it has.

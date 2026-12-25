@@ -23,3 +23,4 @@ setpriority: 0
 sched_setaffinity: 0
 capget: 0
 futex requeue: moved 2 one by one, then woke and moved 2, then woke 1; the waits gave 0 and 0
+sched_getcpu: among the online CPUs: yes; getcpu: 0, among them: yes, node 0

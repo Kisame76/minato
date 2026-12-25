@@ -256,6 +256,12 @@ typedef void (*apkrt_window_handler)(void *context, const struct apkrt_window_re
 /// APKRT_WEBVIEW_REC_PLACED, both without blocking. An ANSWER's `fd` (APKRT_WEBVIEW_ANSWER_FD) is the host's to close.
 typedef void (*apkrt_webview_handler)(void *context, const struct apkrt_webview_call *call);
 
+/// Called for each pad vibration request of the guest (guest_interface.h's APKRT_REQUEST_PAD_VIBRATE and _CANCEL),
+/// on the guest thread that makes it, at once, with the runtime signal blocked, as the request handler is: it hands
+/// the work to a thread of its own. `vibration` is the runtime's checked copy, valid until the handler returns, with
+/// the steps past `count` zeroed. A cancel comes with count 0, repeat -1 and only device_id and token set.
+typedef void (*apkrt_pad_vibration_handler)(void *context, const struct apkrt_pad_vibration *vibration);
+
 /// How the host describes the app before the program starts (ADR-0028, decision 3).
 struct apkrt_session {
     void *context;                             // passed to the handlers
@@ -265,6 +271,7 @@ struct apkrt_session {
     apkrt_surface_handler surface;             // NULL: surface requests answer -EOPNOTSUPP (ADR-0043 c4)
     apkrt_window_handler window;               // NULL: window requests answer -EOPNOTSUPP (ADR-0041)
     apkrt_webview_handler webview;             // NULL: WebView requests answer -EOPNOTSUPP (ADR-0056 step a)
+    apkrt_pad_vibration_handler pad_vibration;  // NULL: pad vibration requests answer -EOPNOTSUPP
 };
 
 /// Begins the process's session: from now on the program's end calls its end handler instead of ending

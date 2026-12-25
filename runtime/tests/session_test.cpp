@@ -751,6 +751,18 @@ TEST(a_malformed_permission_request_is_refused_before_the_host_sees_it) {
     CHECK(take_requests().empty());   // nothing malformed reached the host
 }
 
+TEST(pad_vibration_requests_answer_eopnotsupp_without_the_hosts_pad_handler) {
+    take_requests();
+    apkrt_pad_vibration vibration{};
+    vibration.device_id = 1;
+    vibration.count = 1;
+    vibration.repeat = -1;
+    vibration.durations_ms[0] = 10;
+    CHECK(call(APKRT_NR_SESSION_REQUEST, APKRT_REQUEST_PAD_VIBRATE, address(&vibration)) == -eopnotsupp);
+    CHECK(call(APKRT_NR_SESSION_REQUEST, APKRT_REQUEST_PAD_VIBRATE_CANCEL, 1, 0) == -eopnotsupp);
+    CHECK(take_requests().empty());  // nor do they reach the request handler
+}
+
 TEST(a_starting_window_request_validates_the_colours_and_forwards_them_packed_once) {
     take_requests();
     const auto ask = [](std::uint64_t a0, std::uint64_t a1) {

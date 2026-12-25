@@ -1274,12 +1274,14 @@ TEST(a_device_record_carries_its_name) {
     device.vendor_id = 0x45e;
     device.product_id = 0x2e0;
     std::strcpy(device.name, "Minato Pad");
+    device.vibrators = 2;
     CHECK(apkrt_input_post_device(input.id, &device) == 1);
     const auto taken = take(input.fd);
     CHECK(taken.result == 0 && taken.event.kind == APKRT_INPUT_DEVICE);
     const auto read = as<apkrt_device_event>(taken);
     CHECK(read.op == APKRT_DEVICE_ADDED && read.device_id == 1001 && read.sources == 0x01000510);
     CHECK(read.vendor_id == 0x45e && read.product_id == 0x2e0 && std::strcmp(read.name, "Minato Pad") == 0);
+    CHECK(read.vibrators == 2);  // a pad's motors reach the guest with the rest of the record
     device.name[sizeof device.name - 1] = 'x';  // a name without its NUL is refused
     std::memset(device.name, 'x', sizeof device.name);
     CHECK(apkrt_input_post_device(input.id, &device) == 0);
@@ -1631,6 +1633,53 @@ TEST(a_mouse_that_goes_while_it_hovers_leaves_the_window_first) {
     CHECK(apkrt_input_post_device(input.id, &gone) == 1);
     CHECK(take(input.fd).event.kind == APKRT_INPUT_DEVICE);
     CHECK(take(input.fd).result == -eagain);
+    call(nr_close, {unsigned_of(input.fd)});
+}
+
+TEST(a_pads_touchpad_is_its_own_device_whose_finger_moves_and_clicks_as_a_mouse) {
+    // The records a host uses for a game pad's touchpad and extra keys (Q-Runtime-19). Android 15 gives a DualSense's
+    // touchpad a device of its own (TouchpadInputMapper: sources MOUSE | TOUCHPAD) and, without pointer capture, which
+    // Minato does not offer (ViewRootImpl.hasPointerCapture), turns the finger into a mouse pointer (GestureConverter:
+    // SOURCE_MOUSE, ToolType::FINGER, a click as BUTTON_PRIMARY). The pad's extra keys are keys of the pad (AOSP's
+    // Vendor_054c_Product_0ce6.kl: PS BUTTON_MODE, create BUTTON_SELECT, options BUTTON_START). So no new record kind:
+    // a device record, the mouse records with the finger's tool type, and key records carry all of it.
+    const auto input = open_input();
+    apkrt_device_event touchpad{};
+    touchpad.op = APKRT_DEVICE_ADDED;
+    touchpad.device_id = 1003;
+    touchpad.sources = 0x00002002 | 0x00100008;  // SOURCE_MOUSE | SOURCE_TOUCHPAD
+    touchpad.vendor_id = 0x54c;
+    touchpad.product_id = 0xce6;
+    std::strcpy(touchpad.name, "DualSense Wireless Controller Touchpad");
+    CHECK(apkrt_input_post_device(input.id, &touchpad) == 1);
+    const auto added = as<apkrt_device_event>(take(input.fd));
+    CHECK(added.op == APKRT_DEVICE_ADDED && added.device_id == 1003 && added.sources == 0x0010200a);
+    std::vector<apkrt_axes_event> got;
+    apkrt_axes_event finger = mouse_of(7, 0, 40, 30);
+    finger.device_id = 1003;
+    finger.tool_type = 1;  // AMOTION_EVENT_TOOL_TYPE_FINGER
+    CHECK(apkrt_input_post_mouse(input.id, &finger) == 1);
+    CHECK(mouse_trace(input.fd, &got) == "HE/0");
+    CHECK(got[0].tool_type == 1 && got[0].source == 0x2002 && got[0].device_id == 1003);
+    apkrt_axes_event click = mouse_of(11, 1, 40, 30);
+    click.device_id = 1003;
+    click.tool_type = 1;
+    CHECK(apkrt_input_post_mouse(input.id, &click) == 1);
+    CHECK(mouse_trace(input.fd, &got) == "HX/1 DOWN/1 PRESS/1/1");
+    CHECK(got[1].tool_type == 1 && got[2].tool_type == 1 && got[2].device_id == 1003);
+    apkrt_axes_event lift = mouse_of(12, 0);
+    lift.device_id = 1003;
+    lift.tool_type = 1;
+    CHECK(apkrt_input_post_mouse(input.id, &lift) == 1);
+    CHECK(mouse_trace(input.fd) == "REL/0/1 UP/0 HE/0");
+    for (const std::int32_t code : {110, 109, 108}) {  // AKEYCODE_BUTTON_MODE, _SELECT, _START
+        apkrt_key_event key = key_of(0, code);
+        key.device_id = 1002;
+        key.source = 0x00000401;  // AINPUT_SOURCE_GAMEPAD
+        CHECK(apkrt_input_post_key(input.id, &key) == 1);
+        const auto read = as<apkrt_key_event>(take(input.fd));
+        CHECK(read.key_code == code && read.device_id == 1002 && read.source == 0x401);
+    }
     call(nr_close, {unsigned_of(input.fd)});
 }
 

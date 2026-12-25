@@ -928,6 +928,13 @@ if(APK_HOST_BUILD)
   target_link_libraries(webview_session_test PRIVATE apkrt apk_defaults apk_testing)
   add_test(NAME runtime.webview_session COMMAND webview_session_test)
   set_tests_properties(runtime.webview_session PROPERTIES TIMEOUT 60)
+  # The pad vibration requests (a pad's InputDevice vibrator): checked, handed to the host's pad handler; a session
+  # of their own, as webview_session's.
+  add_executable(pad_vibration_test tests/pad_vibration_test.cpp)
+  target_include_directories(pad_vibration_test PRIVATE src)
+  target_link_libraries(pad_vibration_test PRIVATE apkrt apk_defaults apk_testing)
+  add_test(NAME runtime.pad_vibration COMMAND pad_vibration_test)
+  set_tests_properties(runtime.pad_vibration PROPERTIES TIMEOUT 60)
 
   # The audio output streams (ADR-0036, decisions 5 and 6), with a fake host and, for the workgroup, the Mac's
   # default output unit.
