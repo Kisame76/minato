@@ -637,6 +637,12 @@ struct SurfaceInput {
 
 }  // namespace
 
+/// A callback thread of a codec, on the thread's own stack.
+struct Caller {
+    pthread_t thread;
+    Caller *next;
+};
+
 struct AMediaCodec {
     const minato_media_codec_info *info;
     pthread_mutex_t mutex;
@@ -718,6 +724,9 @@ struct AMediaCodec {
     void *userdata;
     bool asynchronous, thread_running, stopping;
     bool thread_joinable;  // a thread made and neither joined nor detached yet
+    Caller *callers;  // the callback threads that still run, also one stopped and detached from its callback
+    bool deleted;     // from a callback: the last of the callers frees the codec at its end
+    bool ending;      // a stop or reset is at work, also while it lets the lock go to join a thread
     unsigned generation;   // start's count, which a thread stopped and started again from its callback is not of
     unsigned callbacks_begun, callbacks_done;  // counts, for a wait until those under way have returned
     pthread_t thread;
@@ -1930,6 +1939,35 @@ void join_thread(AMediaCodec *codec) {
     codec->waiters--;
 }
 
+/// Whether the codec has formats to tell: from configure to stop, but not after an error, as Android's.
+bool has_formats(const AMediaCodec *codec) {
+    return codec->state != AMediaCodec::kMade && codec->state != AMediaCodec::kReleased && !codec->failed &&
+           codec->error == AMEDIA_OK;
+}
+
+/// Whether the call comes from one of the codec's callbacks; with its lock held.
+bool from_callback(const AMediaCodec *codec) {
+    for (const Caller *caller = codec->callers; caller != nullptr; caller = caller->next) {
+        if (pthread_equal(caller->thread, pthread_self())) return true;
+    }
+    return false;
+}
+
+/// Waits until another thread's stop or reset is done, as Android's calls wait for the one before them, with the
+/// codec's lock held, which it lets go; false in one of the codec's callbacks, which that stop waits for.
+bool settled(AMediaCodec *codec) {
+    if (!codec->ending) return true;
+    if (from_callback(codec)) return false;
+    codec->waiters++;
+    while (codec->ending) {
+        pthread_mutex_unlock(&codec->mutex);
+        usleep(200);
+        pthread_mutex_lock(&codec->mutex);
+    }
+    codec->waiters--;
+    return true;
+}
+
 /// Ends the asynchronous thread, with the codec's lock held. Stopped from its own callback (a stop of the app's) the
 /// thread stays joinable, as after the codec released itself (e2c3), and the next start or the delete joins it, so
 /// that a delete on another thread never frees the codec while the thread still returns into it.
@@ -1969,8 +2007,11 @@ void end_window(AMediaCodec *codec) {
 
 /// The codec as it was made, for stop and reset, with the codec's lock held: its thread, decoder and surface ended,
 /// the waits on other threads too, no error, and as Android's Initialized state clears the callback, no
-/// asynchronous mode.
+/// asynchronous mode. While a join lets the lock go, the codec is `ending` and every other call that sets it up waits;
+/// its buffers are gone for the rest.
 void make_anew(AMediaCodec *codec) {
+    codec->ending = true;
+    codec->state = AMediaCodec::kMade;
     codec->waits_ended++;
     stop_thread(codec);
     stop_feeding(codec);
@@ -1981,7 +2022,7 @@ void make_anew(AMediaCodec *codec) {
     codec->callbacks = AMediaCodecOnAsyncNotifyCallback{};
     codec->userdata = nullptr;
     codec->asynchronous = false;
-    codec->state = AMediaCodec::kMade;
+    codec->ending = false;  // the state stays, which a delete in a callback may have set meanwhile
 }
 
 /// What release_frame did with a frame.
@@ -2083,10 +2124,49 @@ media_status_t release_output(AMediaCodec *codec, size_t index, bool render, int
     return AMEDIA_OK;
 }
 
+/// The codec's end, called with its lock: waits for the calls and the callback threads that still need it.
+void destroy(AMediaCodec *codec) {
+    while (codec->waiters > 0 || codec->callers != nullptr) {  // each has left before it lets the lock go for good
+        pthread_mutex_unlock(&codec->mutex);
+        usleep(500);
+        pthread_mutex_lock(&codec->mutex);
+    }
+    end_surface(codec);
+    end_decoder(codec);
+    end_window(codec);
+    pthread_mutex_unlock(&codec->mutex);
+    AMediaFormat_delete(codec->input_format);
+    AMediaFormat_delete(codec->output_format);
+    apk_vorbis_close(codec->vorbis);
+    free(codec->vorbis_ident.data);
+    free(codec->codec_data.data);
+    for (auto &later : codec->later_csd) free(later.data);
+    free(codec->pcm.data);
+    free(codec->held.data);
+    for (auto &input : codec->inputs) free(input.data);
+    for (auto &unit : codec->waiting) free(unit.bytes.data);
+    for (auto &output : codec->outputs) free(output.bytes.data);
+    free(codec->encoded.data);
+    free(codec->records.data);
+    free(codec->spans);
+    pthread_mutex_destroy(&codec->mutex);
+    free(codec);
+}
+
+/// destroy, on a thread of its own.
+void *destroy_late(void *argument) {
+    auto *codec = static_cast<AMediaCodec *>(argument);
+    pthread_mutex_lock(&codec->mutex);
+    destroy(codec);
+    return nullptr;
+}
+
 /// Asynchronous mode's thread: pumps and calls the app back, outside the lock, until stop.
 void *run_callbacks(void *argument) {
     auto *codec = static_cast<AMediaCodec *>(argument);
     pthread_mutex_lock(&codec->mutex);
+    Caller self{pthread_self(), codec->callers};
+    codec->callers = &self;
     const unsigned generation = codec->generation;
     const auto running = [&] { return !codec->stopping && codec->generation == generation; };
     const auto calling = [&] { return running() && codec->state == AMediaCodec::kStarted; };
@@ -2159,7 +2239,18 @@ void *run_callbacks(void *argument) {
             pthread_mutex_lock(&codec->mutex);
         }
     }
+    Caller **link = &codec->callers;
+    while (*link != &self) link = &(*link)->next;
+    *link = self.next;
+    const bool last = codec->deleted && codec->callers == nullptr;
+    if (last && codec->waiters == 0) {
+        destroy(codec);
+        return nullptr;
+    }
     pthread_mutex_unlock(&codec->mutex);
+    // Another thread's stop may wait for this one's end, and the codec for that stop's: it goes on a thread of its own.
+    pthread_t destroyer;
+    if (last && pthread_create(&destroyer, nullptr, destroy_late, codec) == 0) pthread_detach(destroyer);
     return nullptr;
 }
 
@@ -2641,36 +2732,19 @@ AMediaCodec *AMediaCodec_createEncoderByType(const char *mime_type) {
 media_status_t AMediaCodec_delete(AMediaCodec *codec) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_OBJECT;
     pthread_mutex_lock(&codec->mutex);
+    settled(codec);
+    const bool called_back = from_callback(codec);
     codec->state = AMediaCodec::kReleased;
     codec->waits_ended++;
     stop_thread(codec);
     join_thread(codec);
     stop_feeding(codec);
-    while (codec->waiters > 0) {  // each lets the lock go for the last time after it has counted itself out
+    if (called_back) {  // its thread needs the codec until the callback has returned
+        codec->deleted = true;
         pthread_mutex_unlock(&codec->mutex);
-        usleep(500);
-        pthread_mutex_lock(&codec->mutex);
+        return AMEDIA_OK;
     }
-    end_surface(codec);
-    end_decoder(codec);
-    end_window(codec);
-    pthread_mutex_unlock(&codec->mutex);
-    AMediaFormat_delete(codec->input_format);
-    AMediaFormat_delete(codec->output_format);
-    apk_vorbis_close(codec->vorbis);
-    free(codec->vorbis_ident.data);
-    free(codec->codec_data.data);
-    for (auto &later : codec->later_csd) free(later.data);
-    free(codec->pcm.data);
-    free(codec->held.data);
-    for (auto &input : codec->inputs) free(input.data);
-    for (auto &unit : codec->waiting) free(unit.bytes.data);
-    for (auto &output : codec->outputs) free(output.bytes.data);
-    free(codec->encoded.data);
-    free(codec->records.data);
-    free(codec->spans);
-    pthread_mutex_destroy(&codec->mutex);
-    free(codec);
+    destroy(codec);
     return AMEDIA_OK;
 }
 
@@ -2688,7 +2762,7 @@ media_status_t AMediaCodec_configure(AMediaCodec *codec, const AMediaFormat *for
                                      AMediaCrypto *crypto, uint32_t flags) {
     if (codec == nullptr || format == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
-    if (codec->state != AMediaCodec::kMade) return AMEDIA_ERROR_INVALID_OPERATION;
+    if (!settled(codec) || codec->state != AMediaCodec::kMade) return AMEDIA_ERROR_INVALID_OPERATION;
     uint64_t host = 0;
     const bool encode = (flags & AMEDIACODEC_CONFIGURE_FLAG_ENCODE) != 0;
     if (encode != codec->encoder) return AMEDIA_ERROR_UNKNOWN;  // CCodec's; an encoder with the flag, a decoder without
@@ -2751,7 +2825,7 @@ media_status_t AMediaCodec_setAsyncNotifyCallback(AMediaCodec *codec, AMediaCode
                                                   void *userdata) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
-    if (codec->state != AMediaCodec::kMade && codec->state != AMediaCodec::kConfigured) {
+    if (!settled(codec) || (codec->state != AMediaCodec::kMade && codec->state != AMediaCodec::kConfigured)) {
         return AMEDIA_ERROR_INVALID_OPERATION;
     }
     codec->callbacks = callback;
@@ -2763,6 +2837,7 @@ media_status_t AMediaCodec_setAsyncNotifyCallback(AMediaCodec *codec, AMediaCode
 media_status_t AMediaCodec_start(AMediaCodec *codec) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
+    if (!settled(codec)) return AMEDIA_ERROR_INVALID_OPERATION;
     if (codec->state == AMediaCodec::kFlushed) {  // its thread goes on
         codec->state = AMediaCodec::kStarted;
         return AMEDIA_OK;
@@ -2804,6 +2879,7 @@ media_status_t AMediaCodec_start(AMediaCodec *codec) {
 media_status_t AMediaCodec_stop(AMediaCodec *codec) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
+    if (!settled(codec)) return AMEDIA_OK;  // the stop at work does it
     if (codec->state == AMediaCodec::kReleased) return AMEDIA_ERROR_INVALID_OPERATION;
     // A codec in Android's error state refuses stop and flush (IllegalStateException), release still ends it
     // [verified: media-codec-opus-test].
@@ -2928,7 +3004,9 @@ AMediaFormat *AMediaCodec_getOutputFormat(AMediaCodec *codec) {
     if (codec == nullptr) return nullptr;
     Lock hold(&codec->mutex);
     AMediaFormat *copy = AMediaFormat_new();
-    if (copy != nullptr && codec->output_format != nullptr) AMediaFormat_copy(copy, codec->output_format);
+    if (copy != nullptr && has_formats(codec) && codec->output_format != nullptr) {
+        AMediaFormat_copy(copy, codec->output_format);
+    }
     return copy;
 }
 
@@ -2936,7 +3014,9 @@ AMediaFormat *AMediaCodec_getInputFormat(AMediaCodec *codec) {
     if (codec == nullptr) return nullptr;
     Lock hold(&codec->mutex);
     AMediaFormat *copy = AMediaFormat_new();
-    if (copy != nullptr && codec->input_format != nullptr) AMediaFormat_copy(copy, codec->input_format);
+    if (copy != nullptr && has_formats(codec) && codec->input_format != nullptr) {
+        AMediaFormat_copy(copy, codec->input_format);
+    }
     return copy;
 }
 
@@ -3048,17 +3128,20 @@ int minato_AMediaCodec_isReleased(AMediaCodec *codec) {
 int minato_AMediaCodec_reset(AMediaCodec *codec) {
     if (codec == nullptr) return AMEDIA_ERROR_INVALID_PARAMETER;
     Lock hold(&codec->mutex);
-    codec->state = AMediaCodec::kMade;  // no call starts it again while its thread ends
-    make_anew(codec);
-    // A codec that released itself left its thread to end alone: now it has.
-    if (codec->thread_joinable && !pthread_equal(codec->thread, pthread_self())) join_thread(codec);
+    if (settled(codec)) make_anew(codec);  // else the stop at work does it
     return AMEDIA_OK;
+}
+
+int minato_AMediaCodec_hasFormats(AMediaCodec *codec) {
+    if (codec == nullptr) return 0;
+    Lock hold(&codec->mutex);
+    return has_formats(codec) ? 1 : 0;
 }
 
 void minato_AMediaCodec_awaitCallback(AMediaCodec *codec) {
     if (codec == nullptr) return;
     Lock hold(&codec->mutex);
-    if (codec->thread_joinable && pthread_equal(codec->thread, pthread_self())) return;  // from the callback itself
+    if (from_callback(codec)) return;
     const unsigned begun = codec->callbacks_begun;
     codec->waiters++;
     while (static_cast<int>(codec->callbacks_done - begun) < 0) {

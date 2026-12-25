@@ -15,4 +15,13 @@ I/media-codec-reset-test: callback: reset: fine, used again without one: 9600 by
 I/media-codec-reset-test: encoder: reset: fine
 I/media-codec-reset-test: encoder: used again: to the end
 I/media-codec-reset-test: released: reset: java.lang.IllegalStateException
+I/media-codec-reset-test: formats: made: input refused, output refused
+I/media-codec-reset-test: formats: configured: input fine, output fine
+I/media-codec-reset-test: formats: started: input fine, output fine
+I/media-codec-reset-test: formats: at the end: input fine, output fine
+I/media-codec-reset-test: formats: flushed: input fine, output fine
+I/media-codec-reset-test: formats: stopped: input refused, output refused
+I/media-codec-reset-test: formats: reset: input refused, output refused
+I/media-codec-reset-test: formats: after an error: input refused, output refused
+I/media-codec-reset-test: formats: released: input refused, output refused
 I/media-codec-reset-test: done

@@ -100,6 +100,7 @@ struct Private {
     decltype(&minato_AMediaCodec_setVideoScalingMode) setScaling = nullptr;
     decltype(&minato_AMediaCodec_reset) reset = nullptr;
     decltype(&minato_AMediaCodec_awaitCallback) awaitCallback = nullptr;
+    decltype(&minato_AMediaCodec_hasFormats) hasFormats = nullptr;
 };
 
 const Private &private_functions() {
@@ -115,6 +116,8 @@ const Private &private_functions() {
             found.setScaling = reinterpret_cast<decltype(found.setScaling)>(
                 dlsym(library, "minato_AMediaCodec_setVideoScalingMode"));
             found.reset = reinterpret_cast<decltype(found.reset)>(dlsym(library, "minato_AMediaCodec_reset"));
+            found.hasFormats = reinterpret_cast<decltype(found.hasFormats)>(
+                dlsym(library, "minato_AMediaCodec_hasFormats"));
             found.awaitCallback = reinterpret_cast<decltype(found.awaitCallback)>(
                 dlsym(library, "minato_AMediaCodec_awaitCallback"));
         }
@@ -682,6 +685,11 @@ jobject MediaCodec_getImage(JNIEnv *env, jobject thiz, jboolean input, jint inde
 jobject MediaCodec_getFormatNative(JNIEnv *env, jobject thiz, jboolean input) {
     const Live codec = live(env, thiz);
     if (codec == nullptr) return nullptr;
+    const Private &functions = private_functions();
+    if (functions.hasFormats != nullptr && functions.hasFormats(codec) == 0) {
+        jniThrowException(env, "java/lang/IllegalStateException", nullptr);  // neither configured nor executing
+        return nullptr;
+    }
     AMediaFormat *format = input ? AMediaCodec_getInputFormat(codec) : AMediaCodec_getOutputFormat(codec);
     jobject map = map_of(env, format);
     AMediaFormat_delete(format);

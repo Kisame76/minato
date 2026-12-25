@@ -54,6 +54,9 @@ int minato_AMediaCodec_isReleased(struct AMediaCodec *codec);
    after it released itself; its callback is gone too, as Android's reset clears the asynchronous mode. A wait on
    another thread ends. AMEDIA_OK. */
 int minato_AMediaCodec_reset(struct AMediaCodec *codec);
+/* 1 for a codec that has formats to tell: from configure to stop, but not after an error. Outside of it the NDK's
+   getInputFormat and getOutputFormat give an empty format, as Android's, and Java's throw IllegalStateException. */
+int minato_AMediaCodec_hasFormats(struct AMediaCodec *codec);
 /* Returns once the asynchronous callbacks that began before the call have returned; at once on their own thread. For
    MediaCodec's natives after a flush: Android's looper posts the callbacks and answers flush, so that no buffer of
    before the flush is posted after it has returned. Not in AMediaCodec_flush itself, as Android's does not wait: an

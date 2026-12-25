@@ -41,6 +41,7 @@ public class ResetApplication extends Application {
             step("callback", this::callback);
             step("encoder", this::encoder);
             step("released", this::released);
+            step("formats", this::formats);
             add("done");
             flush();
         }, TAG).start();
@@ -165,6 +166,46 @@ public class ResetApplication extends Application {
         add("states: with an input buffer out: " + (index >= 0) + ", " + call(codec::reset) + ", queued then: "
                 + call(() -> codec.queueInputBuffer(index, 0, 0, 0, 0)) + ", used again: " + again(codec));
         codec.release();
+    }
+
+    /** Whether getInputFormat and getOutputFormat answer, or how they refuse. */
+    private static String formats(MediaCodec codec) {
+        String answer = "";
+        for (Step step : new Step[] {codec::getInputFormat, codec::getOutputFormat}) {
+            try {
+                step.run();
+                answer += answer.isEmpty() ? "input fine" : ", output fine";
+            } catch (Exception e) {
+                answer += (answer.isEmpty() ? "input " : ", output ")
+                        + (e instanceof IllegalStateException ? "refused" : e.getClass().getName());
+            }
+        }
+        return answer;
+    }
+
+    private void formats() throws Exception {
+        MediaCodec codec = MediaCodec.createDecoderByType(OPUS);
+        add("formats: made: " + formats(codec));
+        codec.configure(opus(), null, null, 0);
+        add("formats: configured: " + formats(codec));
+        codec.start();
+        add("formats: started: " + formats(codec));
+        use(codec, SILENCE, 5);
+        add("formats: at the end: " + formats(codec));
+        codec.flush();
+        add("formats: flushed: " + formats(codec));
+        codec.stop();
+        add("formats: stopped: " + formats(codec));
+        codec.configure(opus(), null, null, 0);
+        codec.start();
+        codec.reset();
+        add("formats: reset: " + formats(codec));
+        codec.configure(opus(), null, null, 0);
+        codec.start();
+        use(codec, WRONG, 5);
+        add("formats: after an error: " + formats(codec));
+        codec.release();
+        add("formats: released: " + formats(codec));
     }
 
     private void callback() throws Exception {
