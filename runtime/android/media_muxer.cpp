@@ -91,16 +91,11 @@ bool track_of(AMediaFormat *format, mp4_writer::WriterTrack *track) {
     return true;
 }
 
-}  // namespace
-
-extern "C" {
-
-AMediaMuxer *AMediaMuxer_new(int fd, OutputFormat format) {
-    if (format != AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4 && format != AMEDIAMUXER_OUTPUT_FORMAT_THREE_GPP) return nullptr;
+AMediaMuxer *make(int fd, bool three_gpp) {
     auto *muxer = static_cast<AMediaMuxer *>(calloc(1, sizeof(AMediaMuxer)));
     if (muxer == nullptr) return nullptr;
     int error = 0;
-    muxer->writer = mp4_writer::writer_make(fd, false, &error);  // a 3GP file has MP4's brand on Android too
+    muxer->writer = mp4_writer::writer_make(fd, three_gpp, &error);
     if (muxer->writer == nullptr) {
         free(muxer);
         return nullptr;
@@ -108,6 +103,17 @@ AMediaMuxer *AMediaMuxer_new(int fd, OutputFormat format) {
     pthread_mutex_init(&muxer->mutex, nullptr);
     return muxer;
 }
+
+}  // namespace
+
+extern "C" {
+
+AMediaMuxer *AMediaMuxer_new(int fd, OutputFormat format) {
+    if (format != AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4 && format != AMEDIAMUXER_OUTPUT_FORMAT_THREE_GPP) return nullptr;
+    return make(fd, false);  // a 3GP file has MP4's brand on Android too
+}
+
+AMediaMuxer *minato_AMediaMuxer_newThreeGpp(int fd) { return make(fd, true); }
 
 media_status_t AMediaMuxer_delete(AMediaMuxer *muxer) {
     if (muxer == nullptr) return AMEDIA_OK;

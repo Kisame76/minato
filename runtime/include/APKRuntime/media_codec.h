@@ -65,6 +65,10 @@ void minato_AMediaCodec_awaitCallback(struct AMediaCodec *codec);
    released by itself. */
 int minato_AMediaCodec_setVideoScalingMode(struct AMediaCodec *codec, int mode);
 
+/* AMediaMuxer_new for a 3GP file of MediaRecorder's, whose brand is 3gp4; the files of MediaMuxer have MP4's in either
+   format, as on Android. */
+struct AMediaMuxer *minato_AMediaMuxer_newThreeGpp(int fd);
+
 /* A frame's time in nanoseconds from its microseconds, as a surface's queue and MediaCodec's images take it, clamped
    to int64_t's range where a guest's time would overflow (ADR-0060 e2c2). */
 static inline int64_t minato_media_time_ns(int64_t us) {

@@ -1,0 +1,44 @@
+I/media-recorder-test-granted: record: setAudioSource: set
+I/media-recorder-test-granted: record: after a failed setAudioSource, setOutputFormat: set
+I/media-recorder-test-granted: record: the sequence: an MPEG-4 file true
+I/media-recorder-test-granted: record: reset after start, then the sequence again: an MPEG-4 file true
+I/media-recorder-test-granted: order: start on a new recorder: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: order: setOutputFormat before setAudioSource: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: order: setAudioEncoder before setOutputFormat: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: order: setAudioSource twice: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: order: prepare without an output file: throws java.io.IOException: No valid output file
+I/media-recorder-test-granted: order: prepare without an audio encoder: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: order: stop before start: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: order: setAudioSamplingRate after prepare: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: order: setAudioSource after release: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: order: release twice: released
+I/media-recorder-test-granted: argument: audio source -5: throws java.lang.IllegalArgumentException: Invalid audio source
+I/media-recorder-test-granted: argument: output format 99: throws java.lang.IllegalArgumentException: Invalid output format
+I/media-recorder-test-granted: argument: audio channels 0: throws java.lang.IllegalArgumentException: Number of channels is not positive
+I/media-recorder-test-granted: argument: audio channels 3: throws java.lang.RuntimeException: setParameter failed.
+I/media-recorder-test-granted: argument: sampling rate 0: throws java.lang.IllegalArgumentException: Audio sampling rate is not positive
+I/media-recorder-test-granted: pause: before start: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: pause: resume before start: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: pause: a second, a second's pause, a second: about 2 s true
+I/media-recorder-test-granted: pause: stop while paused: about 1 s true
+I/media-recorder-test-granted: amplitude: on a new recorder: 0
+I/media-recorder-test-granted: amplitude: the first call while recording, then a call after 300 ms, then one after the stop: 0, in range true, in range true and then 0
+I/media-recorder-test-granted: amplitude: after release: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: container: format 1 with AAC: brand 3gp4, about 1 s true
+I/media-recorder-test-granted: container: format 0 with AAC: brand 3gp4, about 1 s true
+I/media-recorder-test-granted: limit: setMaxDuration 0: set
+I/media-recorder-test-granted: limit: setMaxFileSize 0: set
+I/media-recorder-test-granted: limit: setMaxDuration -1: set
+I/media-recorder-test-granted: limit: setMaxFileSize -1: set
+I/media-recorder-test-granted: limit: setMaxDuration 100: throws java.lang.RuntimeException: setMaxDuration failed.
+I/media-recorder-test-granted: limit: setMaxFileSize 1024: throws java.lang.RuntimeException: setMaxFileSize failed.
+I/media-recorder-test-granted: limit: setMaxDuration 101: set
+I/media-recorder-test-granted: limit: setMaxFileSize 1025: set
+I/media-recorder-test-granted: limit: setMaxDuration after prepare: throws java.lang.IllegalStateException
+I/media-recorder-test-granted: limit: none, a stop after half a second: told [268436456/-1011]
+I/media-recorder-test-granted: limit: a duration of 1 s: told true [800/0, 268436456/0], about it true
+I/media-recorder-test-granted: limit: a file of 120000 bytes: told true [802/0, 801/0, 268436456/0], within it true
+I/media-recorder-test-granted: ends: a second, then half a second into the same file: about it true, nothing behind its last box true
+I/media-recorder-test-granted: ends: a reset with news of a limit on their way: told []
+I/media-recorder-test-granted: ends: a stop and a release at the same time, five times: ended
+I/media-recorder-test-granted: done

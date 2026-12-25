@@ -380,6 +380,8 @@ add_library(android_runtime SHARED ${android_runtime_sources} ${gles_sources} ${
             native/android_runtime/camera_parameters.cpp
             native/android_runtime/android_media_AudioTrack.cpp
             native/android_runtime/android_media_AudioRecord.cpp
+            native/android_runtime/android_media_MediaRecorder.cpp
+            native/android_runtime/media_recorder_bridge.cpp
             native/android_runtime/android_media_AudioEffect.cpp
             native/android_runtime/android_media_Visualizer.cpp
             native/android_runtime/android_media_SoundPool.cpp "${SOURCES}/stb_vorbis/stb_vorbis.c"

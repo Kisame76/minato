@@ -1080,6 +1080,17 @@ if(EXISTS "${ndk_android_headers}/hardware_buffer.h")
   target_compile_definitions(codec-surface-host-test PRIVATE syscall=minato_host_syscall)
   target_link_libraries(codec-surface-host-test PRIVATE apk_defaults)
   add_test(NAME graphics.codec_surface_host COMMAND codec-surface-host-test)
+  # media-recorder-host-test: MediaRecorder's path from the microphone to libmediandk with fakes at both ends, for the
+  # sanitizers.
+  add_executable(media-recorder-host-test media_recorder_host_test.cpp
+    "${PROJECT_SOURCE_DIR}/framework/native/android_runtime/media_recorder_bridge.cpp")
+  target_include_directories(media-recorder-host-test SYSTEM PRIVATE "${buffer_queue_host_include}")
+  target_include_directories(media-recorder-host-test PRIVATE
+    "${PROJECT_SOURCE_DIR}/framework/native/android_runtime" "${PROJECT_SOURCE_DIR}/runtime/include")
+  target_compile_options(media-recorder-host-test PRIVATE
+    -include "${CMAKE_CURRENT_SOURCE_DIR}/codec_surface_host_shim.h" -Wno-deprecated-declarations)
+  target_link_libraries(media-recorder-host-test PRIVATE apk_defaults)
+  add_test(NAME graphics.media_recorder_host COMMAND media-recorder-host-test)
   # ADR-0058 decision 7: external-memory-host-test, libvulkan's AHardwareBuffer functions (graphics/vulkan/
   # external_memory.c with common.c) on the Mac against MoltenVK and AHardwareBuffer stand-ins of its own, for the
   # sanitizers, which vk-ahb-test runs as guest code; tools/frontgen's tables come from tools/build-front-libs.sh.
@@ -1107,6 +1118,9 @@ else()
   add_test(NAME graphics.codec_surface_host COMMAND ${CMAKE_COMMAND} -E echo
     "skipped: no NDK headers at ${ndk_android_headers} (APK_ANDROID_NDK)")
   set_tests_properties(graphics.codec_surface_host PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped:")
+  add_test(NAME graphics.media_recorder_host COMMAND ${CMAKE_COMMAND} -E echo
+    "skipped: no NDK headers at ${ndk_android_headers} (APK_ANDROID_NDK)")
+  set_tests_properties(graphics.media_recorder_host PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped:")
   add_test(NAME graphics.external_memory_host COMMAND ${CMAKE_COMMAND} -E echo
     "skipped: no NDK headers at ${ndk_android_headers} (APK_ANDROID_NDK)")
   set_tests_properties(graphics.external_memory_host PROPERTIES SKIP_REGULAR_EXPRESSION "^skipped:")

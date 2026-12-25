@@ -1,0 +1,44 @@
+I/media-recorder-test: record: setAudioSource: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: record: after a failed setAudioSource, setOutputFormat: throws java.lang.IllegalStateException
+I/media-recorder-test: record: the sequence: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: record: reset after start, then the sequence again: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: order: start on a new recorder: throws java.lang.IllegalStateException
+I/media-recorder-test: order: setOutputFormat before setAudioSource: throws java.lang.IllegalStateException
+I/media-recorder-test: order: setAudioEncoder before setOutputFormat: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: order: setAudioSource twice: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: order: prepare without an output file: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: order: prepare without an audio encoder: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: order: stop before start: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: order: setAudioSamplingRate after prepare: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: order: setAudioSource after release: throws java.lang.IllegalStateException
+I/media-recorder-test: order: release twice: released
+I/media-recorder-test: argument: audio source -5: throws java.lang.IllegalArgumentException: Invalid audio source
+I/media-recorder-test: argument: output format 99: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: argument: audio channels 0: throws java.lang.IllegalArgumentException: Number of channels is not positive
+I/media-recorder-test: argument: audio channels 3: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: argument: sampling rate 0: throws java.lang.IllegalArgumentException: Audio sampling rate is not positive
+I/media-recorder-test: pause: before start: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: pause: resume before start: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: pause: a second, a second's pause, a second: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: pause: stop while paused: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: amplitude: on a new recorder: 0
+I/media-recorder-test: amplitude: the first call while recording, then a call after 300 ms, then one after the stop: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: amplitude: after release: throws java.lang.IllegalStateException
+I/media-recorder-test: container: format 1 with AAC: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: container: format 0 with AAC: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: limit: setMaxDuration 0: set
+I/media-recorder-test: limit: setMaxFileSize 0: set
+I/media-recorder-test: limit: setMaxDuration -1: set
+I/media-recorder-test: limit: setMaxFileSize -1: set
+I/media-recorder-test: limit: setMaxDuration 100: throws java.lang.RuntimeException: setMaxDuration failed.
+I/media-recorder-test: limit: setMaxFileSize 1024: throws java.lang.RuntimeException: setMaxFileSize failed.
+I/media-recorder-test: limit: setMaxDuration 101: set
+I/media-recorder-test: limit: setMaxFileSize 1025: set
+I/media-recorder-test: limit: setMaxDuration after prepare: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: limit: none, a stop after half a second: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: limit: a duration of 1 s: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: limit: a file of 120000 bytes: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: ends: a second, then half a second into the same file: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: ends: a reset with news of a limit on their way: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: ends: a stop and a release at the same time, five times: throws java.lang.RuntimeException: setAudioSource failed.
+I/media-recorder-test: done

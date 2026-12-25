@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- media-recorder-test: MediaRecorder's audio recording to a file as an app meets it, the sequence and each call
+     out of its order once. It asks for RECORD_AUDIO, and the harness grants it nothing, so setAudioSource fails; its
+     twin media-recorder-test-granted records. The launcher activity is the framework's own android.app.Activity, so
+     that `am start` starts the process on Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.mediarecorder" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <application android:label="@string/app_name"
+      android:name="io.github.kisame76.minato.test.mediarecorder.RecorderApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

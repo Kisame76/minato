@@ -82,6 +82,7 @@ extern int register_android_hardware_Camera(JNIEnv *env);
 // AudioTrack's: ours on libaaudio.
 extern int register_android_media_AudioTrack(JNIEnv *env);
 extern int register_android_media_AudioRecord(JNIEnv *env);
+extern int register_android_media_MediaRecorder(JNIEnv *env);
 extern int register_android_media_AudioEffect(JNIEnv *env);
 extern int register_android_media_Visualizer(JNIEnv *env);
 extern int register_android_media_SoundPool(JNIEnv *env);
@@ -197,7 +198,8 @@ int register_framework_natives(JNIEnv *env) {
           register_com_android_internal_util_VirtualRefBasePtr,
           register_android_hardware_SensorManager, register_android_hardware_HardwareBuffer,
           register_android_hardware_Camera,
-          register_android_media_AudioTrack, register_android_media_AudioRecord, register_android_media_AudioEffect,
+          register_android_media_AudioTrack, register_android_media_AudioRecord, register_android_media_MediaRecorder,
+          register_android_media_AudioEffect,
           register_android_media_Visualizer,
           register_android_media_SoundPool,
           register_android_graphics_HardwareRenderer, register_android_graphics_SurfaceTexture,
