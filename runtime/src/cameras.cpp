@@ -9,8 +9,9 @@
 // before the guest sees it (its tokens, streams and JPEG size), and a JPEG too large for the guest's buffer stays the
 // host's for a later FRAME. The runtime keeps the tokens of the frames the guest took, at most
 // APKRT_CAMERA_MAX_WAITING per camera, so that only a waiting token reaches the host's render, render_window or
-// discard. Memory the runtime cannot get answers -ENOMEM: no exception leaves call(), whose caller is the syscall
-// entry's assembly.
+// discard. TORCH sets the torch of a camera that is not open (camera2's setTorchMode, no grant), under a lock of that
+// camera's index which its OPEN takes too. Memory the runtime cannot get answers -ENOMEM: no exception leaves call(),
+// whose caller is the syscall entry's assembly.
 #include "cameras.h"
 
 #include "permissions.h"
@@ -62,6 +63,7 @@ struct Facts {
     float zoom_min = 1, zoom_max = 1;
     std::vector<std::pair<std::int32_t, std::int32_t>> fps;
     std::vector<std::int32_t> af_modes, awb_modes;
+    bool flash = false;  // FLASH 1: a flash unit, so a torch
 };
 
 std::uint32_t value_bytes(std::uint32_t type) {
@@ -123,9 +125,12 @@ bool parse_facts(const unsigned char *data, std::size_t size, Facts &facts) {
                     (key == APKRT_CAMERA_KEY_AF_MODES ? facts.af_modes : facts.awb_modes).push_back(i32(n));
                 }
                 break;
+            case APKRT_CAMERA_KEY_FLASH:
+                if (type != APKRT_CAMERA_TYPE_I32 || count != 1) return false;
+                facts.flash = i32(0) == 1;
+                break;
             case APKRT_CAMERA_KEY_FACING:
             case APKRT_CAMERA_KEY_ORIENTATION:
-            case APKRT_CAMERA_KEY_FLASH:
             case APKRT_CAMERA_KEY_FACES:
                 if (type != APKRT_CAMERA_TYPE_I32 || count != 1) return false;
                 break;
@@ -173,6 +178,9 @@ struct Registry {
     std::set<std::uint32_t> open;  // the indices open or opening, until their CLOSE has ended the host's camera
     std::uint64_t next_id = 1;
     apkrt_cameras table{};  // all NULL: none
+    // Per index, taken before `mutex` and held by an OPEN until its camera is registered and by a TORCH around the
+    // host's torch, so that the host's open and torch of one camera never cross.
+    std::array<std::mutex, APKRT_CAMERA_MAX_CAMERAS> claims;
 };
 
 Registry &registry() {
@@ -286,6 +294,7 @@ long open(std::uint64_t argument, const apkrt_camera &asked) {
     // ADR-0073 decision 8: the guest's camera grant, which the host records (apkrt_permission_answer), is the gate, as
     // the microphone's for audio input: iOS's authorisation is for all of Minato.
     if (permissions::outcome(APKRT_PERMISSION_CAMERA) != APKRT_PERMISSION_GRANTED) return -linux_errno::eacces;
+    const std::lock_guard claim(registry().claims[asked.camera]);  // no TORCH of this camera meanwhile
     auto camera = std::shared_ptr<Camera>();
     try {
         camera = std::make_shared<Camera>();
@@ -578,6 +587,32 @@ long flush(const apkrt_camera &asked) {
     return flushed;
 }
 
+/// TORCH: camera2's setTorchMode, the torch of a camera no call of this process holds open, which needs no grant on
+/// Android. In cameraserver's order (CameraService::setTorchMode): a camera without a flash unit in its facts, or a
+/// host without a torch, is -ENODEV before an open camera is -EBUSY (CAMERA_IN_USE: an open camera's torch belongs to
+/// its requests, FLASH_MODE_TORCH); the check of the open cameras and the host's torch run under the claim of that
+/// index, which an OPEN of it holds too.
+long torch(const apkrt_camera &asked) {
+    const apkrt_cameras table = table_of();
+    const long found = camera_count(table);
+    if (found < 0) return found;
+    if (asked.camera >= static_cast<std::uint64_t>(found) || asked.count > 1 || asked.reserved != 0) {
+        return -linux_errno::einval;
+    }
+    if (table.torch == nullptr) return -linux_errno::enodev;
+    Facts facts;
+    std::vector<unsigned char> bytes;
+    if (const long answer = host_facts(table, asked.camera, bytes, &facts); answer != 0) return answer;
+    if (!facts.flash) return -linux_errno::enodev;
+    auto &all = registry();
+    const std::lock_guard claim(all.claims[asked.camera]);  // no OPEN of this camera meanwhile
+    {
+        const std::lock_guard hold(all.mutex);
+        if (all.open.count(asked.camera) != 0) return -linux_errno::ebusy;
+    }
+    return host_answer(table.torch(table.context, asked.camera, asked.count == 1 ? 1 : 0));
+}
+
 }  // namespace
 
 long call(std::uint64_t op, std::uint64_t argument) {
@@ -598,6 +633,7 @@ long call(std::uint64_t op, std::uint64_t argument) {
         case APKRT_CAMERA_DISCARD: return discard(asked);
         case APKRT_CAMERA_FLUSH: return flush(asked);
         case APKRT_CAMERA_CLOSE: return close_camera(asked.id);
+        case APKRT_CAMERA_TORCH: return torch(asked);
         default: return -linux_errno::einval;
     }
 }
@@ -605,6 +641,7 @@ long call(std::uint64_t op, std::uint64_t argument) {
 }  // namespace apkrt::cameras
 
 extern "C" int apkrt_set_cameras(const struct apkrt_cameras *cameras) {
+    // torch may be NULL: a host without one (TORCH answers -ENODEV).
     if (cameras != nullptr &&
         (cameras->count == nullptr || cameras->facts == nullptr || cameras->open == nullptr ||
          cameras->configure == nullptr || cameras->request == nullptr || cameras->stop_repeating == nullptr ||

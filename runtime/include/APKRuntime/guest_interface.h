@@ -1858,13 +1858,17 @@ enum apkrt_camera_op {
     APKRT_CAMERA_DISCARD,         // id and a token (data): the frame goes undrawn
     APKRT_CAMERA_FLUSH,           // id: every waiting request and captured frame goes, their tokens end
     APKRT_CAMERA_CLOSE,           // id: the camera goes, after the calls on it still running
+    APKRT_CAMERA_TORCH,           // camera and count (1 on, 0 off), no id: the torch of a camera this process does not
+                                  // hold open (camera2's setTorchMode; an open camera's torch is its requests'):
+                                  // -EINVAL; -ENODEV without a flash unit or a host torch; -EBUSY while it is open
+                                  // (CAMERA_IN_USE); then the host's answer (-EBUSY: another app holds it; -EIO)
 };
 
 /// One call's arguments and answers (64 bytes). An operation leaves the fields it does not name alone.
 struct apkrt_camera {
     uint64_t id;         // the runtime's, never 0 and never reused
-    uint32_t camera;     // FACTS' and OPEN's camera, an index below COUNT's count
-    uint32_t count;      // COUNT's answer; CONFIGURE's streams
+    uint32_t camera;     // FACTS', OPEN's and TORCH's camera, an index below COUNT's count
+    uint32_t count;      // COUNT's answer; CONFIGURE's streams; TORCH's 1 (on) or 0 (off)
     uint64_t data;       // the guest's bytes: FACTS' buffer, CONFIGURE's streams, REQUEST's controls, FRAME's frame;
                          // RENDER's, RENDER_WINDOW's and DISCARD's token
     uint64_t size;       // FACTS: the buffer's capacity in, the facts' bytes out; RENDER's hardware buffer, and

@@ -22,7 +22,7 @@
 namespace {
 
 constexpr std::int64_t eacces = 13, eagain = 11, ebadf = 9, ebusy = 16, efault = 14, eio = 5, einval = 22, enospc = 28,
-                       enosys = 38;
+                       enosys = 38, enodev = 19;
 
 std::int64_t call(std::uint64_t op, apkrt_camera &camera) {
     apkrt_syscall_frame frame{};
@@ -64,6 +64,15 @@ std::vector<unsigned char> back_facts() {
     return list.bytes;
 }
 
+/// The back camera's facts with a FLASH entry of `flash` (1: a flash unit).
+std::vector<unsigned char> back_facts_with_flash(std::int32_t flash) {
+    auto bytes = back_facts();
+    FactsList list;
+    list.add<std::int32_t>(APKRT_CAMERA_KEY_FLASH, APKRT_CAMERA_TYPE_I32, {flash});
+    bytes.insert(bytes.end(), list.bytes.begin(), list.bytes.end());
+    return bytes;
+}
+
 /// A fake table of host cameras, with a log of the calls.
 struct Fake {
     std::mutex mutex;
@@ -79,14 +88,16 @@ struct Fake {
     std::vector<std::uint64_t> discarded, rendered_windows;
     std::uint32_t window_flags = 0;  // the last render_window's
     int closes = 0, flushes = 0, stops = 0, open_answer = 0;
+    std::map<std::uint32_t, int> torch;  // camera to its torch as the host set it
+    int torch_calls = 0, torch_answer = 0;
 
     void reset() {
         const std::lock_guard hold(mutex);
         facts = {back_facts(), back_facts()};
         open.clear();
         streams.clear(), controls.clear(), numbers.clear(), targets.clear(), flags.clear(), captures.clear();
-        discarded.clear(), rendered_windows.clear();
-        closes = flushes = stops = open_answer = 0;
+        discarded.clear(), rendered_windows.clear(), torch.clear();
+        closes = flushes = stops = open_answer = torch_calls = torch_answer = 0;
     }
 };
 
@@ -187,9 +198,19 @@ void fake_close(void *context, std::uint64_t handle) {
     self.open.erase(handle);
 }
 
+int fake_torch(void *context, std::uint32_t camera, int on) {
+    auto &self = *static_cast<Fake *>(context);
+    const std::lock_guard hold(self.mutex);
+    self.torch_calls++;
+    if (self.torch_answer != 0) return self.torch_answer;
+    self.torch[camera] = on;
+    return 0;
+}
+
 const apkrt_cameras table = {fake_count, fake_facts,   fake_open,    fake_configure,     fake_request,
                              fake_stop,  fake_peek,    fake_pop,     fake_render,        fake_discard,
-                             fake_render_window,       fake_flush,   fake_close,         &fake};
+                             fake_render_window,       fake_flush,   fake_close,         &fake,
+                             fake_torch};
 
 /// A page the guest cannot read or write.
 std::uint64_t no_access_page() {
@@ -247,6 +268,7 @@ TEST(without_host_cameras_there_is_none) {
     apkrt_camera camera{};
     CHECK(call(APKRT_CAMERA_COUNT, camera) == -enosys);
     CHECK(call(APKRT_CAMERA_OPEN, camera) == -enosys);
+    CHECK(call(APKRT_CAMERA_TORCH, camera) == -enosys);
     apkrt_cameras partial = table;
     partial.close = nullptr;
     CHECK(apkrt_set_cameras(&partial) == -1);
@@ -478,6 +500,116 @@ TEST(an_unknown_op_or_a_struct_the_guest_lacks_is_refused) {
     frame.x[8] = APKRT_NR_CAMERA;
     apkrt_syscall_dispatch(&frame);
     CHECK(static_cast<std::int64_t>(frame.x[0]) == -efault);
+}
+
+// MARK: - The torch without an open camera (camera2's CameraManager.setTorchMode)
+
+std::int64_t torch(std::uint32_t index, std::uint32_t on) {
+    apkrt_camera camera{};
+    camera.camera = index, camera.count = on;
+    return call(APKRT_CAMERA_TORCH, camera);
+}
+
+int torch_of(std::uint32_t index) {
+    const std::lock_guard hold(fake.mutex);
+    const auto found = fake.torch.find(index);
+    return found == fake.torch.end() ? -1 : found->second;
+}
+
+int torch_calls() {
+    const std::lock_guard hold(fake.mutex);
+    return fake.torch_calls;
+}
+
+void give_flash(std::uint32_t index, std::int32_t flash) {
+    const std::lock_guard hold(fake.mutex);
+    fake.facts.at(index) = back_facts_with_flash(flash);
+}
+
+TEST(torch_sets_the_host_torch_of_a_camera_with_a_flash_without_a_grant) {
+    with_fake();
+    give_flash(0, 1);
+    // Android asks no permission for setTorchMode.
+    apkrt_permission_answer(0, APKRT_PERMISSION_CAMERA, APKRT_PERMISSION_DENIED);
+    CHECK(torch(0, 1) == 0 && torch_of(0) == 1);
+    CHECK(torch(0, 0) == 0 && torch_of(0) == 0);
+    CHECK(torch_calls() == 2);
+}
+
+TEST(torch_refuses_an_index_past_the_count_a_value_other_than_on_or_off_and_reserved_bytes) {
+    with_fake();
+    give_flash(0, 1);
+    CHECK(torch(2, 1) == -einval);
+    CHECK(torch(0, 2) == -einval);
+    apkrt_camera camera{};
+    camera.camera = 0, camera.count = 1, camera.reserved = 1;
+    CHECK(call(APKRT_CAMERA_TORCH, camera) == -einval);
+    CHECK(torch_calls() == 0);
+}
+
+TEST(torch_is_busy_while_this_process_holds_the_camera_open) {
+    with_fake();
+    give_flash(0, 1);
+    const std::uint64_t id = open_camera(0);
+    CHECK(torch(0, 1) == -ebusy);
+    CHECK(torch_calls() == 0);
+    close_camera(id);
+    CHECK(torch(0, 1) == 0 && torch_of(0) == 1);
+    // Another camera open leaves this one's torch free.
+    const std::uint64_t other = open_camera(1);
+    CHECK(torch(0, 0) == 0 && torch_of(0) == 0);
+    close_camera(other);
+}
+
+TEST(torch_answers_in_cameraservers_order_no_flash_before_in_use) {
+    with_fake();
+    // An open camera without a flash unit is -ENODEV, not -EBUSY: CameraService::setTorchMode checks the flash first.
+    const std::uint64_t id = open_camera(1);
+    CHECK(torch(1, 1) == -enodev);
+    close_camera(id);
+    // A host that finds the camera held by another app answers -EBUSY, which reaches the guest as it is.
+    give_flash(0, 1);
+    {
+        const std::lock_guard hold(fake.mutex);
+        fake.torch_answer = -static_cast<int>(ebusy);
+    }
+    CHECK(torch(0, 1) == -ebusy);
+    CHECK(torch_calls() == 1);
+}
+
+TEST(torch_is_no_device_without_a_flash_unit_or_a_host_torch) {
+    with_fake();
+    CHECK(torch(1, 1) == -enodev);  // no FLASH entry
+    give_flash(1, 0);
+    CHECK(torch(1, 1) == -enodev);  // FLASH 0
+    CHECK(torch_calls() == 0);
+    give_flash(0, 1);
+    apkrt_cameras without = table;
+    without.torch = nullptr;
+    CHECK(apkrt_set_cameras(&without) == 0);  // a host may have no torch at all
+    CHECK(torch(0, 1) == -enodev);
+    CHECK(torch_calls() == 0);
+}
+
+TEST(a_host_torch_that_fails_reaches_the_guest_as_its_errno_or_eio) {
+    with_fake();
+    give_flash(0, 1);
+    {
+        const std::lock_guard hold(fake.mutex);
+        fake.torch_answer = -static_cast<int>(eio);
+    }
+    CHECK(torch(0, 1) == -eio);
+    {
+        const std::lock_guard hold(fake.mutex);
+        fake.torch_answer = -static_cast<int>(enodev);
+    }
+    CHECK(torch(0, 1) == -enodev);
+    {
+        const std::lock_guard hold(fake.mutex);
+        fake.torch_answer = 5000;  // not an errno
+    }
+    CHECK(torch(0, 1) == -eio);
+    CHECK(torch_of(0) == -1);
 }
 
 }  // namespace

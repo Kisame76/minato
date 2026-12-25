@@ -706,7 +706,12 @@ struct apkrt_camera_capture {
 /// - render, discard, render_window: as the video decoders' (above), for a camera's tokens; render_window's flags also
 ///   hold APKRT_CAMERA_TRANSFORM's bits, the frame's turn;
 /// - flush: every waiting request and captured frame goes, the waiting tokens too;
-/// - close: last, once no call on the camera runs.
+/// - close: last, once no call on the camera runs;
+/// - torch: a camera's torch on (`on` 1) or off (0) while this process does not hold that camera open (the runtime
+///   answers -ENODEV first for a camera whose facts have no flash, then -EBUSY while it is open, and calls it under
+///   the lock an open of that camera takes): 0 once set, -ENODEV without a torch, -EBUSY while another app holds
+///   the camera, -EIO when the host could not set it. It may be NULL: the op answers -ENODEV. A host's open turns a
+///   torch it set off, as Android does when an app opens the camera.
 /// Once the host lost a camera (iOS interrupted its capture, in the background or for another app, or another open
 /// took it, ADR-0073 decision 9), configure, request and peek answer -ENODEV until its close.
 /// An answer other than 0 outside -4095..-1 reaches the guest as -EIO. A camera stays with the functions that opened
@@ -728,10 +733,12 @@ struct apkrt_cameras {
     int (*flush)(void *context, uint64_t handle);
     void (*close)(void *context, uint64_t handle);
     void *context;
+    // Last, after context: initializers that end at context keep meaning "no torch".
+    int (*torch)(void *context, uint32_t camera, int on);
 };
 
 /// For the host: sets the cameras' functions, which the runtime copies, or takes them away with NULL. Returns 0, or
-/// -1 when a function is NULL.
+/// -1 when a function other than torch is NULL.
 int apkrt_set_cameras(const struct apkrt_cameras *cameras);
 
 // MARK: - Media players (ADR-0060 e2e1)
