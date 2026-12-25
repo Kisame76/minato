@@ -1,5 +1,7 @@
 /* libvulkan's device: its layers and extensions, and vkCreateDevice with the queues' timeline semaphores (ADR-0030,
    decisions 5, 10, 11 and 13). */
+/* For VK_KHR_portability_subset, a provisional extension, whose names and structures vulkan_beta.h has. */
+#define VK_ENABLE_BETA_EXTENSIONS
 #include <stdlib.h>
 #include <string.h>
 #include <sys/system_properties.h>
@@ -54,8 +56,9 @@ VkResult vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical, const c
         return result < 0 ? result : VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     /* VK_KHR_incremental_present, whose regions libvulkan ignores, then MoltenVK's offered device
-       extensions in its order (decision 11), then AHardwareBuffer's two where MoltenVK has what they need
-       (ADR-0058 decision 7). */
+       extensions in its order (decision 11) with its VK_KHR_portability_subset, which tools/frontgen's registry
+       leaves out as provisional, so that an app can see what MoltenVK cannot draw (triangle fans among it), then
+       AHardwareBuffer's two where MoltenVK has what they need (ADR-0058 decision 7). */
     list[0] = (VkExtensionProperties){VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME, VK_KHR_INCREMENTAL_PRESENT_SPEC_VERSION};
     uint32_t length = 1, needs = 0;
     for (uint32_t index = 0; index < theirs; index++) {
@@ -63,7 +66,8 @@ VkResult vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical, const c
         for (size_t need = 0; need < sizeof hardware_buffer_needs / sizeof *hardware_buffer_needs; need++) {
             needs += strcmp(moltenvk[index].extensionName, hardware_buffer_needs[need]) == 0;
         }
-        if (extension != NULL && extension->device && (extension->owner & LIBVULKAN_ONLY) == 0) {
+        if ((extension != NULL && extension->device && (extension->owner & LIBVULKAN_ONLY) == 0) ||
+            strcmp(moltenvk[index].extensionName, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME) == 0) {
             list[length++] = moltenvk[index];
         }
     }
@@ -90,6 +94,9 @@ VkResult vkCreateDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo *inf
     }
     uint32_t count = 0, owned = 0;
     for (uint32_t index = 0; index < info->enabledExtensionCount; index++) {
+        if (strcmp(info->ppEnabledExtensionNames[index], VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME) == 0) {
+            continue;  /* the app's own, enabled once below */
+        }
         const struct minato_extension *extension = minato_extension(info->ppEnabledExtensionNames[index]);
         if (extension == NULL || !extension->device) {
             free(names);
@@ -100,9 +107,10 @@ VkResult vkCreateDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo *inf
             names[count++] = info->ppEnabledExtensionNames[index];
         }
     }
-    /* The specification asks the app for the portability subset, and Android apps do not ask; the
-       queues' MTLCommandQueue for "scheduled" (decision 13). */
-    names[count++] = "VK_KHR_portability_subset";
+    /* The specification asks the app to enable the portability subset where it is listed, and Android apps,
+       which never meet it on Android, do not: libvulkan enables it for every app; then the queues' MTLCommandQueue
+       for "scheduled" (decision 13). */
+    names[count++] = VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME;
     names[count++] = "VK_EXT_metal_objects";
 
     const void *chain;

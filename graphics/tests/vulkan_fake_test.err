@@ -149,6 +149,15 @@ fake: vkDestroySemaphore s3, allocator NULL
 fake: vkDestroyDevice, allocator NULL
 fake: vkDestroySemaphore s4, allocator NULL
 fake: vkDestroyDevice, allocator NULL
+fake: vkCreateDevice, allocator NULL, 1 queue families, features NULL
+fake:   layers: none
+fake:   extensions: VK_KHR_portability_subset VK_EXT_metal_objects
+fake:   chain:
+fake:     timeline semaphore features, timelineSemaphore 1
+fake: vkExportMetalObjectsEXT, the command queue of queue 0.0
+fake: vkCreateSemaphore, allocator NULL, a timeline from 0: s10
+fake: vkDestroySemaphore s10, allocator NULL
+fake: vkDestroyDevice, allocator NULL
 fake: vkDestroyInstance, allocator NULL
 minato graphics: a Vulkan debug message on a host thread, logged instead of calling the app: a message from vkDestroyInstance, from another thread
 minato graphics: a Vulkan debug message on a host thread, logged instead of calling the app: a report from vkDestroyInstance, from another thread

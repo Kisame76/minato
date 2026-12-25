@@ -56,8 +56,9 @@ own VK_ANDROID_external_memory_android_hardware_buffer VK_EXT_queue_family_forei
 # Decision 11, never offered: what is Apple's or Metal's,
 exclude VK_EXT_metal_surface VK_EXT_headless_surface VK_EXT_metal_objects VK_EXT_external_memory_metal
 exclude-prefix VK_MVK_
-# what libvulkan enables or pins itself, and what it never asks MoltenVK for,
-exclude VK_KHR_portability_subset VK_EXT_layer_settings VK_KHR_portability_enumeration
+# what libvulkan pins itself, and what it never asks MoltenVK for (VK_KHR_portability_subset, provisional and so
+# not in the registry, is listed and enabled by device.c),
+exclude VK_EXT_layer_settings VK_KHR_portability_enumeration
 # calibrated timestamps, whose MONOTONIC_RAW clock differs from the guest's (F10),
 exclude VK_EXT_calibrated_timestamps VK_KHR_calibrated_timestamps
 # every extension with a command that takes a swapchain or a surface, since decision 12 puts its own

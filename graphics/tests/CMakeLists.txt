@@ -618,6 +618,11 @@ if(TARGET minato_graphics_host)
     # buffers, with Android 15's answers.
     add_guest_test(vk_ahb vk-ahb-test vk_ahb_test "${vulkan_system_libraries}" "MINATO_MOLTENVK=set:${moltenvk}"
       "MINATO_ANGLE=unset:")
+    # Triangle fans into memoryless attachments, which MoltenVK draws through a compute pass that loses what was drawn
+    # before them (a limit; those lines are the program's device lines), and a convex path as Impeller draws it,
+    # without fans where libvulkan lists VK_KHR_portability_subset; with Android 15's answers. MoltenVK logs nothing.
+    add_guest_test(vk_fan vk-fan-test vk_fan_test "${vulkan_system_libraries}" "MINATO_MOLTENVK=set:${moltenvk}"
+      "MINATO_ANGLE=unset:" "MVK_CONFIG_LOG_LEVEL=set:0")
     # The ES 3.1 path's speed: descriptor indexing (a runtime array, non-uniform, variable count, update after bind)
     # and a plain fixed array on MoltenVK, with MoltenVK's Metal argument buffers (its default) and without them:
     # the same pixels; the render encoders' fence waits, which only argument buffers bring.
@@ -628,7 +633,7 @@ if(TARGET minato_graphics_host)
       "${vulkan_system_libraries}" "MINATO_MOLTENVK=set:${moltenvk}" "MINATO_ANGLE=unset:"
       "MINATO_METAL_HOOK=set:fences" "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=set:0" HOST_LINES "^metal:")
   else()
-    foreach(name IN ITEMS vulkan_moltenvk vulkan_queue vulkan_present vulkan_drop vulkan_destroy vk_ahb
+    foreach(name IN ITEMS vulkan_moltenvk vulkan_queue vulkan_present vulkan_drop vulkan_destroy vk_ahb vk_fan
         vulkan_indexing vulkan_indexing_plain_buffers present_limit_vulkan)
       add_test(NAME graphics.${name} COMMAND ${CMAKE_COMMAND} -E echo
         "skipped: no MoltenVK in ${APK_MOLTENVK_DIR}, see tools/fetch-moltenvk.sh")

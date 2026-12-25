@@ -466,9 +466,7 @@ int main(void) {
     VkDevice device = VK_NULL_HANDLE, plain = VK_NULL_HANDLE, timelines = VK_NULL_HANDLE;
     VkDeviceCreateInfo device_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1,
                                       .pQueueCreateInfos = &queue, .enabledExtensionCount = 1,
-                                      .ppEnabledExtensionNames = portability};
-    printf("vkCreateDevice with VK_KHR_portability_subset: %d\n", vkCreateDevice(physical, &device_info, NULL, &device));
-    device_info.ppEnabledExtensionNames = instance_only;
+                                      .ppEnabledExtensionNames = instance_only};
     printf("vkCreateDevice with VK_EXT_debug_utils: %d\n", vkCreateDevice(physical, &device_info, NULL, &device));
     VkDeviceDeviceMemoryReportCreateInfoEXT memory_report = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_DEVICE_MEMORY_REPORT_CREATE_INFO_EXT};
@@ -536,6 +534,17 @@ int main(void) {
 
     vkDestroyDevice(device, &allocator);
     vkDestroyDevice(plain, NULL);
+    /* VK_KHR_portability_subset, which vkCreateDevice takes as the driver lists it, and passes on once when the app
+       enables it itself (the driver's log names the device's extensions). */
+    const VkDeviceCreateInfo subset_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1,
+                                            .pQueueCreateInfos = &queue, .enabledExtensionCount = 1,
+                                            .ppEnabledExtensionNames = portability};
+    VkDevice subset = VK_NULL_HANDLE;
+    result = vkCreateDevice(physical, &subset_info, NULL, &subset);
+    printf("vkCreateDevice with VK_KHR_portability_subset: %d\n", result);
+    if (result == VK_SUCCESS) {
+        vkDestroyDevice(subset, NULL);
+    }
     vkDestroyInstance(instance, &allocator);
     vkDestroyInstance(bare, NULL);
     vkDestroyInstance(surface_only, NULL);

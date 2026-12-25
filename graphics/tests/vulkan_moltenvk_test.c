@@ -3,16 +3,20 @@
    prefilled command buffers, semaphores by callbacks and Vulkan 1.0 advertised; the app passes its own
    MoltenVK settings as well. It prints what libvulkan hands out: the start of both extension lists and
    none of what they hide (decision 11), VK_GOOGLE_display_timing among the device's (ADR-0041, decision
-   11), a device at Vulkan 1.3 for an app that asks for 1.0, and a few answers of vkGet*ProcAddr (decision
-   10). Then it submits one fill with a semaphore to signal, with
+   11), and VK_KHR_portability_subset, the same list in both calls of vkEnumerateDeviceExtensionProperties,
+   MoltenVK's answers for the subset and a device the app creates with it, a device at Vulkan 1.3 for an app
+   that asks for 1.0, and a few answers of vkGet*ProcAddr (decision 10). Then it submits one fill with a
+   semaphore to signal, with
    markers on stderr, between which graphics-run's Metal hook prints what Metal sees: the settings hold
    when the command buffer is made, signaled with MTLEvents (the app's semaphore, then libvulkan's timeline
    semaphore of the queue, decision 13) and committed inside vkQueueSubmit, on the calling thread, a guest
    thread. */
 #define VK_USE_PLATFORM_ANDROID_KHR
+#define VK_ENABLE_BETA_EXTENSIONS
 #include <vulkan/vulkan.h>
 
 #include <dlfcn.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +25,7 @@
    Swappy (ADR-0041, decision 11). */
 static const char *const hidden[] = {
     "VK_EXT_metal_surface", "VK_EXT_headless_surface", "VK_EXT_metal_objects", "VK_EXT_external_memory_metal",
-    "VK_KHR_portability_subset", "VK_KHR_portability_enumeration", "VK_EXT_layer_settings",
+    "VK_KHR_portability_enumeration", "VK_EXT_layer_settings",
     "VK_KHR_present_id", "VK_KHR_present_id2", "VK_KHR_present_wait",
     "VK_KHR_present_wait2", "VK_EXT_swapchain_maintenance1", "VK_KHR_swapchain_maintenance1",
     "VK_EXT_surface_maintenance1", "VK_KHR_surface_maintenance1", "VK_KHR_swapchain_mutable_format",
@@ -128,6 +132,68 @@ int main(void) {
         timing |= strcmp(properties[index].extensionName, "VK_GOOGLE_display_timing") == 0;
     }
     printf("device extensions offer VK_GOOGLE_display_timing: %s\n", timing ? "yes" : "no");
+
+    /* VK_KHR_portability_subset, MoltenVK's; the count and the list agree in both calls, and a list one too short
+       answers VK_INCOMPLETE with its first names. */
+    int portability = 0;
+    for (uint32_t index = 0; index < count; index++) {
+        portability |= strcmp(properties[index].extensionName, "VK_KHR_portability_subset") == 0;
+    }
+    uint32_t asked = 0;
+    check("vkEnumerateDeviceExtensionProperties (count)",
+          vkEnumerateDeviceExtensionProperties(physical, NULL, &asked, NULL));
+    static VkExtensionProperties shorter[512];
+    uint32_t fewer = asked - 1;
+    const VkResult incomplete = vkEnumerateDeviceExtensionProperties(physical, NULL, &fewer, shorter);
+    int same = asked == count && fewer == asked - 1 && incomplete == VK_INCOMPLETE;
+    for (uint32_t index = 0; same && index < fewer; index++) {
+        same = strcmp(shorter[index].extensionName, properties[index].extensionName) == 0 &&
+               shorter[index].specVersion == properties[index].specVersion;
+    }
+    printf("device extensions offer VK_KHR_portability_subset: %s; the same list in both calls, and VK_INCOMPLETE "
+           "with one fewer: %s\n", portability ? "yes" : "no", same ? "yes" : "no");
+    /* Its features and properties through vkGetPhysicalDevice*2, each feature set to 7 first. */
+    VkPhysicalDevicePortabilitySubsetFeaturesKHR subset = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR};
+    VkBool32 *flags = &subset.constantAlphaColorBlendFactors;
+    /* From the first member to the last: the structure's size would count its padding at the end too. */
+    typedef VkPhysicalDevicePortabilitySubsetFeaturesKHR Subset;
+    const size_t flag_count =
+        (offsetof(Subset, vertexAttributeAccessBeyondStride) - offsetof(Subset, constantAlphaColorBlendFactors)) /
+            sizeof(VkBool32) +
+        1;
+    for (size_t index = 0; index < flag_count; index++) {
+        flags[index] = 7;
+    }
+    VkPhysicalDeviceFeatures2 features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &subset};
+    vkGetPhysicalDeviceFeatures2(physical, &features);
+    int answered = 1;
+    for (size_t index = 0; index < flag_count; index++) {
+        answered &= flags[index] <= VK_TRUE;
+    }
+    VkPhysicalDevicePortabilitySubsetPropertiesKHR limits = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_PROPERTIES_KHR};
+    VkPhysicalDeviceProperties2 properties2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                                               .pNext = &limits};
+    vkGetPhysicalDeviceProperties2(physical, &properties2);
+    printf("the portability subset's %zu features answered: %s; triangle fans: %s; vertex strides a multiple of %u "
+           "bytes\n", flag_count, answered ? "yes" : "no", subset.triangleFans ? "yes" : "no",
+           limits.minVertexInputBindingStrideAlignment);
+    /* A device the app creates with the subset itself and its features, as answered, before Vulkan 1.2's, which
+       libvulkan copies to enable timeline semaphores in. */
+    const float subset_priority = 1;
+    const VkDeviceQueueCreateInfo subset_queue = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                                                  .queueCount = 1, .pQueuePriorities = &subset_priority};
+    VkPhysicalDeviceVulkan12Features vulkan12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    subset.pNext = &vulkan12;
+    const char *subset_extensions[] = {"VK_KHR_swapchain", "VK_KHR_portability_subset"};
+    const VkDeviceCreateInfo subset_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &subset,
+                                            .queueCreateInfoCount = 1, .pQueueCreateInfos = &subset_queue,
+                                            .enabledExtensionCount = 2, .ppEnabledExtensionNames = subset_extensions};
+    VkDevice subset_device;
+    check("vkCreateDevice (VK_KHR_portability_subset)", vkCreateDevice(physical, &subset_info, NULL, &subset_device));
+    vkDestroyDevice(subset_device, NULL);
+    printf("vkCreateDevice with VK_KHR_portability_subset and its features before Vulkan 1.2's: 0\n");
 
     const float priority = 1;
     const VkDeviceQueueCreateInfo queue_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,

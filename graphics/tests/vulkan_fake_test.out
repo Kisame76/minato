@@ -40,14 +40,14 @@ the app's report callback: "a report of the app", flags 0x8, object type 1, obje
 vkEnumeratePhysicalDevices: 0, 1: Minato's fake Vulkan at Vulkan 1.3 for an app that asked for 1.0
 vkEnumerateDeviceLayerProperties: 0, 0 layers
 vkEnumerateDeviceExtensionProperties of a layer: -6
-device extensions: 0, 6
+device extensions: 0, 7
   VK_KHR_incremental_present 2
   VK_KHR_swapchain 70
   VK_KHR_16bit_storage 1
+  VK_KHR_portability_subset 1
   VK_GOOGLE_display_timing 1
   VK_KHR_draw_indirect_count 1
   VK_KHR_maintenance1 2
-vkCreateDevice with VK_KHR_portability_subset: -7
 vkCreateDevice with VK_EXT_debug_utils: -7
 vkCreateDevice: 0
 vkCreateDevice with nothing: 0
@@ -82,6 +82,7 @@ vkGetQueryPoolResults, waiting: 0
 vkGetQueryPoolResults: 1
 vkGetAndroidHardwareBufferPropertiesANDROID: -1000072003, vkGetMemoryAndroidHardwareBufferANDROID: -1000072003
 the app's barriers as they were: yes
+vkCreateDevice with VK_KHR_portability_subset: 0
 the app's messenger: "a message from vkDestroyInstance", severity 0x1000, types 0x2, id fake 7, its context: yes
 the app's report callback: "a report from vkDestroyInstance", flags 0x8, object type 1, object 42, location 3, code 7, prefix fake, its context: yes
 the app's report callback: "a report from vkDestroyInstance", flags 0x8, object type 1, object 42, location 3, code 7, prefix fake, its context: yes

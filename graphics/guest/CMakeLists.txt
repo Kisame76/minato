@@ -153,6 +153,23 @@ target_include_directories(vk-ahb-test PRIVATE "${APK_MOLTENVK_DIR}/include" "${
 target_compile_options(vk-ahb-test PRIVATE --target=aarch64-none-linux-android35 -Wall -Wextra)
 target_link_options(vk-ahb-test PRIVATE --target=aarch64-none-linux-android35)
 target_link_libraries(vk-ahb-test PRIVATE vulkan nativewindow)
+# vk-fan-test: triangle fans into memoryless attachments, and a convex path as Impeller draws it, on MoltenVK, and as a
+# shell program on the emulator for Android 15's answers. The NDK's glslc compiles its two shaders into C
+# initializers that it includes; its device lines stay off stderr here.
+set(fan_shaders "")
+foreach(shader IN ITEMS vk_fan_test.vert vk_fan_test.frag)
+  set(output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.inc")
+  add_custom_command(OUTPUT "${output}"
+    COMMAND "${ANDROID_NDK}/shader-tools/${ANDROID_HOST_TAG}/glslc" -mfmt=c -o "${output}" "${tests}/${shader}"
+    DEPENDS "${tests}/${shader}"
+    COMMENT "glslc: vk-fan-test's ${shader}")
+  list(APPEND fan_shaders "${output}")
+endforeach()
+add_executable(vk-fan-test "${tests}/vk_fan_test.c" ${fan_shaders})
+target_include_directories(vk-fan-test PRIVATE "${APK_MOLTENVK_DIR}/include" "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+target_compile_definitions(vk-fan-test PRIVATE VK_FAN_NO_DEVICE_LINES)
+target_compile_options(vk-fan-test PRIVATE -Wall -Wextra)
+target_link_libraries(vk-fan-test PRIVATE vulkan)
 
 # The ES 3.1 path's speed: vulkan-indexing-test, descriptor indexing on MoltenVK with and without Metal argument
 # buffers; the NDK's glslc compiles its three shaders into C initializers that it includes.

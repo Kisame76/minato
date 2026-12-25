@@ -1,0 +1,9 @@
+a depth/stencil format with 4 samples: yes
+memoryless, a triangle list: middle red, column blue, outside green and green
+stored, a fan (vkCmdDraw): middle red, column blue, outside green and green
+stored, a fan (vkCmdDrawIndexed): middle red, column blue, outside green and green
+stored, a fan (vkCmdDrawIndirect): middle red, column blue, outside green and green
+stored, two fans with a restart: middle red, column blue, outside green and green
+stored, a triangle list: middle red, column blue, outside green and green
+memoryless, a convex path as Impeller draws it: middle red, column blue, outside green and green
+done

@@ -266,6 +266,10 @@ In plain terms, as a user meets it:
   it does not deny anything yet, so an app can still reach members that Android 15 would hide from it.
 - OpenGL ES 3.2 is not available, so apps that require it do not start. Some Vulkan features that MoltenVK lacks are
   missing too.
+- Vulkan apps see `VK_KHR_portability_subset` with MoltenVK's answers, so an engine that checks it (Flutter's Impeller
+  among them) draws without triangle fans. An app that draws triangle fans itself into memoryless attachments (lazily
+  allocated memory) loses what it drew before them in the same render pass, because MoltenVK draws each fan through a
+  compute pass; attachments that are stored keep it.
 - Audio effects: the reverbs are an approximation of Android's (a tail of four feedback lines; an auxiliary reverb
   acts as an insert on its session), `MediaPlayer` files whose audio the tap cannot take play without the Equalizer,
   Bass Boost, Virtualizer and Loudness Enhancer, and their curves approximate Android's.

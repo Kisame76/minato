@@ -1,5 +1,7 @@
 /* libvulkan's shared pieces: its extension list, handing out lists, copies of pNext chains, what it keeps
    per instance, device and queue, and the window's gate; see libvulkan.h. */
+/* For VK_KHR_portability_subset's features structure, which vulkan_beta.h has. */
+#define VK_ENABLE_BETA_EXTENSIONS
 #include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -42,6 +44,10 @@ static const struct {
     size_t size;
 } sizes[] = {
 #include "vulkan_structs.inc"
+    /* VK_KHR_portability_subset's features, which an app may chain into vkCreateDevice's; the extension is
+       provisional, so tools/frontgen's registry leaves it out. */
+    MINATO_STRUCT(VkPhysicalDevicePortabilitySubsetFeaturesKHR,
+                  VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR)
 };
 #undef MINATO_STRUCT
 
