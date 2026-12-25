@@ -258,7 +258,6 @@ python3 tools/managergen/managergen.py --library-api "$SOURCES/libcore/api/curre
   --class android.credentials.GetCredentialResponse \
   --class android.media.AudioDeviceCallback \
   --class android.media.AudioMixerAttributes \
-  --class android.media.Spatializer \
   --class android.net.IpSecManager \
   --class android.net.ProxyInfo \
   --class android.net.SocketKeepalive \

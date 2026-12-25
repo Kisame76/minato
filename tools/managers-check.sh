@@ -13,6 +13,9 @@
 #   - each of the three managers has the hidden ctor (android.content.Context) that SystemServiceRegistry calls.
 # AudioDeviceInfo is among the generated classes, as AudioManager's hand file makes its devices; AudioTrack is
 # not, as its hand file calls AudioFormat's hidden members, which framework.jar's build has (tools/framework-check.sh).
+# Nor is Spatializer: framework.jar takes AOSP's own (framework/sources.txt), whose hidden ctor AudioManager's hand
+# file calls, so its stub is left out, as framework.jar's build leaves out the stub of a type it defines, and
+# classes.jar's class stands behind the hand file.
 # Nor is MediaSessionManager, whose signatures name the media module's Session2Token, in no API file here (the
 # module's are not fetched): framework.jar's build compiles it against our placeholder of that class.
 # The stubs never go into framework.jar; ADR-0039 b3/c's build of frameworks/base takes their place. Prints the
@@ -100,7 +103,6 @@ python3 tools/managergen/managergen.py --library-api "$LIBCORE" --library-api "$
   --class android.credentials.GetCredentialResponse \
   --class android.media.AudioDeviceCallback \
   --class android.media.AudioMixerAttributes \
-  --class android.media.Spatializer \
   --class android.net.IpSecManager \
   --class android.net.ProxyInfo \
   --class android.net.SocketKeepalive \
@@ -137,6 +139,8 @@ python3 tools/managergen/managergen.py --library-api "$LIBCORE" --library-api "$
   --placeholder android.view.displayhash.DisplayHashResultCallback \
   --class android.view.contentcapture.ContentCaptureSession \
   --hand framework/managers --out "$OUT/gen" --references-out "$OUT/stubs"
+# framework.jar's own types that a hand file calls beyond the API: no stub stands in for them.
+rm -f "$OUT/stubs/android/media/Spatializer.java"
 
 # The boot jars' java.base exports only the JDK's packages; framework.jar's classes see the rest, as on Android.
 "$JDK/bin/jar" tf build/art/java/all-classes.jar | sed -n 's|/[^/]*\.class$||p' | sort -u \

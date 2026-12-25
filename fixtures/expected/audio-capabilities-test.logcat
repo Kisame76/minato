@@ -1,0 +1,28 @@
+I/audio-capabilities-test: spatializer level: 0
+I/audio-capabilities-test: state listener added
+I/audio-capabilities-test: hdmi sticky intent: none
+I/audio-capabilities-test: supported: false, available: false, enabled: false
+I/audio-capabilities-test: devices for media: 1
+I/audio-capabilities-test: first device for media: type 2, sink true, address "", one of getDevices' outputs true
+I/audio-capabilities-test: a new spatializer per call: true
+I/audio-capabilities-test: 5.1 can be spatialized: false
+I/audio-capabilities-test: stereo can be spatialized: false
+I/audio-capabilities-test: head tracker available: false
+I/audio-capabilities-test: direct profiles for media: []
+I/audio-capabilities-test: direct playback of 16-bit stereo at 48000 Hz: 0
+I/audio-capabilities-test: direct playback of AAC: 0
+I/audio-capabilities-test: loudness: decoder added true
+I/audio-capabilities-test: loudness: parameters {aac-drc-heavy-compression=1, aac-target-ref-level=64}
+I/audio-capabilities-test: loudness: closed
+I/audio-capabilities-test: add the receiver's listener again: throws java.lang.IllegalArgumentException: attempt to call addOnSpatializerStateChangedListeneron a previously registered listener
+I/audio-capabilities-test: remove an unknown listener: throws java.lang.IllegalArgumentException: attempt to call removeOnSpatializerStateChangedListener on an unregistered listener
+I/audio-capabilities-test: a listener without an executor: throws java.lang.NullPointerException
+I/audio-capabilities-test: canBeSpatialized without attributes: throws java.lang.NullPointerException
+I/audio-capabilities-test: devices for no attributes: 0
+I/audio-capabilities-test: direct profiles for no attributes: throws java.lang.NullPointerException
+I/audio-capabilities-test: direct playback without a format: throws java.lang.NullPointerException
+I/audio-capabilities-test: released
+I/audio-capabilities-test: remove the receiver's listener again: throws java.lang.IllegalArgumentException: attempt to call removeOnSpatializerStateChangedListener on an unregistered listener
+I/audio-capabilities-test: told: devices added: the built-in speaker among them true
+I/audio-capabilities-test: loudness updates: 1
+I/audio-capabilities-test: done

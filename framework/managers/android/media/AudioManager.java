@@ -11,12 +11,15 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.ServiceManager;
+import android.text.TextUtils;
 import android.util.Log;
 
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 class AudioManager {
     private static final int[] DEFAULT_STREAM_VOLUME = {4, 7, 5, 5, 6, 5, 7, 7, 5, 5, 5, 5};
@@ -36,6 +39,54 @@ class AudioManager {
             sService = IAudioService.Stub.asInterface(ServiceManager.getService(Context.AUDIO_SERVICE));
         }
         return sService;
+    }
+
+    /** AOSP's: a new Spatializer over the audio service, which has none (LocalAudioService). */
+    public @NonNull Spatializer getSpatializer() {
+        return new Spatializer(this);
+    }
+
+    /**
+     * AOSP's, with the session's outputs for AudioManager.getDevicesStatic: the service's devices for the attributes
+     * (the built-in speaker), each as the output of getDevices with its type and address.
+     */
+    public @NonNull List<AudioDeviceInfo> getAudioDevicesForAttributes(@NonNull AudioAttributes attributes) {
+        final List<AudioDeviceAttributes> devicesForAttributes;
+        try {
+            Objects.requireNonNull(attributes);
+            final IAudioService service = getService();
+            devicesForAttributes = service.getDevicesForAttributesUnprotected(attributes);
+        } catch (Exception e) {
+            Log.i(TAG, "No audio devices available for specified attributes.");
+            return Collections.emptyList();
+        }
+        AudioDeviceInfo[] outputDeviceInfos = devices(GET_DEVICES_OUTPUTS);
+        List<AudioDeviceInfo> deviceInfosForAttributes = new ArrayList<>();
+        for (AudioDeviceAttributes deviceForAttributes : devicesForAttributes) {
+            for (AudioDeviceInfo deviceInfo : outputDeviceInfos) {
+                if (deviceForAttributes.getType() == deviceInfo.getType()
+                        && TextUtils.equals(deviceForAttributes.getAddress(), deviceInfo.getAddress())) {
+                    deviceInfosForAttributes.add(deviceInfo);
+                }
+            }
+        }
+        return deviceInfosForAttributes;
+    }
+
+    /**
+     * None: Minato plays every track through the session's mixed output and has no direct one, as Android's audio
+     * policy answers for attributes without a direct output [verified: audio-capabilities-test on the AVD].
+     */
+    public List<AudioProfile> getDirectProfilesForAttributes(@NonNull AudioAttributes attributes) {
+        Objects.requireNonNull(attributes);
+        return new ArrayList<>();
+    }
+
+    /** Not supported, for the same reason: no direct output and no offload. */
+    public static int getDirectPlaybackSupport(@NonNull AudioFormat format, @NonNull AudioAttributes attributes) {
+        Objects.requireNonNull(format);
+        Objects.requireNonNull(attributes);
+        return DIRECT_PLAYBACK_NOT_SUPPORTED;
     }
 
     /**

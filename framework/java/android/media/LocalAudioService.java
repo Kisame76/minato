@@ -7,16 +7,24 @@
  *   MPEG-4 metadata, heavy compression on (MPEG-D: DRC effect type 3); a codec added to a started session gets them
  *   at once through the session's dispatchers, one way, as the helper's first update for a session with no playback
  *   configuration [verified: loudness-codec-test on the AVD];
+ * - the spatializer (AudioService and SpatializerHelper): Minato has no spatializer effect, so its immersive level is
+ *   NONE, it is neither available nor enabled, nothing can be spatialized, there is no head tracker, its listeners
+ *   are kept by Spatializer and never told of a change, and the calls that need MODIFY_DEFAULT_AUDIO_EFFECTS, which
+ *   an app never holds, throw SecurityException as AudioService's enforcement does [verified: audio-capabilities-test
+ *   on the AVD, an emulator whose audio HAL has no spatializer either];
+ * - media goes to the built-in speaker, getDevices' one output (getDevicesForAttributesUnprotected);
  * - the camera's shutter sound is not forced (config_camera_sound_forced is false);
  * - players are not tracked: PlayerBase's patch never asks.
  */
 package android.media;
 
+import android.Manifest;
 import android.os.IBinder;
 import android.os.PersistableBundle;
 import android.os.RemoteException;
 import android.util.Log;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -29,6 +37,7 @@ import java.util.concurrent.Executors;
 /** @hide */
 public final class LocalAudioService extends IAudioService.Stub {
     private static final String TAG = "LocalAudioService";
+    private static final String ACCESS_DENIED = "Access denied, requires: ";
     /** AudioPlaybackConfiguration.PLAYER_PIID_INVALID. */
     private static final int PLAYER_PIID_INVALID = -1;
 
@@ -137,6 +146,170 @@ public final class LocalAudioService extends IAudioService.Stub {
                 infos.remove(codecInfo);
             }
         }
+    }
+
+    @Override
+    public List<AudioDeviceAttributes> getDevicesForAttributesUnprotected(AudioAttributes attributes) {
+        return Collections.singletonList(new AudioDeviceAttributes(AudioDeviceAttributes.ROLE_OUTPUT,
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, ""));
+    }
+
+    @Override
+    public boolean isSpatializerEnabled() {
+        return false;
+    }
+
+    @Override
+    public boolean isSpatializerAvailable() {
+        return false;
+    }
+
+    @Override
+    public boolean isSpatializerAvailableForDevice(AudioDeviceAttributes device) {
+        throw denied();
+    }
+
+    @Override
+    public boolean hasHeadTracker(AudioDeviceAttributes device) {
+        throw denied();
+    }
+
+    @Override
+    public void setHeadTrackerEnabled(boolean enabled, AudioDeviceAttributes device) {
+        throw denied();
+    }
+
+    @Override
+    public boolean isHeadTrackerEnabled(AudioDeviceAttributes device) {
+        throw denied();
+    }
+
+    @Override
+    public boolean isHeadTrackerAvailable() {
+        return false;
+    }
+
+    @Override
+    public void registerSpatializerHeadTrackerAvailableCallback(ISpatializerHeadTrackerAvailableCallback cb,
+            boolean register) {
+    }
+
+    @Override
+    public void setSpatializerEnabled(boolean enabled) {
+        throw denied();
+    }
+
+    @Override
+    public boolean canBeSpatialized(AudioAttributes aa, AudioFormat af) {
+        return false;
+    }
+
+    @Override
+    public void registerSpatializerCallback(ISpatializerCallback cb) {
+    }
+
+    @Override
+    public void unregisterSpatializerCallback(ISpatializerCallback cb) {
+    }
+
+    @Override
+    public void registerSpatializerHeadTrackingCallback(ISpatializerHeadTrackingModeCallback cb) {
+        throw denied();
+    }
+
+    @Override
+    public void unregisterSpatializerHeadTrackingCallback(ISpatializerHeadTrackingModeCallback cb) {
+        throw denied();
+    }
+
+    @Override
+    public void registerHeadToSoundstagePoseCallback(ISpatializerHeadToSoundStagePoseCallback cb) {
+        throw denied();
+    }
+
+    @Override
+    public void unregisterHeadToSoundstagePoseCallback(ISpatializerHeadToSoundStagePoseCallback cb) {
+        throw denied();
+    }
+
+    @Override
+    public List<AudioDeviceAttributes> getSpatializerCompatibleAudioDevices() {
+        throw denied();
+    }
+
+    @Override
+    public void addSpatializerCompatibleAudioDevice(AudioDeviceAttributes ada) {
+        throw denied();
+    }
+
+    @Override
+    public void removeSpatializerCompatibleAudioDevice(AudioDeviceAttributes ada) {
+        throw denied();
+    }
+
+    @Override
+    public void setDesiredHeadTrackingMode(int mode) {
+        throw denied();
+    }
+
+    @Override
+    public int getDesiredHeadTrackingMode() {
+        throw denied();
+    }
+
+    @Override
+    public int[] getSupportedHeadTrackingModes() {
+        throw denied();
+    }
+
+    @Override
+    public int getActualHeadTrackingMode() {
+        throw denied();
+    }
+
+    @Override
+    public void setSpatializerGlobalTransform(float[] transform) {
+        throw denied();
+    }
+
+    @Override
+    public void recenterHeadTracker() {
+        throw denied();
+    }
+
+    @Override
+    public void setSpatializerParameter(int key, byte[] value) {
+        throw denied();
+    }
+
+    @Override
+    public void getSpatializerParameter(int key, byte[] value) {
+        throw denied();
+    }
+
+    @Override
+    public int getSpatializerOutput() {
+        throw denied();
+    }
+
+    @Override
+    public void registerSpatializerOutputCallback(ISpatializerOutputCallback cb) {
+        throw denied();
+    }
+
+    @Override
+    public void unregisterSpatializerOutputCallback(ISpatializerOutputCallback cb) {
+        throw denied();
+    }
+
+    @Override
+    public int getSpatializerImmersiveAudioLevel() {
+        return Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE;
+    }
+
+    /** AudioService's answer to a call that needs MODIFY_DEFAULT_AUDIO_EFFECTS. */
+    private static SecurityException denied() {
+        return new SecurityException(ACCESS_DENIED + Manifest.permission.MODIFY_DEFAULT_AUDIO_EFFECTS);
     }
 
     /** LoudnessCodecHelper's parameters for a small SPL range, the built-in speaker's. */

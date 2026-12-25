@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test of an audio player's first questions to the audio manager (audio-capabilities-test): what Media3's
+     ExoPlayer asks on API 32 to 35 before its first audio track, in its order and on a playback thread of its own,
+     then the loudness controller it gives its decoder to. The launcher activity is the framework's own
+     android.app.Activity, so that `am start` starts the process on Android; the probes run from the application's
+     onCreate. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.audiocapabilities" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="audio-capabilities-test"
+      android:name="io.github.kisame76.minato.test.audiocapabilities.CapabilitiesApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
