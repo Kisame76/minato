@@ -150,8 +150,9 @@ int main(int argc, char **argv) {
         "-XX:DumpNativeStackOnSigQuit:false",
     };
     // The Mac tests' measurement switch (M6 e0, tools/boot-start-measure.sh): MINATO_MEASURE_ART_OPTIONS adds options,
-    // such as -Xverify:none to measure what verification costs, or -Xint. No app's launch sets it (GuestStart passes
-    // only its own entries); -Xverify:none never becomes a default.
+    // such as -Xverify:none to measure what verification costs, or -Xint, and -verbose:jni for
+    // tools/native-registration-check.sh, which reads the registrations ART logs. No app's launch sets it (GuestStart
+    // passes only its own entries); -Xverify:none never becomes a default.
     if (const char *measured = getenv("MINATO_MEASURE_ART_OPTIONS")) {
         std::istringstream words(measured);
         for (std::string word; words >> word;) strings.push_back(word);
