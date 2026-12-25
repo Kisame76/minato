@@ -1051,6 +1051,12 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.PhotosActivity
       limit=120
       ;;
+    # camera-view-test (ADR-0073): its activity shows Camera2's and the legacy Camera's previews in a SurfaceView and a
+    # TextureView, with CAMERA granted before the start, and ends with "done".
+    camera-view-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.ViewActivity
+      limit=120
+      ;;
     # media-window-test (ADR-0060 e2c3): its activity decodes into its SurfaceView's window, ends with "done".
     media-window-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.WindowActivity
@@ -1582,7 +1588,8 @@ run_app() {
       run pm grant "$package" "$permission"
     done
   fi
-  if [[ "$app" == camera-characteristics-test-granted || "$app" == camera-legacy-test ||
+  if [[ "$app" == camera-view-test || "$app" == camera-characteristics-test-granted ||
+        "$app" == camera-legacy-test ||
         "$app" == camera-preview-test || "$app" == camera-picture-test || "$app" == camera2-test-granted ||
         "$app" == camera2-controls-test ]]; then
     run pm grant "$package" android.permission.CAMERA

@@ -4,7 +4,8 @@
 // takes each captured frame:
 // - it asks the Java device (onFrame) which of the frame's streams to fill, then draws a PRIVATE or YUV_420_888
 //   stream's frame into a free slot of its surface's queue (RENDER) or into its host window (RENDER_WINDOW, a
-//   SurfaceView), and copies a JPEG stream's bytes into a BLOB slot with camera3's blob trailer at its end
+//   SurfaceView), each with the stream's transform (StreamTransform.java), and copies a JPEG stream's bytes into a BLOB
+//   slot with camera3's blob trailer at its end
 //   ({0x00FF, size} as CameraBlob's two ints), as a camera HAL does; a stream without a free slot loses its buffer;
 // - then it hands the Java device the streams that lost theirs (onDelivered), which makes the callbacks;
 // - once the host has lost the camera (-ENODEV) it tells the Java device (onLost) and stops.
@@ -95,6 +96,7 @@ struct Stream {
     int32_t format = 0, width = 0, height = 0;
     ANativeWindow *window = nullptr;  // claimed, with a reference of ours
     uint64_t host_window = 0;         // the window's ID when it is a host window
+    int32_t transform = 0;            // ANativeWindow's transform of its buffers, or of its host window's frames
 };
 
 struct Device {
@@ -151,6 +153,7 @@ bool draw(const Device &device, const Stream &stream, uint64_t token, int64_t ti
     call.data = token;
     if (stream.host_window != 0) {
         call.size = stream.host_window;
+        call.flags = APKRT_CAMERA_TRANSFORM(stream.transform);
         return camera_call(APKRT_CAMERA_RENDER_WINDOW, &call) == 0;
     }
     const WindowFunctions *functions = window_functions();
@@ -170,6 +173,7 @@ bool draw(const Device &device, const Stream &stream, uint64_t token, int64_t ti
     }
     minato_BufferQueue_settings settings{};
     settings.timestamp = timestamp_ns;
+    settings.transform = stream.transform;
     settings.exact_time = 1;
     return functions->queue(stream.window, slot, &settings) == 0;
 }
@@ -292,20 +296,24 @@ jlong LocalCameraDevice_open(JNIEnv *env, jobject self, jint index) {
 }
 
 /// The streams of the session in place of those before, whose surfaces go first, as a new session often keeps one of
-/// them: each surface claimed with its host format and size; 0 or -errno, without streams then. No streams (a closed
+/// them: each surface claimed with its host format and size, its frames with `transforms`' turn, a host window's with
+/// `window_transforms`'; 0 or -errno, without streams then. No streams (a closed
 /// session's, CameraCaptureSessionImpl's IdleDrainListener) only let the surfaces go: the host keeps its streams, and
 /// no request comes for them.
 jint LocalCameraDevice_configure(JNIEnv *env, jclass, jlong handle, jobjectArray surfaces, jintArray formats,
-                                 jintArray widths, jintArray heights, jint jpeg_max) {
+                                 jintArray widths, jintArray heights, jintArray transforms,
+                                 jintArray window_transforms, jint jpeg_max) {
     Device *device = device_of(handle);
     const WindowFunctions *functions = window_functions();
     if (device == nullptr || functions == nullptr) return -EINVAL;
     const jsize count = env->GetArrayLength(surfaces);
     if (count > APKRT_CAMERA_MAX_STREAMS) return -EINVAL;
-    std::vector<jint> format(count), width(count), height(count);
+    std::vector<jint> format(count), width(count), height(count), transform(count), window_transform(count);
     env->GetIntArrayRegion(formats, 0, count, format.data());
     env->GetIntArrayRegion(widths, 0, count, width.data());
     env->GetIntArrayRegion(heights, 0, count, height.data());
+    env->GetIntArrayRegion(transforms, 0, count, transform.data());
+    env->GetIntArrayRegion(window_transforms, 0, count, window_transform.data());
     release_surfaces(*device);
     if (count == 0) return 0;
     std::vector<Stream> streams;
@@ -326,6 +334,7 @@ jint LocalCameraDevice_configure(JNIEnv *env, jclass, jlong handle, jobjectArray
         stream.window = window;
         minato_window_info info{};
         if (functions->isQueue(window) == 0 && functions->info(window, &info) == 0) stream.host_window = info.id;
+        stream.transform = stream.host_window != 0 ? window_transform[index] : transform[index];
         if (stream.host_window == 0) {
             if (stream.format == APKRT_CAMERA_FORMAT_JPEG) {
                 ANativeWindow_setBuffersGeometry(window, jpeg_max, 1, AHARDWAREBUFFER_FORMAT_BLOB);
@@ -365,6 +374,18 @@ jint LocalCameraDevice_configure(JNIEnv *env, jclass, jlong handle, jobjectArray
     return 0;
 }
 
+/// The display turned: the host windows' streams, in the session's order, have these transforms from now on.
+void LocalCameraDevice_turn(JNIEnv *env, jclass, jlong handle, jintArray window_transforms) {
+    Device *device = device_of(handle);
+    if (device == nullptr) return;
+    std::vector<jint> transforms(static_cast<size_t>(env->GetArrayLength(window_transforms)));
+    env->GetIntArrayRegion(window_transforms, 0, static_cast<jsize>(transforms.size()), transforms.data());
+    const std::lock_guard<std::mutex> hold(device->lock);
+    for (size_t index = 0; index < device->streams.size() && index < transforms.size(); index++) {
+        if (device->streams[index].host_window != 0) device->streams[index].transform = transforms[index];
+    }
+}
+
 /// A request: `values` as LocalCameraDevice packs them, `zoom` its zoom ratio; 0 or -errno.
 jint LocalCameraDevice_request(JNIEnv *env, jclass, jlong handle, jintArray values, jfloat zoom, jlong number,
                                jint targets, jboolean repeating) {
@@ -383,6 +404,8 @@ jint LocalCameraDevice_request(JNIEnv *env, jclass, jlong handle, jintArray valu
     controls.fps_min = v[12], controls.fps_max = v[13];
     for (int n = 0; n < 5; n++) controls.af_region[n] = v[14 + n], controls.ae_region[n] = v[19 + n];
     controls.zoom_ratio = zoom;
+    // Android's camera service plays no sound for a camera2 still; the app does (MediaActionSound).
+    controls.quiet = 1;
     apkrt_camera call{};
     call.id = device->id;
     call.data = reinterpret_cast<uintptr_t>(&controls);
@@ -445,7 +468,8 @@ jbyteArray LocalCameraDevice_defaultRequest(JNIEnv *env, jclass, jint index, jin
 
 const JNINativeMethod gNatives[] = {
         {"nativeOpen", "(I)J", (void *)LocalCameraDevice_open},
-        {"nativeConfigure", "(J[Landroid/view/Surface;[I[I[II)I", (void *)LocalCameraDevice_configure},
+        {"nativeConfigure", "(J[Landroid/view/Surface;[I[I[I[I[II)I", (void *)LocalCameraDevice_configure},
+        {"nativeTurn", "(J[I)V", (void *)LocalCameraDevice_turn},
         {"nativeRequest", "(J[IFJIZ)I", (void *)LocalCameraDevice_request},
         {"nativeStopRepeating", "(J)I", (void *)LocalCameraDevice_stopRepeating},
         {"nativeFlush", "(J)I", (void *)LocalCameraDevice_flush},

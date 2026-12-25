@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ADR-0073's test of a camera's picture in the app's views (camera-view-test), with CAMERA, which the harness grants
+     before the start and an iPhone asks for: Camera2 and the legacy android.hardware.Camera into a SurfaceView and a
+     TextureView in portrait, back and front camera, each upright in its view. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.cameraview" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <application android:label="Camera View Test">
+    <activity android:name="io.github.kisame76.minato.test.cameraview.ViewActivity" android:exported="true"
+        android:screenOrientation="portrait">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

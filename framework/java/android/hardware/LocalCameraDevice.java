@@ -7,7 +7,8 @@
  *   format (an ImageReader's YUV_420_888 or JPEG, PRIVATE for every other consumer) and size (a PRIVATE consumer's
  *   nearest listed size, as cameraservice rounds a flexible consumer's; YUV and JPEG must be listed), at most three
  *   processed streams and one JPEG, as a LIMITED device guarantees; another session is refused with
- *   ILLEGAL_ARGUMENT, which CameraDeviceImpl answers with onConfigureFailed.
+ *   ILLEGAL_ARGUMENT, which CameraDeviceImpl answers with onConfigureFailed. Each stream's frames carry cameraserver's
+ *   transform (StreamTransform: the sensor's turn and the output's mirror), a window's follow the display's rotation.
  * - Requests: each request goes to the host with its controls (within the characteristics) and its targets. Frame
  *   numbers come in the order results are delivered: a single capture reserves the next one when it is submitted
  *   (its SubmitInfo's last frame number), a repeating request's frame takes the next one when it arrives, and results
@@ -42,13 +43,17 @@ import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.hardware.camera2.utils.SubmitInfo;
 import android.hardware.camera2.utils.SurfaceUtils;
+import android.hardware.display.DisplayManagerGlobal;
 import android.os.RemoteException;
 import android.os.ServiceSpecificException;
 import android.util.Log;
 import android.util.Range;
 import android.util.Size;
+import android.view.Display;
+import android.view.DisplayInfo;
 import android.view.Surface;
 
+import com.android.minato.camera.StreamTransform;
 import com.android.minato.camera.ThreeA;
 
 import java.util.ArrayDeque;
@@ -99,6 +104,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     private final ArrayDeque<Pending> mWaiting = new ArrayDeque<>();  // single captures the host has no room for yet
     private final TreeMap<Long, Ready> mReady = new TreeMap<>();
     private Ready mCurrent;  // the frame between onFrame and onDelivered
+    private int mRotation;  // the display's, which the windows' streams are drawn for
     private boolean mIdle = true;
     private boolean mLost;  // the host lost the camera: every call but the close answers as for an evicted client
     private final ThreeA mThreeA = new ThreeA();
@@ -106,12 +112,14 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     private static final class Stream {
         final int id;
         final Surface surface;
+        final int mirrorMode;  // OutputConfiguration's
         int format, width, height;
         int hostIndex = -1;
 
-        Stream(int id, Surface surface) {
+        Stream(int id, OutputConfiguration output) {
             this.id = id;
-            this.surface = surface;
+            this.surface = output.getSurface();
+            this.mirrorMode = output.getMirrorMode();
         }
     }
 
@@ -184,7 +192,10 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     private native long nativeOpen(int index);
 
     private static native int nativeConfigure(long handle, Surface[] surfaces, int[] formats, int[] widths,
-            int[] heights, int jpegMax);
+            int[] heights, int[] transforms, int[] windowTransforms, int jpegMax);
+
+    /** The configured streams' transforms on a window from now on, after a turn of the display. */
+    private static native void nativeTurn(long handle, int[] windowTransforms);
 
     private static native int nativeRequest(long handle, int[] values, float zoom, long number, int targets,
             boolean repeating);
@@ -244,7 +255,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
         }
         synchronized (mLock) {
             ensureOpen();
-            Stream stream = new Stream(mNextStreamId++, surfaces.get(0));
+            Stream stream = new Stream(mNextStreamId++, configuration);
             mStreams.put(stream.id, stream);
             return stream.id;
         }
@@ -258,6 +269,25 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
                         "deleteStream: Camera " + mCameraId + ": Invalid stream ID (" + streamId + ")");
             }
         }
+    }
+
+    /** The streams' transforms, on a window when {@code rotation} is the display's, else (-1) as buffers carry them. */
+    private int[] transforms(List<Stream> streams, int rotation) {
+        Integer orientation = mCharacteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
+        Integer facing = mCharacteristics.get(CameraCharacteristics.LENS_FACING);
+        boolean front = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
+        int[] transforms = new int[streams.size()];
+        for (int index = 0; index < transforms.length; index++) {
+            int transform = StreamTransform.of(orientation != null ? orientation : 0, front,
+                    streams.get(index).mirrorMode);
+            transforms[index] = rotation < 0 ? transform : StreamTransform.onDisplay(transform, rotation);
+        }
+        return transforms;
+    }
+
+    private static int displayRotation() {
+        DisplayInfo info = DisplayManagerGlobal.getInstance().getDisplayInfo(Display.DEFAULT_DISPLAY);
+        return info != null ? info.rotation : Surface.ROTATION_0;
     }
 
     /** The streams' host formats and sizes, or a refusal's message. */
@@ -347,8 +377,9 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
             // The natives let the session before's surfaces go first, whatever comes of the new ones.
             mConfigured.clear();
             Integer jpegMax = mCharacteristicsMetadata.get(JPEG_MAX_SIZE);
-            int result = nativeConfigure(mHandle, surfaces, formats, widths, heights,
-                    jpegMax != null ? jpegMax : 1 << 20);
+            mRotation = displayRotation();
+            int result = nativeConfigure(mHandle, surfaces, formats, widths, heights, transforms(streams, -1),
+                    transforms(streams, mRotation), jpegMax != null ? jpegMax : 1 << 20);
             if (result != 0) {
                 throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT,
                         "endConfigure: Camera " + mCameraId + ": the host refused the streams (" + result + ")");
@@ -369,7 +400,7 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
             if (surfaces.isEmpty() || surfaces.get(0) == null) {
                 return false;
             }
-            streams.add(new Stream(-1, surfaces.get(0)));
+            streams.add(new Stream(-1, output));
         }
         return resolve(streams) == null;
     }
@@ -737,9 +768,14 @@ public final class LocalCameraDevice extends ICameraDeviceUser.Default {
     @SuppressWarnings("unused")
     private int onFrame(long number, long hostFrame, long timestamp, long exposure, long duration, int iso,
             int hostStates, float zoom, float focus) {
+        int rotation = displayRotation();
         synchronized (mLock) {
             if (mHandle == 0) {
                 return 0;
+            }
+            if (rotation != mRotation) {
+                mRotation = rotation;
+                nativeTurn(mHandle, transforms(mConfigured, rotation));
             }
             Pending pending = mByNumber.get(number);
             submitWaitingLocked();  // a frame that came has left the host's queue

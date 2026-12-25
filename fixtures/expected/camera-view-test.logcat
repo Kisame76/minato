@@ -1,0 +1,5 @@
+I/camera-view-test: Camera2, SurfaceView, back camera: surface 1280 x 720, changed 1 times, at least 10 frames in 2 s true
+I/camera-view-test: Camera, SurfaceView, back camera: surface 720 x 1280, changed 1 times, at least 10 frames in 2 s true
+I/camera-view-test: Camera2, TextureView, back camera: surface 720 x 1280, changed 1 times, at least 10 frames in 2 s true
+I/camera-view-test: Camera, TextureView, back camera: surface 720 x 1280, changed 1 times, at least 10 frames in 2 s true
+I/camera-view-test: done

@@ -6,7 +6,8 @@
  * SurfaceHolder's callbacks in AOSP's order: created, changed and redraw needed for a new surface, changed and redraw
  * needed for a new size, destroyed before the surface goes (SurfaceView.java at android-15.0.0_r1). It places itself
  * where AOSP's updateSurface runs: at the pre-draw, a scroll, a new frame and a change of its visibility or its
- * window's. Below the window, it punches its hole with Canvas.punchHole and asks for a transparent region, which makes
+ * window's. A view that it or a parent scales has its surface at the scaled place, stretched from the view's own size,
+ * as AOSP scales the surface's layer (positionChanged). Below the window, it punches its hole with Canvas.punchHole and asks for a transparent region, which makes
  * the window translucent (ADR-0043 decision 4). A host without surfaces is logged once, and the view then has none.
  */
 package android.view;
@@ -16,6 +17,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Region;
 import android.os.IBinder;
 import android.os.SystemClock;
@@ -61,6 +63,7 @@ public class SurfaceView extends View implements ViewRootImpl.WindowSurfaceCallb
     private boolean mGlobalListenersAdded;
     private ViewRootImpl mViewRoot;
     private final int[] mLocation = new int[2];
+    private final RectF mBounds = new RectF();
 
     /**
      * The surface's session: c4's surface on the session's window, or, in a requested window, a sub-window of it
@@ -434,18 +437,28 @@ public class SurfaceView extends View implements ViewRootImpl.WindowSurfaceCallb
     protected void updateSurface() {
         int width = getWidth();
         int height = getHeight();
+        boolean scaled = false;
         if (mViewRoot != null && width > 0 && height > 0) {
-            getLocationInWindow(mLocation);
+            mBounds.set(0, 0, width, height);
+            mapRectFromViewToWindowCoords(mBounds, false);
+            mLocation[0] = Math.round(mBounds.left);
+            mLocation[1] = Math.round(mBounds.top);
             // In a requested window the surface is a sub-window at its place in the session's pixels (decision 7).
             if (mViewRoot.requestToken() != 0) {
                 mLocation[0] += mViewRoot.mWinFrame.left;
                 mLocation[1] += mViewRoot.mWinFrame.top;
             }
-            mState.setFrame(mLocation[0], mLocation[1], mLocation[0] + width, mLocation[1] + height);
+            // At least a pixel: a view scaled to nothing keeps its surface.
+            int shownWidth = Math.max(Math.round(mBounds.width()), 1);
+            int shownHeight = Math.max(Math.round(mBounds.height()), 1);
+            scaled = shownWidth != width || shownHeight != height;
+            mState.setFrame(mLocation[0], mLocation[1], mLocation[0] + shownWidth, mLocation[1] + shownHeight);
         } else {
             mState.setFrame(0, 0, 0, 0);
         }
-        mState.setFixedSize(Math.max(mRequestedWidth, 0), Math.max(mRequestedHeight, 0));
+        // A scaled view's surface keeps the size of its layout.
+        mState.setFixedSize(mRequestedWidth > 0 ? mRequestedWidth : scaled ? width : 0,
+                mRequestedHeight > 0 ? mRequestedHeight : scaled ? height : 0);
         mState.setFormat(mRequestedFormat);
         mState.setZ(mRequestedSubLayer);
         mState.update();

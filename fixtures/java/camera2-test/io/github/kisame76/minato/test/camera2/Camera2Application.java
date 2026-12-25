@@ -140,6 +140,7 @@ public class Camera2Application extends Application {
         final AtomicInteger frames = new AtomicInteger();
         final AtomicLong lastTimestamp = new AtomicLong(-1);
         volatile boolean rising = true;
+        final float[] matrix = new float[16];
         EGLDisplay display;
         EGLContext context;
         EGLSurface surface;
@@ -173,6 +174,7 @@ public class Camera2Application extends Application {
                     long time = st.getTimestamp();
                     if (time <= lastTimestamp.get()) rising = false;
                     lastTimestamp.set(time);
+                    st.getTransformMatrix(matrix);
                     frames.incrementAndGet();
                 }, handler);
                 made.countDown();
@@ -505,6 +507,12 @@ public class Camera2Application extends Application {
         }
         add("frames into the SurfaceTexture: at least 10 in 2 s " + (frames >= 10) + ", their timestamps rising "
                 + target.rising);
+        StringBuilder turn = new StringBuilder();
+        for (int index : new int[] {0, 4, 12, 1, 5, 13}) {
+            turn.append(' ').append(Math.round(target.matrix[index]));
+        }
+        add("device the picture's turn: orientation " + characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION)
+                + ", facing " + characteristics.get(CameraCharacteristics.LENS_FACING) + ":" + turn);
         add("results: at least 10 in 2 s " + (results >= 10) + ", frame numbers rising " + captures.framesRising
                 + ", timestamps rising " + captures.timestampsRising + ", each its start's "
                 + captures.timestampsMatch);

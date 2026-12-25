@@ -10,6 +10,9 @@ package com.android.minato.camera;
  *   ACTIVE_SCAN while the lens moves and FOCUSED_LOCKED or NOT_FOCUSED_LOCKED once it stops; a CANCEL makes it INACTIVE.
  * - AE: OFF is INACTIVE; AE_LOCK is LOCKED; a precapture START trigger runs PRECAPTURE until the exposure no longer
  *   moves; otherwise SEARCHING while it moves, else CONVERGED.
+ * - A START that an app leaves in its repeating request comes again with each frame [read: the emulator's camera,
+ *   hardware/google/camera's EmulatedRequestState.cpp at android-15.0.0_r1]: it ends no scan and no precapture that
+ *   runs, begins the next one after its end, and leaves a continuous mode's lock as it is.
  * - AWB: OFF is INACTIVE; AWB_LOCK is LOCKED; SEARCHING while the white balance moves, else CONVERGED.
  * Plain Java, so tools/framework-host-check.sh runs its test on the host.
  */
@@ -47,7 +50,6 @@ public final class ThreeA {
     }
 
     private int mAf = AF_INACTIVE;
-    private boolean mActiveScanSeen;  // AUTO: a frame of the scan since its trigger
     private boolean mPrecapture;
 
     /** The states of the next frame, captured with {@code controls}, whose host bits are {@code host}. */
@@ -67,7 +69,7 @@ public final class ThreeA {
                 boolean locked = mAf == AF_FOCUSED_LOCKED || mAf == AF_NOT_FOCUSED_LOCKED;
                 if (controls.afTrigger == AF_TRIGGER_CANCEL) {
                     locked = false;
-                } else if (controls.afTrigger == AF_TRIGGER_START) {
+                } else if (controls.afTrigger == AF_TRIGGER_START && !locked) {
                     mAf = focused && !focusing ? AF_FOCUSED_LOCKED : AF_NOT_FOCUSED_LOCKED;
                     return mAf;
                 }
@@ -80,15 +82,12 @@ public final class ThreeA {
             case AF_MODE_MACRO: {
                 if (controls.afTrigger == AF_TRIGGER_CANCEL) {
                     mAf = AF_INACTIVE;
-                } else if (controls.afTrigger == AF_TRIGGER_START) {
-                    mAf = AF_ACTIVE_SCAN;
-                    mActiveScanSeen = false;
                 } else if (mAf == AF_ACTIVE_SCAN) {
-                    if (focusing) {
-                        mActiveScanSeen = true;
-                    } else {
+                    if (!focusing) {
                         mAf = focused ? AF_FOCUSED_LOCKED : AF_NOT_FOCUSED_LOCKED;
                     }
+                } else if (controls.afTrigger == AF_TRIGGER_START) {
+                    mAf = AF_ACTIVE_SCAN;
                 } else if (mAf != AF_FOCUSED_LOCKED && mAf != AF_NOT_FOCUSED_LOCKED) {
                     mAf = AF_INACTIVE;
                 }
@@ -108,7 +107,7 @@ public final class ThreeA {
         }
         if (controls.aePrecaptureTrigger == AE_PRECAPTURE_TRIGGER_CANCEL) {
             mPrecapture = false;
-        } else if (controls.aePrecaptureTrigger == AE_PRECAPTURE_TRIGGER_START) {
+        } else if (controls.aePrecaptureTrigger == AE_PRECAPTURE_TRIGGER_START && !mPrecapture) {
             mPrecapture = true;
             return AE_PRECAPTURE;
         }

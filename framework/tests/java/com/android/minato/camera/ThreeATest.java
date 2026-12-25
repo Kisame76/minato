@@ -56,6 +56,26 @@ public final class ThreeATest {
         check(threeA.frame(auto, 0).af == ThreeA.AF_NOT_FOCUSED_LOCKED, "locked unfocused without the bit");
     }
 
+    public void testATriggerLeftInARepeatingRequestEndsAsOnAndroid() {
+        ThreeA threeA = new ThreeA();
+        ThreeA.Controls held = continuous();
+        held.afMode = ThreeA.AF_MODE_AUTO;
+        held.afTrigger = ThreeA.AF_TRIGGER_START;
+        held.aePrecaptureTrigger = ThreeA.AE_PRECAPTURE_TRIGGER_START;
+        ThreeA.States states = threeA.frame(held, 0);
+        check(states.af == ThreeA.AF_ACTIVE_SCAN && states.ae == ThreeA.AE_PRECAPTURE, "the first frame begins both");
+        states = threeA.frame(held, FOCUSING | EXPOSING);
+        check(states.af == ThreeA.AF_ACTIVE_SCAN && states.ae == ThreeA.AE_PRECAPTURE, "both run on");
+        states = threeA.frame(held, FOCUSED);
+        check(states.af == ThreeA.AF_FOCUSED_LOCKED && states.ae == ThreeA.AE_CONVERGED, "both end under the trigger");
+        states = threeA.frame(held, FOCUSED);
+        check(states.af == ThreeA.AF_ACTIVE_SCAN && states.ae == ThreeA.AE_PRECAPTURE, "and begin again after it");
+        threeA = new ThreeA();
+        held.afMode = ThreeA.AF_MODE_CONTINUOUS_PICTURE;
+        check(threeA.frame(held, FOCUSING).af == ThreeA.AF_NOT_FOCUSED_LOCKED, "a continuous mode locks");
+        check(threeA.frame(held, FOCUSED).af == ThreeA.AF_NOT_FOCUSED_LOCKED, "and a second trigger changes nothing");
+    }
+
     public void testOffModesAreInactive() {
         ThreeA threeA = new ThreeA();
         ThreeA.Controls off = new ThreeA.Controls();

@@ -18,7 +18,8 @@
    - at most 4 captured frames wait for peek; an older one of the repeating request goes, its tokens ended, never a
      single capture's, whose request waits until there is room. A frame's PRIVATE and YUV tokens wait for render,
      render_window or discard, which draw through video_frames.h as the decoders do. MINATO_CAMERA_MODEL_DRAW_MS makes
-     each render and render_window take that long, as a busy GPU does, for the tests of what comes during one.
+     each render and render_window take that long, as a busy GPU does, for the tests of what comes during one, and
+     MINATO_CAMERA_MODEL_LOG=1 logs the transform of a window's frames when it changes ("camera model: ...").
    It runs on the guest's thread inside its syscall, as the decoders do, and never throws. */
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
@@ -27,6 +28,7 @@
 
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -94,6 +96,8 @@ static const struct model models[2] = {
     uint32_t focusing, exposing;
     VTPixelTransferSessionRef transfer;
     uint64_t cropped_window;
+    uint64_t logged_window;  // the window and flags logged last
+    uint32_t logged_flags;
     _Atomic(bool) lost;  // another open took it
 }
 @end
@@ -504,6 +508,13 @@ static int render_window(void *context, uint64_t handle, uint64_t token, uint64_
         CVPixelBufferRef image = camera != nil ? take_waiting(camera, token) : NULL;
         if (image == NULL) return -linux_einval;
         const int answer = minato_video_frame_render_window(image, window, time_ns, flags, &camera->cropped_window);
+        if (answer == 0 && getenv("MINATO_CAMERA_MODEL_LOG") != NULL &&
+            (window != camera->logged_window || flags != camera->logged_flags)) {
+            camera->logged_window = window, camera->logged_flags = flags;
+            fprintf(stderr, "camera model: camera %u, %zu x %zu into a window, transform %u\n", camera->index,
+                    CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image),
+                    (flags & APKRT_CAMERA_TRANSFORM_MASK) >> 8);
+        }
         CVPixelBufferRelease(image);
         return answer;
     }
