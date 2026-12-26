@@ -1,0 +1,9 @@
+I/webview-tap-test: round 1 page ready
+I/webview-tap-test: round 1 override myapp://callback?code=tap main yes redirect no gesture yes GET headers null, taken
+I/webview-tap-test: round 1 page stayed A/tap?to=myapp%3A%2F%2Fcallback%3Fcode%3Dtap
+I/webview-tap-test: round 1 alive yes
+I/webview-tap-test: round 2 page ready
+I/webview-tap-test: round 2 startActivity android.intent.action.VIEW A/plain?n=tap categories {android.intent.category.BROWSABLE} component null app this
+I/webview-tap-test: round 2 page stayed A/tap?to=%2Fplain%3Fn%3Dtap
+I/webview-tap-test: round 2 alive yes
+I/webview-tap-test: done

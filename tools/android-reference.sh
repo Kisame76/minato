@@ -1361,6 +1361,12 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.OverrideActivity
       limit=120
       ;;
+    # webview-tap-test (ADR-0056): a link the user taps in a WebView (shouldOverrideUrlLoading's hasGesture), a tap in
+    # the middle of the display for each of its two rounds once the round's page says "ready". It ends with "done".
+    webview-tap-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.TapActivity
+      limit=150
+      ;;
     # webview-cleartext-test (ADR-0079): Android's cleartext policy and mixed content modes in a WebView, with a server
     # the app runs itself (127.0.0.1 permitted; localhost and the device's own network address refused).
     # webview-cleartext-test-27 is its twin of target SDK 27, which permits cleartext without a flag. Each logs under
@@ -1887,6 +1893,16 @@ run_app() {
     run svc wifi enable >/dev/null
     run dumpsys battery reset >/dev/null
     [[ "$stepped" == yes ]] || return 1
+  fi
+  if [[ "$app" == webview-tap-test ]]; then
+    # Each round's link covers the window: a tap in the display's middle a second after the page is ready.
+    local size round
+    size=$(run dumpsys window displays | tr -d '\r' |
+      awk '!found && match($0, /cur=[0-9]+x[0-9]+/) { print substr($0, RSTART + 4, RLENGTH - 4); found = 1 }')
+    for round in 1 2; do
+      { wait_for "$app" "round $round page ready" 60 && sleep 1 &&
+          run input tap $((${size%x*} / 2)) $((${size#*x} / 2)); } || return 1
+    done
   fi
   if [[ "$app" == ime-outside-test ]]; then
     # For each field, 1.5 s after its keyboard is up, a tap at a fifth of the display's height in its middle, away from

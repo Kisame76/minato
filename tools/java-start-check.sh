@@ -120,6 +120,9 @@
 #              Center as the Lock Screen; each round says which it tapped. The iPhone must be unlocked. Needs a
 #              single-screen iPhone: on the iPhone Duo the runner's SpringBoard is the cover screen's, and its Home
 #              press and edge drags miss the main screen.
+#   WEBVIEW_TAP set: on the iPhone, webview-tap-test runs too; the operator taps "Tap here" once in each of its
+#              two rounds (60 s each): a real touch's hasGesture, the app's own scheme taken, and a WebView without a
+#              client.
 #   IME        set: only ime-test runs (ADR-0068 step 2c); the typing is the operator's on UIKit's keyboard, which must
 #              show (in the Simulator I/O > Keyboard > Connect Hardware Keyboard off, on the iPhone no hardware
 #              keyboard connected): the script waits for the app's "showSoftInput true" and the session's "keyboard
@@ -334,6 +337,8 @@ APPS+=("present-limit-gles io.github.kisame76.minato.test.presentlimit.gles")
 [[ "$ON_DEVICE" == no ]] || APPS+=("engine-start-test io.github.kisame76.minato.test.enginestart")
 # Android's cleartext policy on the iPhone's WebKit (the Mac's tools/webview-app-check.sh runs it in its WebKit).
 [[ "$ON_DEVICE" == no ]] || APPS+=("webview-cleartext-test io.github.kisame76.minato.test.webviewcleartext")
+[[ "$ON_DEVICE" == no || -z "${WEBVIEW_TAP:-}" ]] ||
+  APPS+=("webview-tap-test io.github.kisame76.minato.test.webviewtap")
 APPS+=("program-binary-test io.github.kisame76.minato.test.programbinary")
 APPS+=("hardware-bitmap-test io.github.kisame76.minato.test.hardwarebitmap")
 APPS+=("graphics-classes-test io.github.kisame76.minato.test.graphicsclasses")
@@ -4107,6 +4112,11 @@ if wanted webview-reveal-test; then
   sed 's/ shows page$/ shows transparent/' fixtures/expected/webview-reveal-test.logcat \
     > "$WORK/webview-reveal-test-expected.logcat"
   run_one webview-reveal-test io.github.kisame76.minato.test.webviewreveal "$WORK/webview-reveal-test-expected.logcat"
+fi
+# webview-tap-test (WEBVIEW_TAP set, the iPhone only): the operator's two taps, against Android 15's lines.
+if [[ "$ON_DEVICE" == yes && -n "${WEBVIEW_TAP:-}" ]] && wanted webview-tap-test; then
+  echo "webview-tap-test: tap \"Tap here\" on the iPhone once in each of the two rounds"
+  run_one webview-tap-test io.github.kisame76.minato.test.webviewtap
 fi
 # ADR-0079 on the iPhone's WebKit: Android 15's lines with webview-app-check's named limits (WebKit loads no http://
 # script, stylesheet, fetch or iframe of an https page, rounds 4 and 7). Round 2's refusal reports come from WebKit's
