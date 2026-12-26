@@ -345,6 +345,9 @@ APPS+=("image-decoder-test io.github.kisame76.minato.test.imagedecoder")
          "media-codec-input-surface-test io.github.kisame76.minato.test.mediacodecinputsurface"
          "media-muxer-test io.github.kisame76.minato.test.mediamuxer")
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-bench-test io.github.kisame76.minato.test.mediabench")
+# The H.264 encoder while Minato goes to the background, where iOS ends VideoToolbox's session (run_encoder_background).
+[[ "$ON_DEVICE" == no ]] ||
+  APPS+=("media-codec-encoder-background-test io.github.kisame76.minato.test.mediacodecencoderbackground")
 # The microphone, camera and location (run_device_features): on the iPhone, its own sensors; in the Simulator only
 # with DEVICE_FEATURES=yes (no camera there). CAMERA2=yes adds the twin that takes Camera2.
 if [[ "$ON_DEVICE" == yes || "${DEVICE_FEATURES:-}" == yes ]]; then
@@ -1437,6 +1440,45 @@ run_media_bench() {
      grep -q -E "^I/media-bench-test: background .*images in the last 3 s no" "$WORK/media-bench-test-1.log"; then
     failures=$((failures + 1))
   fi
+}
+
+# media-codec-encoder-background-test's start: Home two seconds into its encoding and the return 8 s later. iOS ends
+# VideoToolbox's session in the background, so the encoder may go on in a new one or answer an error; the round names
+# which came. It must not hang: the app itself says so within 25 s of the return, and the round waits for 60 s.
+run_encoder_background() {
+  local app=media-codec-encoder-background-test outcome
+  if begin_start "$app" io.github.kisame76.minato.test.mediacodecencoderbackground 1; then
+    if ! await_line guest-log "^I/$app: encoding$" 120; then
+      failed_line "no encoding" "$app-1"
+    else
+      sleep 2
+      launch "$AWAY"
+      sleep 8
+      launch
+      if await_line guest-log "^I/$app: done$" 60; then
+        ok "  done after Home and the return, $(seconds "$TAP" "$SEEN") s after the tap"
+        sleep 2
+      else
+        failed_line "no answer and no done within 60 s of the return: the app hangs" "$app-1"
+      fi
+    fi
+  fi
+  end_start "$app" 1
+  outcome=$(sed -n "s/^I\/$app-device: the encoder //p" "$WORK/$app-1.log" | tail -n 1)
+  case "$outcome" in
+    "goes on"* | "answers an error"*) ok "  $app: across the background the encoder $outcome" ;;
+    *) fail "  $app: across the background the encoder ${outcome:-gave no answer}" ;;
+  esac
+  python3 - "$app" "$WORK/$app-1.log" "fixtures/expected/$app.logcat" <<'EOF' || failures=$((failures + 1))
+import subprocess
+import sys
+sys.path.insert(0, "framework/tests")
+from java_app_run import compare_log
+
+app, log, expected = sys.argv[1:]
+compare_log(app, subprocess.CompletedProcess([], 0, "", open(log, encoding="utf-8", errors="replace").read()), expected,
+            {})
+EOF
 }
 
 # The microphone, camera and location: device-features-test, its twin -denied and, with CAMERA2=yes, its twin
@@ -4126,6 +4168,7 @@ fi
   run_one media-codec-input-surface-test io.github.kisame76.minato.test.mediacodecinputsurface
 [[ "$ON_DEVICE" == no ]] || run_one media-muxer-test io.github.kisame76.minato.test.mediamuxer
 [[ "$ON_DEVICE" == no ]] || ! wanted media-bench-test || run_media_bench
+[[ "$ON_DEVICE" == no ]] || ! wanted media-codec-encoder-background-test || run_encoder_background
 run_device_features
 # App $1 (package $2) on the iPhone, started with the grants of the groups after them, microphone and camera: the host's
 # record of the app has them, as the AVD's pm grant gives them. The record counts only while iOS gives them to Minato:

@@ -964,6 +964,11 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.FrameActivity
       limit=120
       ;;
+    # media-codec-encoder-background-test: HOME and the return while it encodes (below), and it ends with "done".
+    media-codec-encoder-background-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.EncoderActivity
+      limit=120
+      ;;
     # windows-return-test (ADR-0041): HOME and the return drive it (below), and it ends with "done".
     windows-return-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.ReturnActivity
@@ -2358,6 +2363,15 @@ PY
     run input keyevent KEYCODE_HOME
     wait_for "$app" "I/$app: APP_CMD_STOP" || return 1
     sleep 2
+    run am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
+  fi
+  if [[ "$app" == media-codec-encoder-background-test ]]; then
+    # HOME two seconds into the encoding and the return 8 s later, as tools/java-start-check.sh's round on the iPhone.
+    wait_for "$app" "I/$app: encoding" || return 1
+    sleep 2
+    run input keyevent KEYCODE_HOME
+    wait_for "$app" "I/$app: away" || return 1
+    sleep 8
     run am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
   fi
   if [[ "$app" == windows-return-test ]]; then
