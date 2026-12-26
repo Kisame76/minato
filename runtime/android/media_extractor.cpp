@@ -8,9 +8,10 @@
 //   (no http service is made for it) and Minato for any URL (named limit). A second source after one was taken
 //   answers AMEDIA_ERROR_UNKNOWN (-EINVAL).
 // - A source opens when MPEG4Extractor's sniffers take it (BetterSniffMPEG4's boxes in the first 128 bytes with a
-//   compatible brand, then LegacySniffMPEG4's ftyp at 4), else AMEDIA_ERROR_UNKNOWN: no other container is read
-//   (named limit: mp3, adts, ogg and webm come later). An opened source whose parse fails has no track and an empty
-//   file format, as MPEG4Extractor's failed readMetaData gives.
+//   compatible brand, then LegacySniffMPEG4's ftyp at 4), or OggExtractor's (ogg_extractor.h), or those of FLAC, WAV
+//   and MPEG audio (audio_reader.h), else AMEDIA_ERROR_UNKNOWN: no other container is read (named limit: adts, amr,
+//   midi, webm and transport streams). An opened source whose parse fails has no track and an empty file format, as
+//   MPEG4Extractor's failed readMetaData gives.
 // - Formats: the keys MPEG4Extractor and convertMetaDataToMessage give AVC, HEVC and AAC tracks, in their order.
 // - Reading, as NuMediaExtractor: selectTrack takes no sample yet; the next sample is the selected tracks' earliest
 //   by time (on a tie, the track selected first); each track reads its samples in decode order from where its last
@@ -33,6 +34,7 @@
 #include <unistd.h>
 
 #include "APKRuntime/media_extractor.h"
+#include "audio_reader.h"
 #include "media_tags.h"
 #include "mp4_extractor.h"
 #include "ogg_extractor.h"
@@ -60,7 +62,15 @@ struct Selected {
     bool sync;
     uint8_t *data;
     size_t size, capacity;
+    uint32_t batch;      // an Ogg track's: the samples Android would have read of the batch this one is in, 0 before
+    size_t batch_bytes;  // a new one
 };
+
+// NuMediaExtractor reads an audio track in batches of 64 samples (selectTrack's mMaxFetchCount), which BnMediaSource
+// ends after the one that passes 64 KiB (kInlineMaxTransfer) [verified at android-15.0.0_r1]. Minato reads one sample
+// at a time; the difference shows where an Ogg track is unselected: Android loses the rest of the batch.
+constexpr uint32_t kBatchSamples = 64;
+constexpr size_t kBatchBytes = 64u << 10;
 
 }  // namespace
 
@@ -77,6 +87,7 @@ struct AMediaExtractor {
     mp4::Tracks tracks;
     minato::ogg::Reader *ogg;  // an Ogg Opus source's one track, else NULL
     bool ogg_file;       // an Ogg source, with a track or without
+    minato::audio::Reader *audio;  // a FLAC, WAV or MPEG audio source's, with a track or without, else NULL
     Selected selected[mp4::kMaxTracks];
     size_t selected_count;
     minato::tags::Tags tags;  // read when the first is asked for
@@ -113,8 +124,11 @@ ssize_t read_fd(void *context, uint64_t offset, void *data, size_t size) {
 
 ssize_t read_custom(void *context, uint64_t offset, void *data, size_t size) {
     auto *extractor = static_cast<AMediaExtractor *>(context);
-    const ssize_t got = extractor->custom.read_at(extractor->custom.userdata, static_cast<off64_t>(offset), data, size);
-    return got > static_cast<ssize_t>(size) ? -1 : got;
+    const AMediaDataSource &custom = extractor->custom;
+    const auto read = [&custom](uint64_t at, void *to, size_t most) {
+        return custom.read_at(custom.userdata, static_cast<off64_t>(at), to, most);
+    };
+    return mp4::read_on(read, offset, data, size);
 }
 
 // One read of the source, as the sniffers' DataSourceHelper::readAt gives it: the bytes read, or below 0.
@@ -203,14 +217,22 @@ bool legacy_sniff(const mp4::Source &source) {
 
 // The source taken: the sniff, then the parse (initMediaExtractor and the extractor's readMetaData). MPEG4Extractor's
 // sniffers first, then OggExtractor's ("OggS" at the start): Ogg Opus and Ogg Vorbis have their track, another Ogg
-// none.
+// none. Then FLAC's, WAV's and MPEG audio's, of which the last searches for frames.
 media_status_t open_source(AMediaExtractor *extractor) {
     if (!better_sniff(extractor->source) && !legacy_sniff(extractor->source)) {
         minato::ogg::Kind kind = minato::ogg::Kind::kNotOgg;
         if (minato::ogg::open(extractor->source, extractor->sized, &kind, &extractor->ogg) != 0) {
             return AMEDIA_ERROR_UNKNOWN;
         }
-        if (kind == minato::ogg::Kind::kNotOgg) return AMEDIA_ERROR_UNKNOWN;
+        if (kind == minato::ogg::Kind::kNotOgg) {
+            if (minato::audio::open(extractor->source, extractor->sized, &extractor->audio) != 0 ||
+                extractor->audio == nullptr) {
+                return AMEDIA_ERROR_UNKNOWN;
+            }
+            extractor->opened = true;
+            extractor->parsed = minato::audio::has_track(extractor->audio);
+            return AMEDIA_OK;
+        }
         extractor->opened = true;
         extractor->ogg_file = true;
         extractor->parsed = extractor->ogg != nullptr;
@@ -451,8 +473,34 @@ void ogg_format(AMediaFormat *format, const minato::ogg::Reader *reader) {
     AMediaFormat_setBuffer(format, "csd-2", &ogg.pre_roll_ns, sizeof ogg.pre_roll_ns);
 }
 
+// FLACExtractor's, WAVExtractor's or MP3Extractor's meta.
+void audio_format(AMediaFormat *format, const minato::audio::Format &audio) {
+    AMediaFormat_setString(format, "mime", audio.mime);
+    AMediaFormat_setInt32(format, "track-id", 1);  // the extractor service's numbering
+    if (audio.duration_us >= 0) AMediaFormat_setInt64(format, "durationUs", audio.duration_us);
+    const struct {
+        const char *name;
+        int32_t value;
+    } keys[] = {
+        {"channel-count", audio.channels},          {"channel-mask", audio.channel_mask},
+        {"sample-rate", audio.sample_rate},         {"bitrate", audio.bit_rate},
+        {"bits-per-sample", audio.bits_per_sample}, {"pcm-encoding", audio.pcm_encoding},
+        {"encoder-delay", audio.encoder_delay},     {"encoder-padding", audio.encoder_padding},
+        {"max-input-size", audio.max_input_size},
+    };
+    for (const auto &key : keys) {
+        if (key.value != minato::audio::kNoKey) AMediaFormat_setInt32(format, key.name, key.value);
+    }
+}
+
+// Whether the source has the one track of a reader that keeps its own place.
+bool streamed(const AMediaExtractor *extractor) {
+    return extractor->ogg != nullptr || (extractor->audio != nullptr && extractor->parsed);
+}
+
 size_t track_count(const AMediaExtractor *extractor) {
-    return extractor->ogg != nullptr ? 1 : extractor->ogg_file ? 0 : extractor->tracks.size();
+    if (streamed(extractor)) return 1;
+    return extractor->ogg_file || extractor->audio != nullptr ? 0 : extractor->tracks.size();
 }
 
 // avc_utils's getNextNALUnit with a start code following the data: the next unit after a start code, or false.
@@ -505,12 +553,31 @@ int32_t layer_of(const mp4::Track &track, const uint8_t *data, size_t size) {
     return type >= 2 && type <= 5 ? static_cast<int32_t>(header & 7) - 1 : 0;
 }
 
+// The next packet of the Ogg track, counted in its batch.
+int next_packet(AMediaExtractor *extractor, Selected &selected, minato::ogg::Packet *packet) {
+    const int read = minato::ogg::next(extractor->ogg, packet);
+    selected.batch++;
+    selected.batch_bytes += read == 0 ? packet->size : 0;
+    if (read != 0 || selected.batch == kBatchSamples || selected.batch_bytes > kBatchBytes) {
+        selected.batch = 0;
+        selected.batch_bytes = 0;
+    }
+    return read;
+}
+
 // The selected track's next sample read, as MPEG4Source::read gives it, unless it holds one or has ended.
 void fetch(AMediaExtractor *extractor, Selected &selected) {
     if (selected.held || selected.final != 0) return;
-    if (extractor->ogg != nullptr) {
-        minato::ogg::Packet packet{};
-        const int read = minato::ogg::next(extractor->ogg, &packet);
+    if (streamed(extractor)) {
+        minato::audio::Sample packet{};
+        int read = 0;
+        if (extractor->ogg != nullptr) {
+            minato::ogg::Packet page{};
+            read = next_packet(extractor, selected, &page);
+            packet = minato::audio::Sample{page.data, page.size, page.time_us};
+        } else {
+            read = minato::audio::next(extractor->audio, &packet);
+        }
         if (read != 0) {
             selected.final = read;
             return;
@@ -527,7 +594,7 @@ void fetch(AMediaExtractor *extractor, Selected &selected) {
         memcpy(selected.data, packet.data, packet.size);
         selected.size = packet.size;
         selected.time_us = packet.time_us;
-        selected.sync = true;  // OggSource marks every packet a sync frame
+        selected.sync = true;  // OggSource, as the audio extractors, marks every packet a sync frame
         selected.held = true;
         selected.next++;
         return;
@@ -605,6 +672,7 @@ media_status_t AMediaExtractor_delete(AMediaExtractor *extractor) {
     extractor->tracks.clear();
     extractor->tags.clear();
     minato::ogg::close(extractor->ogg);
+    minato::audio::close(extractor->audio);
     if (extractor->fd >= 0) close(extractor->fd);
     pthread_mutex_destroy(&extractor->mutex);
     free(extractor);
@@ -665,6 +733,10 @@ AMediaFormat *AMediaExtractor_getFileFormat(AMediaExtractor *extractor) {
         AMediaFormat_setString(format, "mime", "audio/ogg");  // MEDIA_MIMETYPE_CONTAINER_OGG, the file meta's
         return format;
     }
+    if (extractor->audio != nullptr) {
+        AMediaFormat_setString(format, "mime", minato::audio::format(extractor->audio).file_mime);
+        return format;
+    }
     bool video = false, audio = false;
     for (const mp4::Track &track : extractor->tracks) {
         video |= is_video(track);
@@ -686,6 +758,10 @@ AMediaFormat *AMediaExtractor_getTrackFormat(AMediaExtractor *extractor, size_t 
         if (format != nullptr && index == 0) ogg_format(format, extractor->ogg);
         return format;
     }
+    if (streamed(extractor)) {
+        if (format != nullptr && index == 0) audio_format(format, minato::audio::format(extractor->audio));
+        return format;
+    }
     // A track whose format Utils' conversion refuses: Android's NDK gives a format of no message, whose getters
     // dereference it; Minato's has no keys (and the JNI's getTrackFormat throws, as Android's).
     if (format != nullptr && index < extractor->tracks.size() && !extractor->tracks[index].format_refused) {
@@ -700,9 +776,12 @@ media_status_t AMediaExtractor_selectTrack(AMediaExtractor *extractor, size_t in
     for (size_t at = 0; at < extractor->selected_count; at++) {
         if (extractor->selected[at].track == index) return AMEDIA_OK;
     }
-    if (extractor->ogg != nullptr) {
+    if (streamed(extractor)) {
         Selected &selected = extractor->selected[extractor->selected_count++];
         memset(&selected, 0, sizeof selected);
+        // The audio extractors make a new source for every select, from the start; OggExtractor's sources share its
+        // place in the file, which is after the last batch (unselectTrack).
+        if (extractor->audio != nullptr) minato::audio::rewind(extractor->audio);
         return AMEDIA_OK;
     }
     // getTrack fails for a track whose empty edit does not convert or whose avcC or hvcC it refuses, and
@@ -722,6 +801,10 @@ media_status_t AMediaExtractor_unselectTrack(AMediaExtractor *extractor, size_t 
     if (!extractor->opened || index >= track_count(extractor)) return AMEDIA_ERROR_UNKNOWN;
     for (size_t at = 0; at < extractor->selected_count; at++) {
         if (extractor->selected[at].track != index) continue;
+        while (extractor->ogg != nullptr && extractor->selected[at].batch != 0) {
+            minato::ogg::Packet packet{};  // lost with its batch
+            next_packet(extractor, extractor->selected[at], &packet);
+        }
         free(extractor->selected[at].data);
         memmove(&extractor->selected[at], &extractor->selected[at + 1],
                 (extractor->selected_count - at - 1) * sizeof(Selected));
@@ -786,10 +869,13 @@ media_status_t AMediaExtractor_seekTo(AMediaExtractor *extractor, int64_t time_u
             Selected &selected = extractor->selected[index];
             selected.held = false;
             selected.final = 0;
+            selected.batch = 0;
+            selected.batch_bytes = 0;
             size_t sample = 0;
-            // OggSource's seek, in any mode: a failure is UNKNOWN_ERROR.
-            const int answer = extractor->ogg != nullptr
-                                       ? minato::ogg::seek(extractor->ogg, time_us)
+            // OggSource's seek, in any mode: a failure is UNKNOWN_ERROR. The audio extractors' take any mode too.
+            const int answer = extractor->ogg != nullptr ? minato::ogg::seek(extractor->ogg, time_us)
+                               : streamed(extractor)
+                                       ? minato::audio::seek(extractor->audio, time_us)
                                        : mp4::seek(extractor->tracks[selected.track], time_us, seek_mode, &sample);
             if (answer != 0) {
                 selected.final = answer;
@@ -827,10 +913,12 @@ media_status_t AMediaExtractor_getSampleFormat(AMediaExtractor *extractor, AMedi
     if (found < 0) return translate(found);
     const Selected &selected = extractor->selected[found];
     AMediaFormat_clear(format);
-    if (extractor->ogg != nullptr) {
-        // The track and its mime (unverified on Android, whose OggSource packets carry their time and sync flag).
+    if (streamed(extractor)) {
+        // The track and its mime (unverified on Android, whose OggSource packets carry their time and sync flag, as
+        // the audio extractors' samples do).
         AMediaFormat_setInt32(format, "track-index", 0);
-        AMediaFormat_setString(format, "mime", "audio/opus");
+        AMediaFormat_setString(format, "mime",
+                               extractor->ogg != nullptr ? "audio/opus" : minato::audio::format(extractor->audio).mime);
         return AMEDIA_OK;
     }
     const mp4::Track &track = extractor->tracks[selected.track];
@@ -888,6 +976,8 @@ int minato_AMediaExtractor_getTag(AMediaExtractor *extractor, int tag, const uin
             size_t length = 0;
             const uint8_t *comments = minato::ogg::comments(extractor->ogg, &length);
             minato::tags::read_comments(comments, length, &extractor->tags);
+        } else if (extractor->audio != nullptr) {
+            minato::audio::read_tags(extractor->audio, &extractor->tags);
         } else {
             minato::tags::read_movie(extractor->tracks.movie, extractor->tracks.movie_size, &extractor->tags);
         }

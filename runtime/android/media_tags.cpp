@@ -117,35 +117,6 @@ void set_number(Tags* out, Key key, unsigned number) {
     out->set_text(key, text, strlen(text));
 }
 
-// UTF-16 text (`little` or big endian) as a value, a lone surrogate as U+FFFD.
-void set_utf16(Tags* out, Key key, const uint8_t* data, size_t size, bool little) {
-    const size_t units = size / 2;
-    if (units > kMaxText / 3) return;
-    auto* text = static_cast<uint8_t*>(malloc(units * 3 + 1));
-    if (text == nullptr) return;
-    size_t length = 0;
-    auto unit = [&](size_t index) -> uint32_t {
-        const uint8_t* at = data + index * 2;
-        return little ? static_cast<uint32_t>(at[1] << 8 | at[0]) : be16(at);
-    };
-    for (size_t i = 0; i < units; i++) {
-        uint32_t point = unit(i);
-        if (point == 0) break;
-        if (point >= 0xD800 && point < 0xE000) {
-            const uint32_t low = i + 1 < units ? unit(i + 1) : 0;
-            if (point < 0xDC00 && low >= 0xDC00 && low < 0xE000) {
-                point = 0x10000 + ((point - 0xD800) << 10) + (low - 0xDC00);
-                i++;
-            } else {
-                point = 0xFFFD;
-            }
-        }
-        length += put(text + length, point);
-    }
-    out->set_text(key, text, length);
-    free(text);
-}
-
 // mvhd's creation time, seconds since 1904, as MPEG4Extractor's convertTimeToDate writes it.
 void read_mvhd(View body, Tags* out) {
     if (body.size < 32 || body.at[0] > 1) return;
@@ -194,9 +165,9 @@ void read_3gpp(uint32_t type, View body, Tags* out) {
     if (body.size < 6) return;
     const View text{body.at + 6, body.size - 6};
     if (text.size >= 4 && text.at[0] == 0xFE && text.at[1] == 0xFF) {
-        set_utf16(out, key, text.at + 2, text.size - 4, false);
+        out->set_utf16(key, text.at + 2, text.size - 4, false);
     } else if (text.size >= 4 && text.at[0] == 0xFF && text.at[1] == 0xFE) {
-        set_utf16(out, key, text.at + 2, text.size - 4, true);
+        out->set_utf16(key, text.at + 2, text.size - 4, true);
     } else {
         out->set_text(key, text.at, text.size);
     }
@@ -341,7 +312,7 @@ void read_encoded_picture(const uint8_t* text, size_t size, Tags* out) {
     auto* block = static_cast<uint8_t*>(malloc(size / 4 * 3 + 1));
     if (block == nullptr) return;
     size_t length = 0;
-    if (decode_base64(text, size, block, &length)) read_flac_picture(block, length, out);
+    if (decode_base64(text, size, block, &length)) read_flac_picture(block, length, true, out);
     free(block);
 }
 
@@ -386,6 +357,34 @@ bool Tags::set_text(Key key, const void* data, size_t size) {
     free(values[key].data);
     values[key] = Value{text, at};
     return true;
+}
+
+void Tags::set_utf16(Key key, const uint8_t* data, size_t size, bool little) {
+    const size_t units = size / 2;
+    if (units > kMaxText / 3) return;
+    auto* text = static_cast<uint8_t*>(malloc(units * 3 + 1));
+    if (text == nullptr) return;
+    size_t length = 0;
+    auto unit = [&](size_t index) -> uint32_t {
+        const uint8_t* at = data + index * 2;
+        return little ? static_cast<uint32_t>(at[1] << 8 | at[0]) : be16(at);
+    };
+    for (size_t i = 0; i < units; i++) {
+        uint32_t point = unit(i);
+        if (point == 0) break;
+        if (point >= 0xD800 && point < 0xE000) {
+            const uint32_t low = i + 1 < units ? unit(i + 1) : 0;
+            if (point < 0xDC00 && low >= 0xDC00 && low < 0xE000) {
+                point = 0x10000 + ((point - 0xD800) << 10) + (low - 0xDC00);
+                i++;
+            } else {
+                point = 0xFFFD;
+            }
+        }
+        length += put(text + length, point);
+    }
+    set_text(key, text, length);
+    free(text);
 }
 
 bool Tags::set_picture(const void* data, size_t size) {
@@ -451,13 +450,13 @@ void read_comments(const uint8_t* data, size_t size, Tags* out) {
     }
 }
 
-void read_flac_picture(const uint8_t* data, size_t size, Tags* out) {
+void read_flac_picture(const uint8_t* data, size_t size, bool cover_only, Tags* out) {
     View rest{data, size};
-    if (rest.size < 8 || be32(rest.at) != 3) return;  // the front cover
+    if (rest.size < 8 || (cover_only && be32(rest.at) != 3)) return;  // 3: the front cover
     const uint32_t type = be32(rest.at + 4);
     rest.skip(8);
-    if (type > 127 || type > rest.size) return;
-    if (type == 3 && memcmp(rest.at, "-->", 3) == 0) return;  // a link in place of the picture
+    if ((cover_only && type > 127) || type > rest.size) return;
+    if (cover_only && type == 3 && memcmp(rest.at, "-->", 3) == 0) return;  // a link in place of the picture
     rest.skip(type);
     if (rest.size < 4 || be32(rest.at) > rest.size - 4) return;
     rest.skip(4 + size_t{be32(rest.at)});  // the description

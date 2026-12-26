@@ -15,8 +15,9 @@
 // - Nothing is cached (getCachedDuration -1, hasCacheReachedEndOfStream true), no sample is encrypted, no track has
 //   audio presentations or a CAS (setMediaCas is an IllegalArgumentException).
 // - getMetrics is the extractor's metrics item as a PersistableBundle: _key "extractor", the extractor's name
-//   (MPEG4Extractor, OggExtractor for Ogg), the file's mime, the track count and the entry point "sdk", with the app's
-//   uid, as Android 15's [observed: media-extractor-test, media-extractor-ogg-test]; null before a source opens.
+//   (MPEG4Extractor, or that of an Ogg, FLAC, WAV or MPEG audio file), the file's mime, the track count and the entry
+//   point "sdk", with the app's uid, as Android 15's [observed: media-extractor-test, media-extractor-ogg-test,
+//   media-extractor-audio-test]; null before a source opens.
 // - Every call on a released extractor is an IllegalStateException.
 #define LOG_TAG "MediaExtractor_JNI"
 
@@ -306,6 +307,20 @@ void put_int(JNIEnv *env, jobject bundle, const char *key, jint value) {
     env->DeleteLocalRef(name);
 }
 
+// The name of Android's extractor for a file of `mime`.
+const char *extractor_name(const char *mime) {
+    static const struct {
+        const char *mime, *name;
+    } kNames[] = {{"audio/ogg", "OggExtractor"},
+                  {"audio/flac", "FLACExtractor"},
+                  {"audio/x-wav", "WAVExtractor"},
+                  {"audio/mpeg", "MP3Extractor"}};
+    for (const auto &extractor : kNames) {
+        if (strcmp(mime, extractor.mime) == 0) return extractor.name;
+    }
+    return "MPEG4Extractor";
+}
+
 jobject MediaExtractor_getMetrics(JNIEnv *env, jobject thiz) {
     AMediaExtractor *extractor = live(env, thiz);
     if (extractor == nullptr) return nullptr;
@@ -319,9 +334,7 @@ jobject MediaExtractor_getMetrics(JNIEnv *env, jobject thiz) {
         put_string(env, bundle, "_key", "extractor");
         put_int(env, bundle, "_uid", static_cast<jint>(getuid()));
         put_string(env, bundle, "android.media.mediaextractor.entry", "sdk");
-        // The extractor's name: OggExtractor for an Ogg file, else MPEG4Extractor.
-        const bool ogg = strcmp(mime, "audio/ogg") == 0;
-        put_string(env, bundle, "android.media.mediaextractor.fmt", ogg ? "OggExtractor" : "MPEG4Extractor");
+        put_string(env, bundle, "android.media.mediaextractor.fmt", extractor_name(mime));
         put_string(env, bundle, "android.media.mediaextractor.mime", mime);
         put_int(env, bundle, "android.media.mediaextractor.ntrk",
                 static_cast<jint>(AMediaExtractor_getTrackCount(extractor)));

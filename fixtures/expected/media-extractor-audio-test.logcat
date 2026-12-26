@@ -1,0 +1,642 @@
+I/media-extractor-audio-test: tone.mp3: 1 tracks
+I/media-extractor-audio-test: tone.mp3 track 0: bitrate=128000, channel-count=2, durationUs=548571L, encoder-delay=576, encoder-padding=1566, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: tone.mp3 metrics _key: String extractor
+I/media-extractor-audio-test: tone.mp3 metrics android.media.mediaextractor.entry: String sdk
+I/media-extractor-audio-test: tone.mp3 metrics android.media.mediaextractor.fmt: String MP3Extractor
+I/media-extractor-audio-test: tone.mp3 metrics android.media.mediaextractor.mime: String audio/mpeg
+I/media-extractor-audio-test: tone.mp3 metrics android.media.mediaextractor.ntrk: Integer 1
+I/media-extractor-audio-test: tone.mp3: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.mp3: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.mp3: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.mp3: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.mp3: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.mp3: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.mp3: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: tone.mp3: seek to 300000 in mode 0: 300000/418/5f63a864 326122/418/cc09639f
+I/media-extractor-audio-test: tone.mp3: seek to 300000 in mode 1: 300000/418/5f63a864 326122/418/cc09639f
+I/media-extractor-audio-test: tone.mp3: seek to 300000 in mode 2: 300000/418/5f63a864 326122/418/cc09639f
+I/media-extractor-audio-test: tone.mp3: seek to 0 in mode 0: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: tone.mp3: seek to 0 in mode 1: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: tone.mp3: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: tone.mp3: seek to 123456 in mode 0: 123456/418/c0cbe3c9 149578/418/e218cc1d
+I/media-extractor-audio-test: tone.mp3: seek to 123456 in mode 1: 123456/418/c0cbe3c9 149578/418/e218cc1d
+I/media-extractor-audio-test: tone.mp3: seek to 123456 in mode 2: 123456/418/c0cbe3c9 149578/418/e218cc1d
+I/media-extractor-audio-test: tone.mp3: seek to 499999 in mode 0: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.mp3: seek to 499999 in mode 1: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.mp3: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.mp3: seek to 5000000 in mode 0: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.mp3: seek to 5000000 in mode 1: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.mp3: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.mp3 to decode: 1 tracks
+I/media-extractor-audio-test: tone.mp3 to decode track 0: bitrate=128000, channel-count=2, durationUs=548571L, encoder-delay=576, encoder-padding=1566, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: tone.mp3: output format: buffer-batch-max-output-size=0, buffer-batch-threshold-output-size=0, channel-count=2, encoder-delay=576, encoder-padding=1566, mime="audio/raw", sample-rate=44100
+I/media-extractor-audio-test: tone.mp3: 21 samples decoded to 22050 frames, rms 34 %, 219 rising zero crossings
+I/media-extractor-audio-test: tone.mp3 to decode across a seek: 1 tracks
+I/media-extractor-audio-test: tone.mp3 to decode across a seek track 0: bitrate=128000, channel-count=2, durationUs=548571L, encoder-delay=576, encoder-padding=1566, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: tone.mp3 across a seek: output format: buffer-batch-max-output-size=0, buffer-batch-threshold-output-size=0, channel-count=2, encoder-delay=576, encoder-padding=1566, mime="audio/raw", sample-rate=44100
+I/media-extractor-audio-test: tone.mp3 across a seek: flushed after 3 samples, on at 300000
+I/media-extractor-audio-test: tone.mp3 across a seek: 11 samples decoded to 7074 frames, rms 33 %, 67 rising zero crossings
+I/media-extractor-audio-test: tone-mono.mp3: 1 tracks
+I/media-extractor-audio-test: tone-mono.mp3 track 0: bitrate=64000, channel-count=1, durationUs=574693L, encoder-delay=576, encoder-padding=1071, mime="audio/mpeg", sample-rate=22050, track-id=1
+I/media-extractor-audio-test: tone-mono.mp3 metrics _key: String extractor
+I/media-extractor-audio-test: tone-mono.mp3 metrics android.media.mediaextractor.entry: String sdk
+I/media-extractor-audio-test: tone-mono.mp3 metrics android.media.mediaextractor.fmt: String MP3Extractor
+I/media-extractor-audio-test: tone-mono.mp3 metrics android.media.mediaextractor.mime: String audio/mpeg
+I/media-extractor-audio-test: tone-mono.mp3 metrics android.media.mediaextractor.ntrk: Integer 1
+I/media-extractor-audio-test: tone-mono.mp3: sample 0 at 0, 208 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone-mono.mp3: sample 1 at 26122, 209 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone-mono.mp3: sample 2 at 52244, 209 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone-mono.mp3: sample 3 at 78367, 209 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone-mono.mp3: sample 20 at 522448, 209 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone-mono.mp3: sample 21 at 548571, 209 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone-mono.mp3: 22 samples, 4597 bytes, their CRC32 d68a1639, their times' 8194e503; then the time -1, advance false
+I/media-extractor-audio-test: tone-mono.mp3: seek to 300000 in mode 0: 300000/209/14bc4846 326122/209/21fe4e32
+I/media-extractor-audio-test: tone-mono.mp3: seek to 300000 in mode 1: 300000/209/14bc4846 326122/209/21fe4e32
+I/media-extractor-audio-test: tone-mono.mp3: seek to 300000 in mode 2: 300000/209/14bc4846 326122/209/21fe4e32
+I/media-extractor-audio-test: tone-mono.mp3: seek to 0 in mode 0: 0/208/feaf445a 26122/209/b8e6ed63
+I/media-extractor-audio-test: tone-mono.mp3: seek to 0 in mode 1: 0/208/feaf445a 26122/209/b8e6ed63
+I/media-extractor-audio-test: tone-mono.mp3: seek to 0 in mode 2: 0/208/feaf445a 26122/209/b8e6ed63
+I/media-extractor-audio-test: tone-mono.mp3: seek to 123456 in mode 0: 123456/209/4747204e 149578/209/6f24f1c8
+I/media-extractor-audio-test: tone-mono.mp3: seek to 123456 in mode 1: 123456/209/4747204e 149578/209/6f24f1c8
+I/media-extractor-audio-test: tone-mono.mp3: seek to 123456 in mode 2: 123456/209/4747204e 149578/209/6f24f1c8
+I/media-extractor-audio-test: tone-mono.mp3: seek to 499999 in mode 0: -1/-1 -1/-1
+I/media-extractor-audio-test: tone-mono.mp3: seek to 499999 in mode 1: -1/-1 -1/-1
+I/media-extractor-audio-test: tone-mono.mp3: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: tone-mono.mp3: seek to 5000000 in mode 0: -1/-1 -1/-1
+I/media-extractor-audio-test: tone-mono.mp3: seek to 5000000 in mode 1: -1/-1 -1/-1
+I/media-extractor-audio-test: tone-mono.mp3: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: tone-mono.mp3 to decode: 1 tracks
+I/media-extractor-audio-test: tone-mono.mp3 to decode track 0: bitrate=64000, channel-count=1, durationUs=574693L, encoder-delay=576, encoder-padding=1071, mime="audio/mpeg", sample-rate=22050, track-id=1
+I/media-extractor-audio-test: tone-mono.mp3: output format: buffer-batch-max-output-size=0, buffer-batch-threshold-output-size=0, channel-count=1, encoder-delay=576, encoder-padding=1071, mime="audio/raw", sample-rate=22050
+I/media-extractor-audio-test: tone-mono.mp3: 22 samples decoded to 11025 frames, rms 34 %, 219 rising zero crossings
+I/media-extractor-audio-test: tone-mono.mp3 to decode across a seek: 1 tracks
+I/media-extractor-audio-test: tone-mono.mp3 to decode across a seek track 0: bitrate=64000, channel-count=1, durationUs=574693L, encoder-delay=576, encoder-padding=1071, mime="audio/mpeg", sample-rate=22050, track-id=1
+I/media-extractor-audio-test: tone-mono.mp3 across a seek: output format: buffer-batch-max-output-size=0, buffer-batch-threshold-output-size=0, channel-count=1, encoder-delay=576, encoder-padding=1071, mime="audio/raw", sample-rate=22050
+I/media-extractor-audio-test: tone-mono.mp3 across a seek: flushed after 3 samples, on at 300000
+I/media-extractor-audio-test: tone-mono.mp3 across a seek: 12 samples decoded to 3537 frames, rms 33 %, 70 rising zero crossings
+I/media-extractor-audio-test: tone.flac: 1 tracks
+I/media-extractor-audio-test: tone.flac track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: tone.flac metrics _key: String extractor
+I/media-extractor-audio-test: tone.flac metrics android.media.mediaextractor.entry: String sdk
+I/media-extractor-audio-test: tone.flac metrics android.media.mediaextractor.fmt: String FLACExtractor
+I/media-extractor-audio-test: tone.flac metrics android.media.mediaextractor.mime: String audio/flac
+I/media-extractor-audio-test: tone.flac metrics android.media.mediaextractor.ntrk: Integer 1
+I/media-extractor-audio-test: tone.flac: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.flac: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.flac: sample 2 at 208979, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.flac: sample 3 at 313469, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.flac: sample 4 at 417959, 14472 bytes, flags 1, track 0
+I/media-extractor-audio-test: tone.flac: 5 samples, 88200 bytes, their CRC32 9139b57d, their times' 29d128d1; then the time -1, advance false
+I/media-extractor-audio-test: tone.flac: seek to 300000 in mode 0: 300000/2376/17c12367 313469/18432/6f42d485
+I/media-extractor-audio-test: tone.flac: seek to 300000 in mode 1: 300000/2376/17c12367 313469/18432/6f42d485
+I/media-extractor-audio-test: tone.flac: seek to 300000 in mode 2: 300000/2376/17c12367 313469/18432/6f42d485
+I/media-extractor-audio-test: tone.flac: seek to 0 in mode 0: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: tone.flac: seek to 0 in mode 1: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: tone.flac: seek to 0 in mode 2: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: tone.flac: seek to 123456 in mode 0: 123446/15088/898c62d 208979/18432/5e7b7518
+I/media-extractor-audio-test: tone.flac: seek to 123456 in mode 1: 123446/15088/898c62d 208979/18432/5e7b7518
+I/media-extractor-audio-test: tone.flac: seek to 123456 in mode 2: 123446/15088/898c62d 208979/18432/5e7b7518
+I/media-extractor-audio-test: tone.flac: seek to 499999 in mode 0: 499977/4/5e3cc51e -1/-1
+I/media-extractor-audio-test: tone.flac: seek to 499999 in mode 1: 499977/4/5e3cc51e -1/-1
+I/media-extractor-audio-test: tone.flac: seek to 499999 in mode 2: 499977/4/5e3cc51e -1/-1
+I/media-extractor-audio-test: tone.flac: seek to 5000000 in mode 0: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.flac: seek to 5000000 in mode 1: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.flac: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: tone.flac to decode: 1 tracks
+I/media-extractor-audio-test: tone.flac to decode track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: tone.flac: output format: buffer-batch-max-output-size=0, buffer-batch-threshold-output-size=0, channel-count=2, mime="audio/raw", pcm-encoding=2, sample-rate=44100
+I/media-extractor-audio-test: tone.flac: 5 samples decoded to 22050 frames, rms 35 %, 219 rising zero crossings
+I/media-extractor-audio-test: tone.flac to decode across a seek: 1 tracks
+I/media-extractor-audio-test: tone.flac to decode across a seek track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: tone.flac across a seek: output format: buffer-batch-max-output-size=0, buffer-batch-threshold-output-size=0, channel-count=2, mime="audio/raw", pcm-encoding=2, sample-rate=44100
+I/media-extractor-audio-test: tone.flac across a seek: flushed after 3 samples, on at 300000
+I/media-extractor-audio-test: tone.flac across a seek: 6 samples decoded to 8820 frames, rms 35 %, 88 rising zero crossings
+I/media-extractor-audio-test: mp3 without its Info frame: 1 tracks
+I/media-extractor-audio-test: mp3 without its Info frame track 0: bitrate=128000, channel-count=2, durationUs=548562L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 without its Info frame: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 without its Info frame: seek to 300000 in mode 2: 313437/418/dbdea36c 339559/418/5f63a864
+I/media-extractor-audio-test: mp3 without its Info frame: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 without its Info frame: seek to 123456 in mode 2: 130562/418/d86fd613 156684/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 without its Info frame: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 without its Info frame: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: 1 tracks
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size track 0: bitrate=128000, channel-count=2, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: seek to 300000 in mode 2: 313437/418/dbdea36c 339559/418/5f63a864
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: seek to 123456 in mode 2: 130562/418/d86fd613 156684/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 without its Info frame, of unknown size: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 of unknown size: 1 tracks
+I/media-extractor-audio-test: mp3 of unknown size track 0: bitrate=128000, channel-count=2, durationUs=548571L, encoder-delay=576, encoder-padding=1566, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 of unknown size: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 of unknown size: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 of unknown size: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 of unknown size: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 of unknown size: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 of unknown size: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 of unknown size: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 of unknown size: seek to 300000 in mode 2: 300000/418/5f63a864 326122/418/cc09639f
+I/media-extractor-audio-test: mp3 of unknown size: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 of unknown size: seek to 123456 in mode 2: 123456/418/c0cbe3c9 149578/418/e218cc1d
+I/media-extractor-audio-test: mp3 of unknown size: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 of unknown size: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with an ID3 tag: 1 tracks
+I/media-extractor-audio-test: mp3 with an ID3 tag track 0: bitrate=128000, channel-count=2, durationUs=548571L, encoder-delay=576, encoder-padding=1566, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with an ID3 tag: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with an ID3 tag: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with an ID3 tag: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with an ID3 tag: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with an ID3 tag: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with an ID3 tag: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with an ID3 tag: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with an ID3 tag: seek to 300000 in mode 2: 300000/418/5f63a864 326122/418/cc09639f
+I/media-extractor-audio-test: mp3 with an ID3 tag: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 with an ID3 tag: seek to 123456 in mode 2: 123456/418/c0cbe3c9 149578/418/e218cc1d
+I/media-extractor-audio-test: mp3 with an ID3 tag: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with an ID3 tag: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with two ID3 tags: 1 tracks
+I/media-extractor-audio-test: mp3 with two ID3 tags track 0: bitrate=128000, channel-count=2, durationUs=548562L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with two ID3 tags: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with two ID3 tags: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with two ID3 tags: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with two ID3 tags: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with two ID3 tags: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with two ID3 tags: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with two ID3 tags: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with two ID3 tags: seek to 300000 in mode 2: 313437/418/dbdea36c 339559/418/5f63a864
+I/media-extractor-audio-test: mp3 with two ID3 tags: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 with two ID3 tags: seek to 123456 in mode 2: 130562/418/d86fd613 156684/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 with two ID3 tags: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with two ID3 tags: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with Xing's table: 1 tracks
+I/media-extractor-audio-test: mp3 with Xing's table track 0: bitrate=128000, channel-count=2, durationUs=522448L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with Xing's table: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's table: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's table: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's table: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's table: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's table: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's table: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with Xing's table: seek to 300000 in mode 2: 300000/418/e218cc1d 326122/418/d53d3a2e
+I/media-extractor-audio-test: mp3 with Xing's table: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 with Xing's table: seek to 123456 in mode 2: 123456/418/5fbca958 149578/418/97c0502d
+I/media-extractor-audio-test: mp3 with Xing's table: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with Xing's table: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with Xing's sizes: 1 tracks
+I/media-extractor-audio-test: mp3 with Xing's sizes track 0: bitrate=128000, channel-count=2, durationUs=522448L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with Xing's sizes: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's sizes: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's sizes: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's sizes: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's sizes: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's sizes: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's sizes: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with Xing's sizes: seek to 300000 in mode 2: 300000/418/5f63a864 326122/418/cc09639f
+I/media-extractor-audio-test: mp3 with Xing's sizes: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 with Xing's sizes: seek to 123456 in mode 2: 123456/418/d86fd613 149578/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 with Xing's sizes: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with Xing's sizes: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: 1 tracks
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0 track 0: bitrate=128000, channel-count=2, durationUs=548562L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: seek to 300000 in mode 2: 313437/418/dbdea36c 339559/418/5f63a864
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: seek to 123456 in mode 2: 130562/418/d86fd613 156684/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with Xing's frame count of 0: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with Xing and no field: 1 tracks
+I/media-extractor-audio-test: mp3 with Xing and no field track 0: bitrate=128000, channel-count=2, durationUs=548562L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with Xing and no field: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing and no field: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing and no field: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing and no field: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing and no field: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing and no field: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with Xing and no field: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with Xing and no field: seek to 300000 in mode 2: 313437/418/dbdea36c 339559/418/5f63a864
+I/media-extractor-audio-test: mp3 with Xing and no field: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 with Xing and no field: seek to 123456 in mode 2: 130562/418/d86fd613 156684/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 with Xing and no field: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with Xing and no field: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with VBRI's table: 1 tracks
+I/media-extractor-audio-test: mp3 with VBRI's table track 0: bitrate=128000, channel-count=2, durationUs=522448L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with VBRI's table: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI's table: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI's table: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI's table: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI's table: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI's table: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI's table: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with VBRI's table: seek to 300000 in mode 2: 313464/418/dbdea36c 339586/418/5f63a864
+I/media-extractor-audio-test: mp3 with VBRI's table: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 with VBRI's table: seek to 123456 in mode 2: 156732/418/c0cbe3c9 182854/418/e218cc1d
+I/media-extractor-audio-test: mp3 with VBRI's table: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with VBRI's table: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with VBRI and no entry: 1 tracks
+I/media-extractor-audio-test: mp3 with VBRI and no entry track 0: bitrate=128000, channel-count=2, durationUs=522448L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with VBRI and no entry: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI and no entry: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI and no entry: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI and no entry: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI and no entry: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI and no entry: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with VBRI and no entry: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with VBRI and no entry: seek to 300000 in mode 2: 313437/418/dbdea36c 339559/418/5f63a864
+I/media-extractor-audio-test: mp3 with VBRI and no entry: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 with VBRI and no entry: seek to 123456 in mode 2: 130562/418/d86fd613 156684/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 with VBRI and no entry: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with VBRI and no entry: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 after other bytes: 1 tracks
+I/media-extractor-audio-test: mp3 after other bytes track 0: bitrate=128000, channel-count=2, durationUs=548562L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 after other bytes: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 after other bytes: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 after other bytes: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 after other bytes: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 after other bytes: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 after other bytes: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 after other bytes: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 after other bytes: seek to 300000 in mode 2: 313437/418/dbdea36c 339559/418/5f63a864
+I/media-extractor-audio-test: mp3 after other bytes: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 after other bytes: seek to 123456 in mode 2: 130562/418/d86fd613 156684/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 after other bytes: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 after other bytes: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with other bytes between: 1 tracks
+I/media-extractor-audio-test: mp3 with other bytes between track 0: bitrate=128000, channel-count=2, durationUs=496375L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 with other bytes between: sample 0 at 0, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with other bytes between: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with other bytes between: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with other bytes between: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with other bytes between: sample 17 at 444081, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with other bytes between: sample 18 at 470204, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 with other bytes between: 19 samples, 7942 bytes, their CRC32 ffad2362, their times' 950f8469; then the time -1, advance false
+I/media-extractor-audio-test: mp3 with other bytes between: seek to 300000 in mode 2: 313500/418/cc09639f 339622/418/7d23c192
+I/media-extractor-audio-test: mp3 with other bytes between: seek to 0 in mode 2: 0/418/5fbca958 26122/418/97c0502d
+I/media-extractor-audio-test: mp3 with other bytes between: seek to 123456 in mode 2: 130625/418/e218cc1d 156747/418/d53d3a2e
+I/media-extractor-audio-test: mp3 with other bytes between: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 with other bytes between: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 cut in a frame: 1 tracks
+I/media-extractor-audio-test: mp3 cut in a frame track 0: bitrate=128000, channel-count=2, durationUs=110625L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 cut in a frame: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 cut in a frame: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 cut in a frame: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 cut in a frame: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 cut in a frame: 4 samples, 1671 bytes, their CRC32 878c966, their times' 308430c0; then the time -1, advance false
+I/media-extractor-audio-test: mp3 cut in a frame: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 cut in a frame: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 cut in a frame: seek to 123456 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 cut in a frame: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 cut in a frame: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 of three frames: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: 1 tracks
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag track 0: bitrate=128000, channel-count=2, durationUs=556562L, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: seek to 300000 in mode 2: 313437/418/dbdea36c 339559/418/5f63a864
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: seek to 0 in mode 2: 0/417/2c4e61b3 26122/418/e01efa9d
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: seek to 123456 in mode 2: 130562/418/d86fd613 156684/418/c0cbe3c9
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 ending with an ID3v1 tag: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac of unknown size: 1 tracks
+I/media-extractor-audio-test: flac of unknown size track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: flac of unknown size: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size: sample 2 at 208979, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size: sample 3 at 313469, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size: sample 4 at 417959, 14472 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size: 5 samples, 88200 bytes, their CRC32 9139b57d, their times' 29d128d1; then the time -1, advance false
+I/media-extractor-audio-test: flac of unknown size: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac of unknown size: seek to 0 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac of unknown size: seek to 123456 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac of unknown size: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac of unknown size: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac with an ID3 tag: 1 tracks
+I/media-extractor-audio-test: flac with an ID3 tag track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: flac with an ID3 tag: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with an ID3 tag: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with an ID3 tag: sample 2 at 208979, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with an ID3 tag: sample 3 at 313469, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with an ID3 tag: sample 4 at 417959, 14472 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with an ID3 tag: 5 samples, 88200 bytes, their CRC32 9139b57d, their times' 29d128d1; then the time -1, advance false
+I/media-extractor-audio-test: flac with an ID3 tag: seek to 300000 in mode 2: 300000/2376/17c12367 313469/18432/6f42d485
+I/media-extractor-audio-test: flac with an ID3 tag: seek to 0 in mode 2: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: flac with an ID3 tag: seek to 123456 in mode 2: 123446/15088/898c62d 208979/18432/5e7b7518
+I/media-extractor-audio-test: flac with an ID3 tag: seek to 499999 in mode 2: 499977/4/5e3cc51e -1/-1
+I/media-extractor-audio-test: flac with an ID3 tag: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac cut in a frame: 1 tracks
+I/media-extractor-audio-test: flac cut in a frame track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: flac cut in a frame: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac cut in a frame: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac cut in a frame: 2 samples, 36864 bytes, their CRC32 61ec1595, their times' 1653b91c; then the time -1, advance false
+I/media-extractor-audio-test: flac cut in a frame: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac cut in a frame: seek to 0 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac cut in a frame: seek to 123456 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac cut in a frame: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac cut in a frame: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac cut in its header: 0 tracks
+I/media-extractor-audio-test: flac without its sample count: 1 tracks
+I/media-extractor-audio-test: flac without its sample count track 0: bits-per-sample=16, channel-count=2, durationUs=0L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: flac without its sample count: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac without its sample count: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac without its sample count: sample 2 at 208979, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac without its sample count: sample 3 at 313469, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac without its sample count: sample 4 at 417959, 14472 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac without its sample count: 5 samples, 88200 bytes, their CRC32 9139b57d, their times' 29d128d1; then the time -1, advance false
+I/media-extractor-audio-test: flac without its sample count: seek to 300000 in mode 2: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: flac without its sample count: seek to 0 in mode 2: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: flac without its sample count: seek to 123456 in mode 2: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: flac without its sample count: seek to 499999 in mode 2: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: flac without its sample count: seek to 5000000 in mode 2: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: flac with a frame changed: 1 tracks
+I/media-extractor-audio-test: flac with a frame changed track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: flac with a frame changed: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with a frame changed: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with a frame changed: 2 samples, 36864 bytes, their CRC32 61ec1595, their times' 1653b91c; then the time -1, advance false
+I/media-extractor-audio-test: flac with a frame changed: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac with a frame changed: seek to 0 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac with a frame changed: seek to 123456 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac with a frame changed: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac with a frame changed: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: flac of a rate below 8000: 0 tracks
+I/media-extractor-audio-test: flac with other bytes after it: 1 tracks
+I/media-extractor-audio-test: flac with other bytes after it track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: flac with other bytes after it: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with other bytes after it: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with other bytes after it: sample 2 at 208979, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with other bytes after it: sample 3 at 313469, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with other bytes after it: sample 4 at 417959, 14472 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with other bytes after it: 5 samples, 88200 bytes, their CRC32 9139b57d, their times' 29d128d1; then the time -1, advance false
+I/media-extractor-audio-test: flac with other bytes after it: seek to 300000 in mode 2: 300000/2376/17c12367 313469/18432/6f42d485
+I/media-extractor-audio-test: flac with other bytes after it: seek to 0 in mode 2: 0/18432/9cc5eaf8 104489/18432/ce8c5201
+I/media-extractor-audio-test: flac with other bytes after it: seek to 123456 in mode 2: 123446/15088/898c62d 208979/18432/5e7b7518
+I/media-extractor-audio-test: flac with other bytes after it: seek to 499999 in mode 2: 499977/4/5e3cc51e -1/-1
+I/media-extractor-audio-test: flac with other bytes after it: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of 8 bits: 1 tracks
+I/media-extractor-audio-test: wav of 8 bits track 0: bits-per-sample=8, channel-count=1, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav of 8 bits: sample 0 at 0, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 8 bits: sample 1 at 371519, 7232 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 8 bits: 2 samples, 40000 bytes, their CRC32 a2d06cbc, their times' 11e5c1a1; then the time -1, advance false
+I/media-extractor-audio-test: wav of 8 bits: seek to 300000 in mode 2: 300000/13540/84ec77bf -1/-1
+I/media-extractor-audio-test: wav of 8 bits: seek to 0 in mode 2: 0/32768/2e570971 371519/7232/10243dd
+I/media-extractor-audio-test: wav of 8 bits: seek to 123456 in mode 2: 123446/29112/307e4e15 -1/-1
+I/media-extractor-audio-test: wav of 8 bits: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of 8 bits: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of 16 bits: 1 tracks
+I/media-extractor-audio-test: wav of 16 bits track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav of 16 bits: sample 0 at 0, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 16 bits: sample 1 at 185759, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 16 bits: sample 2 at 371519, 14464 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 16 bits: 3 samples, 80000 bytes, their CRC32 3670b5b1, their times' aae730f7; then the time -1, advance false
+I/media-extractor-audio-test: wav of 16 bits: seek to 300000 in mode 2: 300000/27080/35ea4426 -1/-1
+I/media-extractor-audio-test: wav of 16 bits: seek to 0 in mode 2: 0/32768/1976323b 185759/32768/f0d01127
+I/media-extractor-audio-test: wav of 16 bits: seek to 123456 in mode 2: 123446/32768/34fea2b2 309206/25456/1c581c65
+I/media-extractor-audio-test: wav of 16 bits: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of 16 bits: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of 24 bits: 1 tracks
+I/media-extractor-audio-test: wav of 24 bits track 0: bits-per-sample=24, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav of 24 bits: sample 0 at 0, 21844 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 24 bits: sample 1 at 123832, 21844 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 24 bits: sample 2 at 247664, 21844 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 24 bits: sample 3 at 371496, 14468 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 24 bits: 4 samples, 80000 bytes, their CRC32 6e33dae0, their times' 850fb688; then the time -1, advance false
+I/media-extractor-audio-test: wav of 24 bits: seek to 300000 in mode 2: 300000/21844/aaf90a7b 423832/5236/3a0058b7
+I/media-extractor-audio-test: wav of 24 bits: seek to 0 in mode 2: 0/21844/fa265eb7 123832/21844/30de0c66
+I/media-extractor-audio-test: wav of 24 bits: seek to 123456 in mode 2: 123446/21844/643c4ac0 247278/21844/7a87c959
+I/media-extractor-audio-test: wav of 24 bits: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of 24 bits: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of 32 bits: 1 tracks
+I/media-extractor-audio-test: wav of 32 bits track 0: bits-per-sample=32, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav of 32 bits: sample 0 at 0, 16384 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 32 bits: sample 1 at 92879, 16384 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 32 bits: sample 2 at 185759, 16384 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 32 bits: sample 3 at 278639, 16384 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 32 bits: sample 4 at 371519, 14464 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of 32 bits: 5 samples, 80000 bytes, their CRC32 6e33dae0, their times' e9e32ee8; then the time -1, advance false
+I/media-extractor-audio-test: wav of 32 bits: seek to 300000 in mode 2: 300000/16384/6312f810 392879/10696/9ed9e258
+I/media-extractor-audio-test: wav of 32 bits: seek to 0 in mode 2: 0/16384/af88668e 92879/16384/f87ac2da
+I/media-extractor-audio-test: wav of 32 bits: seek to 123456 in mode 2: 123446/16384/fbc3a39 216326/16384/35a9b498
+I/media-extractor-audio-test: wav of 32 bits: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of 32 bits: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav to decode: 1 tracks
+I/media-extractor-audio-test: wav to decode track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav: output format: buffer-batch-max-output-size=0, buffer-batch-threshold-output-size=0, channel-count=2, channel-mask=0, mime="audio/raw", pcm-encoding=2, sample-rate=44100
+I/media-extractor-audio-test: wav: 3 samples decoded to 20000 frames, rms 57 %, 199 rising zero crossings
+I/media-extractor-audio-test: wav of floats: 1 tracks
+I/media-extractor-audio-test: wav of floats track 0: bits-per-sample=32, channel-count=2, channel-mask=0, durationUs=187500L, mime="audio/raw", pcm-encoding=2, sample-rate=48000, track-id=1
+I/media-extractor-audio-test: wav of floats: sample 0 at 0, 16384 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of floats: sample 1 at 85333, 16384 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of floats: sample 2 at 170666, 3232 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of floats: 3 samples, 36000 bytes, their CRC32 d6abf6d8, their times' 8fe761c1; then the time -1, advance false
+I/media-extractor-audio-test: wav of floats: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of floats: seek to 0 in mode 2: 0/16384/b4a703cb 85333/16384/ae6eb182
+I/media-extractor-audio-test: wav of floats: seek to 123456 in mode 2: 123437/12300/6b04d398 -1/-1
+I/media-extractor-audio-test: wav of floats: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of floats: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of unknown size: 1 tracks
+I/media-extractor-audio-test: wav of unknown size track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav of unknown size: sample 0 at 0, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of unknown size: sample 1 at 185759, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of unknown size: sample 2 at 371519, 14464 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of unknown size: 3 samples, 80000 bytes, their CRC32 3670b5b1, their times' aae730f7; then the time -1, advance false
+I/media-extractor-audio-test: wav of unknown size: seek to 300000 in mode 2: 300000/27080/35ea4426 -1/-1
+I/media-extractor-audio-test: wav of unknown size: seek to 0 in mode 2: 0/32768/1976323b 185759/32768/f0d01127
+I/media-extractor-audio-test: wav of unknown size: seek to 123456 in mode 2: 123446/32768/34fea2b2 309206/25456/1c581c65
+I/media-extractor-audio-test: wav of unknown size: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of unknown size: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav, extensible, of six channels: 1 tracks
+I/media-extractor-audio-test: wav, extensible, of six channels track 0: bits-per-sample=16, channel-count=6, channel-mask=63, durationUs=125000L, mime="audio/raw", pcm-encoding=2, sample-rate=48000, track-id=1
+I/media-extractor-audio-test: wav, extensible, of six channels: sample 0 at 0, 32760 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav, extensible, of six channels: sample 1 at 56875, 32760 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav, extensible, of six channels: sample 2 at 113750, 6480 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav, extensible, of six channels: 3 samples, 72000 bytes, their CRC32 f0d7c66c, their times' 290716e6; then the time -1, advance false
+I/media-extractor-audio-test: wav, extensible, of six channels: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav, extensible, of six channels: seek to 0 in mode 2: 0/32760/9c8e32ca 56875/32760/f28e4f9f
+I/media-extractor-audio-test: wav, extensible, of six channels: seek to 123456 in mode 2: 123437/900/9d755467 -1/-1
+I/media-extractor-audio-test: wav, extensible, of six channels: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav, extensible, of six channels: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav, extensible, with a mask of other channels: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav of six channels: 1 tracks
+I/media-extractor-audio-test: wav of six channels track 0: bits-per-sample=16, channel-count=6, channel-mask=0, durationUs=125000L, mime="audio/raw", pcm-encoding=2, sample-rate=48000, track-id=1
+I/media-extractor-audio-test: wav of six channels: sample 0 at 0, 32760 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of six channels: sample 1 at 56875, 32760 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of six channels: sample 2 at 113750, 6480 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of six channels: 3 samples, 72000 bytes, their CRC32 f0d7c66c, their times' 290716e6; then the time -1, advance false
+I/media-extractor-audio-test: wav of six channels: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of six channels: seek to 0 in mode 2: 0/32760/9c8e32ca 56875/32760/f28e4f9f
+I/media-extractor-audio-test: wav of six channels: seek to 123456 in mode 2: 123437/900/9d755467 -1/-1
+I/media-extractor-audio-test: wav of six channels: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of six channels: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of A-law: 1 tracks
+I/media-extractor-audio-test: wav of A-law track 0: bits-per-sample=8, channel-count=1, channel-mask=0, durationUs=1000000L, mime="audio/g711-alaw", pcm-encoding=2, sample-rate=8000, track-id=1
+I/media-extractor-audio-test: wav of A-law: sample 0 at 0, 8000 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of A-law: 1 samples, 8000 bytes, their CRC32 defc8e98, their times' 6522df69; then the time -1, advance false
+I/media-extractor-audio-test: wav of A-law: seek to 300000 in mode 2: 300000/5600/8f2fa48b -1/-1
+I/media-extractor-audio-test: wav of A-law: seek to 0 in mode 2: 0/8000/defc8e98 -1/-1
+I/media-extractor-audio-test: wav of A-law: seek to 123456 in mode 2: 123375/7013/8ebfc790 -1/-1
+I/media-extractor-audio-test: wav of A-law: seek to 499999 in mode 2: 499875/4001/f4889cda -1/-1
+I/media-extractor-audio-test: wav of A-law: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of mu-law: 1 tracks
+I/media-extractor-audio-test: wav of mu-law track 0: bits-per-sample=8, channel-count=1, channel-mask=0, durationUs=1000000L, mime="audio/g711-mlaw", pcm-encoding=2, sample-rate=8000, track-id=1
+I/media-extractor-audio-test: wav of mu-law: sample 0 at 0, 8000 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of mu-law: 1 samples, 8000 bytes, their CRC32 defc8e98, their times' 6522df69; then the time -1, advance false
+I/media-extractor-audio-test: wav of mu-law: seek to 300000 in mode 2: 300000/5600/8f2fa48b -1/-1
+I/media-extractor-audio-test: wav of mu-law: seek to 0 in mode 2: 0/8000/defc8e98 -1/-1
+I/media-extractor-audio-test: wav of mu-law: seek to 123456 in mode 2: 123375/7013/8ebfc790 -1/-1
+I/media-extractor-audio-test: wav of mu-law: seek to 499999 in mode 2: 499875/4001/f4889cda -1/-1
+I/media-extractor-audio-test: wav of mu-law: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of MS GSM: 1 tracks
+I/media-extractor-audio-test: wav of MS GSM track 0: bits-per-sample=0, channel-count=1, channel-mask=0, durationUs=4920000L, mime="audio/gsm", pcm-encoding=2, sample-rate=8000, track-id=1
+I/media-extractor-audio-test: wav of MS GSM: sample 0 at 0, 975 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of MS GSM: sample 1 at 600000, 975 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of MS GSM: sample 2 at 1200000, 975 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of MS GSM: sample 3 at 1800000, 975 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of MS GSM: sample 7 at 4200000, 975 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of MS GSM: sample 8 at 4800000, 195 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav of MS GSM: 9 samples, 7995 bytes, their CRC32 3747dfb3, their times' 728cfca3; then the time -1, advance false
+I/media-extractor-audio-test: wav of MS GSM: seek to 300000 in mode 2: 280000/975/dcc2f039 880000/975/5eef224f
+I/media-extractor-audio-test: wav of MS GSM: seek to 0 in mode 2: 0/975/ca4c07c1 600000/975/15c9431
+I/media-extractor-audio-test: wav of MS GSM: seek to 123456 in mode 2: 120000/975/8fd1ab8d 720000/975/7cccdf6d
+I/media-extractor-audio-test: wav of MS GSM: seek to 499999 in mode 2: 480000/975/412c78c6 1080000/975/457dd442
+I/media-extractor-audio-test: wav of MS GSM: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav of ADPCM: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav of 12 bits: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav of 13 channels: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav of rate 0: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: 1 tracks
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: sample 0 at 0, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: sample 1 at 185759, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: sample 2 at 371519, 14464 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: 3 samples, 80000 bytes, their CRC32 3670b5b1, their times' aae730f7; then the time -1, advance false
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: seek to 300000 in mode 2: 300000/27080/35ea4426 -1/-1
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: seek to 0 in mode 2: 0/32768/1976323b 185759/32768/f0d01127
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: seek to 123456 in mode 2: 123446/32768/34fea2b2 309206/25456/1c581c65
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with a chunk of 4 bytes before: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: 1 tracks
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: sample 0 at 0, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: sample 1 at 185759, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: sample 2 at 371519, 14464 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: 3 samples, 80000 bytes, their CRC32 3670b5b1, their times' aae730f7; then the time -1, advance false
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: seek to 300000 in mode 2: 300000/27080/35ea4426 -1/-1
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: seek to 0 in mode 2: 0/32768/1976323b 185759/32768/f0d01127
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: seek to 123456 in mode 2: 123446/32768/34fea2b2 309206/25456/1c581c65
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with a chunk of 3 bytes before: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with a chunk of 3 bytes and its pad before: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav with its data before its format: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav without data: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav with data of 0 bytes: 1 tracks
+I/media-extractor-audio-test: wav with data of 0 bytes track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=0L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav with data of 0 bytes: 0 samples, 0 bytes, their CRC32 0, their times' 0; then the time -1, advance false
+I/media-extractor-audio-test: wav with data of 0 bytes: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data of 0 bytes: seek to 0 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data of 0 bytes: seek to 123456 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data of 0 bytes: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data of 0 bytes: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data of an odd size: 1 tracks
+I/media-extractor-audio-test: wav with data of an odd size track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=5668L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav with data of an odd size: sample 0 at 0, 1000 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with data of an odd size: 1 samples, 1000 bytes, their CRC32 6f0a8b8c, their times' 6522df69; then the time -1, advance false
+I/media-extractor-audio-test: wav with data of an odd size: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data of an odd size: seek to 0 in mode 2: 0/1000/6f0a8b8c -1/-1
+I/media-extractor-audio-test: wav with data of an odd size: seek to 123456 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data of an odd size: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data of an odd size: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with data past the RIFF size: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: wav cut in its data: 1 tracks
+I/media-extractor-audio-test: wav cut in its data track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav cut in its data: sample 0 at 0, 29956 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav cut in its data: 1 samples, 29956 bytes, their CRC32 1bf2c40a, their times' 6522df69; then the time -1, advance false
+I/media-extractor-audio-test: wav cut in its data: seek to 300000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav cut in its data: seek to 0 in mode 2: 0/29956/1bf2c40a -1/-1
+I/media-extractor-audio-test: wav cut in its data: seek to 123456 in mode 2: 123446/8180/1d28ae63 -1/-1
+I/media-extractor-audio-test: wav cut in its data: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav cut in its data: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with sizes of a stream: 1 tracks
+I/media-extractor-audio-test: wav with sizes of a stream track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=24347886893L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav with sizes of a stream: sample 0 at 0, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with sizes of a stream: sample 1 at 185759, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with sizes of a stream: sample 2 at 371519, 14464 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav with sizes of a stream: 3 samples, 80000 bytes, their CRC32 3670b5b1, their times' aae730f7; then the time -1, advance false
+I/media-extractor-audio-test: wav with sizes of a stream: seek to 300000 in mode 2: 300000/27080/35ea4426 -1/-1
+I/media-extractor-audio-test: wav with sizes of a stream: seek to 0 in mode 2: 0/32768/1976323b 185759/32768/f0d01127
+I/media-extractor-audio-test: wav with sizes of a stream: seek to 123456 in mode 2: 123446/32768/34fea2b2 309206/25456/1c581c65
+I/media-extractor-audio-test: wav with sizes of a stream: seek to 499999 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: wav with sizes of a stream: seek to 5000000 in mode 2: -1/-1 -1/-1
+I/media-extractor-audio-test: mp3 to select again: 1 tracks
+I/media-extractor-audio-test: mp3 to select again track 0: bitrate=128000, channel-count=2, durationUs=548571L, encoder-delay=576, encoder-padding=1566, mime="audio/mpeg", sample-rate=44100, track-id=1
+I/media-extractor-audio-test: mp3 selected again: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: mp3 selected again at the end: sample 0 at 0, 417 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again at the end: sample 1 at 26122, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again at the end: sample 2 at 52244, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again at the end: sample 3 at 78367, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again at the end: sample 19 at 496326, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again at the end: sample 20 at 522448, 418 bytes, flags 1, track 0
+I/media-extractor-audio-test: mp3 selected again at the end: 21 samples, 8777 bytes, their CRC32 9f85c766, their times' ebed418d; then the time -1, advance false
+I/media-extractor-audio-test: flac of unknown size to select again: 1 tracks
+I/media-extractor-audio-test: flac of unknown size to select again track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: flac of unknown size selected again: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again: sample 2 at 208979, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again: sample 3 at 313469, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again: sample 4 at 417959, 14472 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again: 5 samples, 88200 bytes, their CRC32 9139b57d, their times' 29d128d1; then the time -1, advance false
+I/media-extractor-audio-test: flac of unknown size selected again at the end: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again at the end: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again at the end: sample 2 at 208979, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again at the end: sample 3 at 313469, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again at the end: sample 4 at 417959, 14472 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac of unknown size selected again at the end: 5 samples, 88200 bytes, their CRC32 9139b57d, their times' 29d128d1; then the time -1, advance false
+I/media-extractor-audio-test: flac with a frame changed to select again: 1 tracks
+I/media-extractor-audio-test: flac with a frame changed to select again track 0: bits-per-sample=16, channel-count=2, durationUs=500000L, max-input-size=18432, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: flac with a frame changed selected again: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with a frame changed selected again: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with a frame changed selected again: 2 samples, 36864 bytes, their CRC32 61ec1595, their times' 1653b91c; then the time -1, advance false
+I/media-extractor-audio-test: flac with a frame changed selected again at the end: sample 0 at 0, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with a frame changed selected again at the end: sample 1 at 104489, 18432 bytes, flags 1, track 0
+I/media-extractor-audio-test: flac with a frame changed selected again at the end: 2 samples, 36864 bytes, their CRC32 61ec1595, their times' 1653b91c; then the time -1, advance false
+I/media-extractor-audio-test: wav to select again: 1 tracks
+I/media-extractor-audio-test: wav to select again track 0: bits-per-sample=16, channel-count=2, channel-mask=0, durationUs=453514L, mime="audio/raw", pcm-encoding=2, sample-rate=44100, track-id=1
+I/media-extractor-audio-test: wav selected again: sample 0 at 0, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav selected again: sample 1 at 185759, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav selected again: sample 2 at 371519, 14464 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav selected again: 3 samples, 80000 bytes, their CRC32 3670b5b1, their times' aae730f7; then the time -1, advance false
+I/media-extractor-audio-test: wav selected again at the end: sample 0 at 0, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav selected again at the end: sample 1 at 185759, 32768 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav selected again at the end: sample 2 at 371519, 14464 bytes, flags 1, track 0
+I/media-extractor-audio-test: wav selected again at the end: 3 samples, 80000 bytes, their CRC32 3670b5b1, their times' aae730f7; then the time -1, advance false
+I/media-extractor-audio-test: no file: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: three bytes: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: a RIFF file that is no WAVE: java.io.IOException Failed to instantiate extractor.
+I/media-extractor-audio-test: done

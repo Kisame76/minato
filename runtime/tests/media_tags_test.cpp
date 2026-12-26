@@ -45,6 +45,11 @@ static void read_exact(const Bytes &input, Tags *tags, Read read) {
     read(block.data(), block.size(), tags);
 }
 
+static void read_cover(const uint8_t *data, size_t size, Tags *tags) { read_flac_picture(data, size, true, tags); }
+static void read_any_picture(const uint8_t *data, size_t size, Tags *tags) {
+    read_flac_picture(data, size, false, tags);
+}
+
 static Bytes movie() {
     const Bytes zero(1, '\0');
     const Bytes items = item("\251nam", 1, "One\xC3\x9C") + item("\251nam", 1, "Two") +
@@ -114,11 +119,13 @@ TEST(vorbis_comments_and_flac_pictures_give_their_values) {
     CHECK(is(tags, kWriter, "L"));  // Android 15's AVD gives a LYRICIST comment as METADATA_KEY_WRITER
     CHECK(is(tags, kPicture, "PIC"));
     Tags front;
-    read_exact(picture(), &front, read_flac_picture);
+    read_exact(picture(), &front, read_cover);
     CHECK(is(front, kPicture, "PIC"));
     Tags back;
-    read_exact(be32(4) + picture().substr(4), &back, read_flac_picture);
-    CHECK(!back.has(kPicture));  // only a front cover is taken
+    read_exact(be32(4) + picture().substr(4), &back, read_cover);
+    CHECK(!back.has(kPicture));  // a comment's is only taken as a front cover
+    read_exact(be32(4) + picture().substr(4), &back, read_any_picture);
+    CHECK(is(back, kPicture, "PIC"));
 }
 
 TEST(a_text_is_valid_utf8_of_a_bounded_size) {
@@ -189,7 +196,8 @@ TEST(cut_and_changed_tags_are_read_within_their_bytes) {
         void (*read)(const uint8_t *, size_t, Tags *);
     } kInputs[] = {{movie(), read_movie},
                    {comments({"TITLE=B", "METADATA_BLOCK_PICTURE=AAAA"}), read_comments},
-                   {picture(), read_flac_picture}};
+                   {picture(), read_cover},
+                   {picture(), read_any_picture}};
     size_t runs = 0;
     for (const auto &known : kInputs) {
         for (size_t size = 0; size < known.input.size(); size++, runs++) {

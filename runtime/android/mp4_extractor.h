@@ -42,6 +42,23 @@ struct Source {
     uint64_t length;
 };
 
+// A Source's `read` over an app's `read(offset, data, size)`, which may give fewer bytes than asked before the end:
+// it is asked for the rest until all are there, it gives 0, or it fails, as Android's CallbackDataSource asks. A
+// failure after some bytes gives these (Android drops them), so that a source whose end is a failure, as the NDK's
+// header has it (-1), keeps its last bytes.
+template <typename Read>
+ssize_t read_on(const Read& read, uint64_t offset, void* data, size_t size) {
+    size_t got = 0;
+    while (got < size) {
+        const ssize_t part = read(offset + got, static_cast<uint8_t*>(data) + got, size - got);
+        if (part > static_cast<ssize_t>(size - got)) return -1;  // more than there is room for
+        if (part < 0 && got == 0) return part;
+        if (part <= 0) break;
+        got += static_cast<size_t>(part);
+    }
+    return static_cast<ssize_t>(got);
+}
+
 // One sample, as SampleTable::at gives it.
 struct Sample {
     uint64_t offset;             // in the source

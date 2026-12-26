@@ -51,9 +51,9 @@ close, as compiled code:
   open the app's screen;
 - alarms and scheduled jobs while the app's process lives;
 - document and photo pickers, sharing, and links that open in a Safari view;
-- `AudioTrack`, `SoundPool` (WAV, Ogg Vorbis, MP3, AAC and FLAC), `MediaPlayer`, `MediaExtractor` (also Ogg Opus) and
-  `MediaCodec` (H.264 and HEVC video; AAC, MP3, FLAC and Opus audio, Opus with up to 8 channels), audio effects and the
-  Visualizer;
+- `AudioTrack`, `SoundPool` (WAV, Ogg Vorbis, MP3, AAC and FLAC), `MediaPlayer`, `MediaExtractor` (MP4, Ogg Opus, Ogg
+  Vorbis, MP3, FLAC and WAV), `MediaMetadataRetriever` (these files' tags, cover and length) and `MediaCodec` (H.264 and
+  HEVC video; AAC, MP3, FLAC and Opus audio, Opus with up to 8 channels), audio effects and the Visualizer;
 - started and bound services and broadcasts inside the app;
 - Play Asset Delivery and Play Feature Delivery packs that were imported with the app, also for apps that ship the
   older single Play Core library.
@@ -194,8 +194,10 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   controller. A mouse or trackpad reaches apps where iOS gives a pointer; on the iPhone iOS offers a mouse only through
   AssistiveTouch, which turns it into taps, so apps see touches there.
 - Java media and video: `AudioTrack`, `SoundPool` (WAV, Ogg Vorbis, MP3, AAC and FLAC), `MediaPlayer` (also Ogg
-  Vorbis and Opus), `MediaExtractor` (also Ogg Opus and Ogg Vorbis) and `MediaCodec` for H.264, HEVC, AAC, MP3, FLAC,
-  Vorbis and Opus (up to 8 channels) are in. The Equalizer, Bass Boost, Virtualizer and Loudness Enhancer change the
+  Vorbis and Opus), `MediaExtractor` (MP4, Ogg Opus, Ogg Vorbis, MP3, FLAC and WAV; no ADTS, AMR, MIDI or transport
+  stream) and `MediaCodec` for H.264, HEVC, AAC, MP3, FLAC, Vorbis and Opus (up to 8 channels) are in. `MediaPlayer` and
+  `MediaExtractor` do not open WebM and Matroska files; players with a reader of their own, such as ExoPlayer, do.
+  The Equalizer, Bass Boost, Virtualizer and Loudness Enhancer change the
   sound of the `AudioTrack` and AAudio streams of their audio session (session 0: the whole mix, which `SoundPool` takes
   part in) as an approximation of Android's effect bundle, not bit for bit; `MediaPlayer` plays through them too, when
   the tap can take its audio (32-bit float, up to 8 channels, an audio track in the file); other formats play unchanged.
@@ -268,11 +270,12 @@ In plain terms, as a user meets it:
 - Recording a format other than H.264 and AAC in MPEG-4 or 3GPP with `MediaRecorder`.
 - `FaceDetector` finds no face, as on a phone without its face library, which Minato does not have. `ThumbnailUtils`
   makes thumbnails of pictures other than HEIF and AVIF images, and of the cover in an audio or video file that
-  `MediaMetadataRetriever` reads; the retriever decodes no frames, so a video without a cover gives none.
-- `MediaMetadataRetriever` gives the keys, tags and embedded picture of MP4, 3GP and Ogg files. `getFrameAtTime`
-  gives null and `getFrameAtIndex` refuses; of a HEIF or AVIF image, `getThumbnailImageAtIndex` gives null and
-  `getImageAtIndex` and `getPrimaryImage` refuse. MP3, FLAC, WAV, AAC (ADTS) and WebM files and http sources are
-  refused.
+  `MediaMetadataRetriever` reads, MP3 and FLAC among them; the retriever decodes no frames, so a video without a cover
+  gives none.
+- `MediaMetadataRetriever` gives the keys, tags and embedded picture of MP4, 3GP, Ogg, MP3 and FLAC files, and the
+  length and sample rate of WAV files, whose titles it does not give, as on Android. `getFrameAtTime` gives null and
+  `getFrameAtIndex` refuses; of a HEIF or AVIF image, `getThumbnailImageAtIndex` gives null and `getImageAtIndex` and
+  `getPrimaryImage` refuse. AAC (ADTS) and WebM files and http sources are refused.
 - PDFs: `PdfRenderer` opens, measures and draws pages, but text search, selection, links and form fields in a PDF
   are not there yet; an app gets the answers of a page without text, links or a form.
 - The microphone, the camera and location are new and not yet checked on the iPhone.

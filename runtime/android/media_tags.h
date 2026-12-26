@@ -1,14 +1,17 @@
 // The tags of a media file (title, artist, a cover...) for MediaMetadataRetriever, as Android 15's extractors put them
 // into their file metadata [verified at android-15.0.0_r1: MPEG4Extractor.cpp's parseITunesMetaData, parse3GPPMetaData
 // and its mvhd, covr and location cases, MetaDataUtils.cpp's parseVorbisComment and extractAlbumArt; the answers
-// checked against the emulator by media-retriever-test].
+// checked against the emulator by media-retriever-test]. An MP3 file's are id3.h's, a FLAC file's flac_reader.h's.
 // The input is the app's file and untrusted: every size is checked against the box, packet or block that holds it, a
 // text is at most kMaxText bytes and a picture at most kMaxPicture, a larger one is left out, and every text comes out
 // as valid UTF-8 without a NUL. A file's tags are read within budgets for the whole file, not for each box:
 //   bytes read from the source   none: the movie box (at most mp4's kMaxMovieBytes, 64 MiB) and the comment packet
-//                                (at most the Ogg reader's kMaxPacket, 16 MiB) are the extractor's, already in memory
+//                                (at most the Ogg reader's kMaxPacket, 16 MiB) are the extractor's, already in memory.
+//                                An MP3 file's ID3 tag (at most id3's kMaxTagBytes, 3 MiB) and a FLAC file's comment
+//                                and picture blocks (at most 16 MiB each) are read once each, by their readers
 //   depth                        fixed: moov, udta, meta, ilst, an item and its data box; no recursion
-//   boxes and comments visited   kMaxItems (65536) for the whole file, whatever holds them
+//   boxes, comments and FLAC     kMaxItems (65536) for the whole file, whatever holds them
+//   blocks visited
 //   bytes copied or decoded      kMaxWork (40 MiB) for the whole file: each text, picture and Base64 picture counts,
 //                                also when a later one replaces it; one picture at its cap (16 MiB, 21.4 MiB in
 //                                Base64) and every text at its cap still fit
@@ -63,6 +66,8 @@ struct Tags {
     // Replaces `key`'s value. A text ends at its first NUL and becomes UTF-8. False, with the value as it was, for one
     // over its cap or without memory.
     bool set_text(Key key, const void* data, size_t size);
+    // As set_text, for UTF-16 of little or big endian, a lone surrogate as U+FFFD.
+    void set_utf16(Key key, const uint8_t* data, size_t size, bool little);
     bool set_picture(const void* data, size_t size);
 
     Value values[kKeyCount];
@@ -81,8 +86,9 @@ void read_movie(const uint8_t* movie, size_t size, Tags* out);
 // counts, and METADATA_BLOCK_PICTURE's front cover.
 void read_comments(const uint8_t* data, size_t size, Tags* out);
 
-// The picture of a FLAC PICTURE block's body, taken when it is a front cover and no link.
-void read_flac_picture(const uint8_t* data, size_t size, Tags* out);
+// The picture of a FLAC PICTURE block's body; with `cover_only` when it is a front cover and no link, as
+// METADATA_BLOCK_PICTURE's is taken, where a FLAC file's own block gives any picture.
+void read_flac_picture(const uint8_t* data, size_t size, bool cover_only, Tags* out);
 
 }  // namespace minato::tags
 

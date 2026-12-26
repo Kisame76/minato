@@ -277,6 +277,16 @@ if(APK_HOST_BUILD)
   add_test(NAME runtime.ogg_extractor COMMAND ogg_extractor_test)
   set_tests_properties(runtime.ogg_extractor PROPERTIES TIMEOUT 120)
 
+  # libmediandk's FLAC, WAV and MPEG audio readers on the host, with ASan, on media-extractor-audio-test's files, on
+  # FLAC frames the test writes, and on every changed and cut file.
+  add_executable(audio_reader_test tests/audio_reader_test.cpp android/audio_reader.cpp android/flac_reader.cpp
+                 android/wav_reader.cpp android/mp3_reader.cpp android/id3.cpp android/media_tags.cpp)
+  target_include_directories(audio_reader_test PRIVATE android include)
+  target_compile_definitions(audio_reader_test PRIVATE
+    AUDIO_DIR="${PROJECT_SOURCE_DIR}/fixtures/apps/media-extractor-audio-test/assets")
+  target_link_libraries(audio_reader_test PRIVATE apk_defaults apk_testing)
+  add_test(NAME runtime.audio_reader COMMAND audio_reader_test)
+
   # MediaMetadataRetriever's tag reader on the host, with ASan.
   add_executable(media_tags_test tests/media_tags_test.cpp android/media_tags.cpp)
   target_include_directories(media_tags_test PRIVATE android include)

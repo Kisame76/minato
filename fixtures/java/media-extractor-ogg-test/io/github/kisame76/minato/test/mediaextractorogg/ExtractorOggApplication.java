@@ -34,6 +34,7 @@ import java.util.zip.CRC32;
  *   formats, buffers, times and samples (their count, RMS in steps of 1 % of full scale, rising zero crossings and the
  *   first one's frame, of the first channel, and of more than two channels each one's RMS and crossings; their
  *   CRC32 to the device tag, as decoders differ in the last bits);
+ * - the samples after a file's track is unselected and selected again;
  * - and an Ogg page that is neither Vorbis nor Opus.
  * Each wait is bounded; it logs with the tag media-extractor-ogg-test and ends with "done".
  */
@@ -188,7 +189,11 @@ public class ExtractorOggApplication extends Application {
             decode(name, open(name + " to decode", asset), -1);
             decode(name + " across a seek", open(name + " to decode across a seek", asset), 600_000);
         }
-        byte[] page = read(context, "opus.ogg");
+        byte[] page = read(context, "opus.ogg"), whole = page.clone();
+        selections("opus.ogg", open("opus.ogg to select again", e -> e.setDataSource(new MemorySource(whole, true))));
+        byte[] twice = twice(whole);
+        selections("opus.ogg twice", open("opus.ogg twice to select again",
+                e -> e.setDataSource(new MemorySource(twice, true))));
         page[28] = 'X';  // the first packet no longer OpusHead
         open("a page of neither Vorbis nor Opus", e -> e.setDataSource(new MemorySource(page, true)));
     }
@@ -254,6 +259,46 @@ public class ExtractorOggApplication extends Application {
         add(label + ": " + count + " samples, " + bytes + " bytes, their CRC32 " + Long.toHexString(data.getValue())
                 + ", their times' " + Long.toHexString(times.getValue()) + "; then the time "
                 + extractor.getSampleTime() + ", advance " + extractor.advance());
+    }
+
+    /** `file` with its pages from the third on once more, their granule positions going on: 122 packets. */
+    private static byte[] twice(byte[] file) {
+        ByteBuffer out = ByteBuffer.allocate(2 * file.length).order(ByteOrder.LITTLE_ENDIAN).put(file);
+        int first = 0, last = 0, page = 0;
+        for (int at = 0; at < file.length; page++) {
+            if (page == 2) first = at;
+            last = at;
+            int size = 27 + file[at + 26];
+            for (int i = 0; i < file[at + 26]; i++) size += file[at + 27 + i] & 0xff;
+            at += size;
+        }
+        long end = out.getLong(last + 6);
+        out.put(last + 5, (byte) (file[last + 5] & ~4));  // no longer the last page
+        out.put(file, first, file.length - first);
+        for (int at = first; at < file.length; ) {
+            int copy = at + file.length - first;
+            out.putLong(copy + 6, out.getLong(copy + 6) + end);
+            int size = 27 + file[at + 26];
+            for (int i = 0; i < file[at + 26]; i++) size += file[at + 27 + i] & 0xff;
+            at += size;
+        }
+        return Arrays.copyOf(out.array(), out.position());
+    }
+
+    /** The samples after a new selection of the track, once three samples in and once at the end. */
+    private void selections(String label, MediaExtractor extractor) {
+        ByteBuffer buffer = ByteBuffer.allocate(1 << 16);
+        for (int i = 0; i < 3; i++) {
+            buffer.clear();
+            extractor.readSampleData(buffer, 0);
+            extractor.advance();
+        }
+        for (String when : new String[] {" selected again", " selected again at the end"}) {
+            extractor.unselectTrack(0);
+            extractor.selectTrack(0);
+            samples(label + when, extractor);
+        }
+        extractor.release();
     }
 
     /** The next samples after seeks to five times in each sync mode. */

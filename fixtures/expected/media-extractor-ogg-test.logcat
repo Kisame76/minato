@@ -204,5 +204,21 @@ I/media-extractor-ogg-test: opus51.ogg to decode across a seek track 0: channel-
 I/media-extractor-ogg-test: opus51.ogg across a seek: output format: buffer-batch-max-output-size=0, buffer-batch-threshold-output-size=0, channel-count=6, channel-mask=63, mime="audio/raw", sample-rate=48000
 I/media-extractor-ogg-test: opus51.ogg across a seek: flushed after 10 samples, on at 0
 I/media-extractor-ogg-test: opus51.ogg across a seek: 71 samples queued, 69 output buffers, times 0 to 1193500, 65616 frames, rms 9 %, 609 rising zero crossings, the first at 107; by channel (rms, crossings): 9 % 609, 9 % 406, 9 % 812, 9 % 1218, 9 % 1421, 9 % 108
+I/media-extractor-ogg-test: opus.ogg to select again: 1 tracks
+I/media-extractor-ogg-test: opus.ogg to select again track 0: channel-count=2, channel-mask=3, csd-0=buffer 19 4f707573486561640102380180bb0000000000, csd-1=buffer 8 a02e630000000000, csd-2=buffer 8 00b4c40400000000, durationUs=1200000L, mime="audio/opus", sample-rate=48000, track-id=1
+I/media-extractor-ogg-test: opus.ogg selected again: 0 samples, 0 bytes, their CRC32 0, their times' 0; then the time -1, advance false
+I/media-extractor-ogg-test: opus.ogg selected again at the end: 0 samples, 0 bytes, their CRC32 0, their times' 0; then the time -1, advance false
+I/media-extractor-ogg-test: opus.ogg twice to select again: 1 tracks
+I/media-extractor-ogg-test: opus.ogg twice to select again track 0: channel-count=2, channel-mask=3, csd-0=buffer 19 4f707573486561640102380180bb0000000000, csd-1=buffer 8 a02e630000000000, csd-2=buffer 8 00b4c40400000000, durationUs=2406500L, mime="audio/opus", sample-rate=48000, track-id=1
+I/media-extractor-ogg-test: opus.ogg twice selected again: sample 0 at 1260000, 232 bytes, flags 1, track 0
+I/media-extractor-ogg-test: opus.ogg twice selected again: sample 1 at 1280000, 231 bytes, flags 1, track 0
+I/media-extractor-ogg-test: opus.ogg twice selected again: sample 2 at 1300000, 232 bytes, flags 1, track 0
+I/media-extractor-ogg-test: opus.ogg twice selected again: sample 3 at 1320000, 232 bytes, flags 1, track 0
+I/media-extractor-ogg-test: opus.ogg twice selected again: sample 4 at 1340000, 232 bytes, flags 1, track 0
+I/media-extractor-ogg-test: opus.ogg twice selected again: sample 5 at 1360000, 231 bytes, flags 1, track 0
+I/media-extractor-ogg-test: opus.ogg twice selected again: sample 56 at 2380000, 208 bytes, flags 1, track 0
+I/media-extractor-ogg-test: opus.ogg twice selected again: sample 57 at 2400000, 294 bytes, flags 1, track 0
+I/media-extractor-ogg-test: opus.ogg twice selected again: 58 samples, 12331 bytes, their CRC32 bfe9319d, their times' baf0f08f; then the time -1, advance false
+I/media-extractor-ogg-test: opus.ogg twice selected again at the end: 0 samples, 0 bytes, their CRC32 0, their times' 0; then the time -1, advance false
 I/media-extractor-ogg-test: a page of neither Vorbis nor Opus: 0 tracks
 I/media-extractor-ogg-test: done
