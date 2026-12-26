@@ -17,7 +17,8 @@ import java.util.concurrent.Callable;
 
 /**
  * Single answers that apps ask for: the service names dropbox, tv_input and content_capture by name and by class with
- * a few harmless calls, a view's content capture session, MediaDrm for two schemes, and the subscription slot of
+ * a few harmless calls, a view's content capture session, a ContentCaptureContext made with forLocusId and one built
+ * with extras that goes through a parcel, MediaDrm for two schemes, and the subscription slot of
  * subscription ids, each logged with its result, or with the class of the exception it throws. The classes and methods
  * are reached by name, so that the same sources build against Android's SDK and against Minato's framework.
  */
@@ -124,6 +125,30 @@ public class ServicesEApplication extends Application {
                 .getContentCaptureSession() == null);
         log("View.getImportantForContentCapture()", () -> new android.view.View(this)
                 .getImportantForContentCapture());
+        log("ContentCaptureContext.forLocusId(minato)", () -> {
+            final Object context = callStatic("android.view.contentcapture.ContentCaptureContext", "forLocusId",
+                    "minato");
+            return call(call(context, "getLocusId"), "getId") + ", extras " + call(context, "getExtras");
+        });
+        log("ContentCaptureContext through a parcel", () -> {
+            final android.os.Bundle extras = new android.os.Bundle();
+            extras.putInt("level", 3);
+            final Object builder = construct("android.view.contentcapture.ContentCaptureContext$Builder",
+                    android.content.LocusId.class, new android.content.LocusId("minato"));
+            final Object built = call(call(builder, "setExtras", extras), "build");
+            final android.os.Parcel parcel = android.os.Parcel.obtain();
+            try {
+                call(built, "writeToParcel", parcel, 0);
+                parcel.setDataPosition(0);
+                final Object creator = Class.forName("android.view.contentcapture.ContentCaptureContext")
+                        .getField("CREATOR").get(null);
+                final Object read = ((android.os.Parcelable.Creator<?>) creator).createFromParcel(parcel);
+                return call(call(read, "getLocusId"), "getId") + ", level "
+                        + ((android.os.Bundle) call(read, "getExtras")).getInt("level");
+            } finally {
+                parcel.recycle();
+            }
+        });
 
         final String[] schemes = {"edef8ba9-79d6-4ace-a3c8-27dcd51d21ed", "e2719d58-a985-b3c9-781a-b030af78d30e",
                 "00000000-0000-0000-0000-000000000000"};

@@ -55,7 +55,6 @@ android.content.pm.parsing.PackageLite <- android.content.pm.PackageInstaller  #
 android.content.pm.parsing.result.ParseResult <- android.content.pm.PackageInstaller  # stays: readInstallInfo and InstallInfo, a system API of installer apps
 android.media.tv.TvInputInfo <- android.media.tv.TvInputManager  # stays: the TV input manager, which a phone has no service for (getSystemService answers null)
 android.os.PermissionEnforcer <- android.app.IAlarmManager  # gap: not taken yet (IAlarmManager's Stub, which the local alarm service never runs)
-android.view.contentcapture.ContentCaptureContext <- android.view.contentcapture.ContentCaptureSession  # stays: content capture is off, no session is ever made (ContentCaptureSession is the API for View's field)
 android.os.PermissionEnforcer <- android.os.IVibratorManagerService  # stays: IVibratorManagerService's Stub, which the local vibrator manager service never runs
 android.os.PermissionEnforcer <- android.app.IGameManagerService  # stays: IGameManagerService's Stub, which the local game service never runs
 android.os.PermissionEnforcer <- android.app.usage.IUsageStatsManager, android.hardware.usb.IUsbManager  # stays: their Stubs, which the local usage stats and USB services never run

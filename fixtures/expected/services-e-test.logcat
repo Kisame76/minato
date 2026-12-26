@@ -5,6 +5,8 @@ I/services-e-test: TvInputManager by name: false, by class: false, same: true
 I/services-e-test: ContentCaptureManager by name: false, by class: false, same: true
 I/services-e-test: View.getContentCaptureSession() is null: true
 I/services-e-test: View.getImportantForContentCapture(): 0
+I/services-e-test: ContentCaptureContext.forLocusId(minato): minato, extras null
+I/services-e-test: ContentCaptureContext through a parcel: minato, level 3
 I/services-e-test: MediaDrm.isCryptoSchemeSupported(edef): false
 I/services-e-test: MediaDrm(edef) then release(): throws android.media.UnsupportedSchemeException
 I/services-e-test: MediaDrm.isCryptoSchemeSupported(0000): false

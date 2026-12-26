@@ -3397,6 +3397,12 @@ frameworks_base/core/java/android/window/IWindowContainerToken.aidl
 frameworks_base/core/java/android/app/PackageDeleteObserver.java
 frameworks_base/core/java/com/android/internal/app/IAppOpsCallback.aidl
 frameworks_base/core/java/android/view/contentcapture/IDataShareWriteAdapter.aidl
+# ContentCaptureContext with its Builder: apps build one for ContentCaptureSession.setContentCaptureContext and
+# Activity.setLocusContext names it, so an app that makes one before its session check needs the class. Sessions stay
+# absent, as no Context gives a ContentCaptureManager. ActivityId, of its server-side contexts; its javadoc names
+# ContentCaptureService, a compile-only stub.
+frameworks_base/core/java/android/view/contentcapture/ContentCaptureContext.java
+frameworks_base/core/java/android/app/assist/ActivityId.java
 
 # ADR-0073 step a2: camera2's CameraManager over the local media.camera service (ours, LocalCameraService), with
 # frameworks/av's camera AIDL and the parcelables it carries
