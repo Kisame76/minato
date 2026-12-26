@@ -55,6 +55,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -155,6 +156,18 @@ using namespace apkrt::sys;
 
 // Linux AArch64 syscall numbers (include/uapi/asm-generic/unistd.h).
 namespace nr {
+constexpr std::uint64_t setxattr = 5;
+constexpr std::uint64_t lsetxattr = 6;
+constexpr std::uint64_t fsetxattr = 7;
+constexpr std::uint64_t getxattr = 8;
+constexpr std::uint64_t lgetxattr = 9;
+constexpr std::uint64_t fgetxattr = 10;
+constexpr std::uint64_t listxattr = 11;
+constexpr std::uint64_t llistxattr = 12;
+constexpr std::uint64_t flistxattr = 13;
+constexpr std::uint64_t removexattr = 14;
+constexpr std::uint64_t lremovexattr = 15;
+constexpr std::uint64_t fremovexattr = 16;
 constexpr std::uint64_t getcwd = 17;
 constexpr std::uint64_t eventfd2 = 19;
 constexpr std::uint64_t timerfd_create = 85;
@@ -170,6 +183,7 @@ constexpr std::uint64_t inotify_init1 = 26;
 constexpr std::uint64_t inotify_add_watch = 27;
 constexpr std::uint64_t inotify_rm_watch = 28;
 constexpr std::uint64_t ioctl = 29;
+constexpr std::uint64_t flock = 32;
 constexpr std::uint64_t mkdirat = 34;
 constexpr std::uint64_t unlinkat = 35;
 constexpr std::uint64_t symlinkat = 36;
@@ -213,8 +227,16 @@ constexpr std::uint64_t capget = 90;
 constexpr std::uint64_t capset = 91;
 constexpr std::uint64_t exit = 93;
 constexpr std::uint64_t exit_group = 94;
+constexpr std::uint64_t waitid = 95;
 constexpr std::uint64_t set_tid_address = 96;
 constexpr std::uint64_t nanosleep = 101;
+constexpr std::uint64_t getitimer = 102;
+constexpr std::uint64_t setitimer = 103;
+constexpr std::uint64_t timer_create = 107;
+constexpr std::uint64_t timer_gettime = 108;
+constexpr std::uint64_t timer_getoverrun = 109;
+constexpr std::uint64_t timer_settime = 110;
+constexpr std::uint64_t timer_delete = 111;
 constexpr std::uint64_t futex = 98;
 constexpr std::uint64_t clock_gettime = 113;
 constexpr std::uint64_t clock_getres = 114;
@@ -241,12 +263,15 @@ constexpr std::uint64_t rt_sigqueueinfo = 138;
 constexpr std::uint64_t rt_sigreturn = 139;
 constexpr std::uint64_t setpriority = 140;
 constexpr std::uint64_t getpriority = 141;
+constexpr std::uint64_t setresuid = 147;
 constexpr std::uint64_t getresuid = 148;
 constexpr std::uint64_t getresgid = 150;
+constexpr std::uint64_t times = 153;
 constexpr std::uint64_t getgroups = 158;
 constexpr std::uint64_t uname = 160;
 constexpr std::uint64_t getrlimit = 163;
 constexpr std::uint64_t setrlimit = 164;
+constexpr std::uint64_t getrusage = 165;
 constexpr std::uint64_t umask = 166;
 constexpr std::uint64_t prctl = 167;
 constexpr std::uint64_t getcpu = 168;
@@ -280,10 +305,16 @@ constexpr std::uint64_t clone = 220;
 constexpr std::uint64_t mmap = 222;
 constexpr std::uint64_t mprotect = 226;
 constexpr std::uint64_t msync = 227;
+constexpr std::uint64_t mlock = 228;
+constexpr std::uint64_t munlock = 229;
+constexpr std::uint64_t mlockall = 230;
+constexpr std::uint64_t munlockall = 231;
+constexpr std::uint64_t mincore = 232;
 constexpr std::uint64_t madvise = 233;
 constexpr std::uint64_t rt_tgsigqueueinfo = 240;
 constexpr std::uint64_t accept4 = 242;
 constexpr std::uint64_t recvmmsg = 243;
+constexpr std::uint64_t wait4 = 260;
 constexpr std::uint64_t prlimit64 = 261;
 constexpr std::uint64_t sendmmsg = 269;
 constexpr std::uint64_t process_vm_readv = 270;
@@ -292,6 +323,7 @@ constexpr std::uint64_t getrandom = 278;
 constexpr std::uint64_t memfd_create = 279;
 constexpr std::uint64_t userfaultfd = 282;
 constexpr std::uint64_t membarrier = 283;
+constexpr std::uint64_t mlock2 = 284;
 constexpr std::uint64_t faccessat2 = 439;
 constexpr std::uint64_t epoll_pwait2 = 441;
 }  // namespace nr
@@ -709,14 +741,20 @@ apkrt::descriptors::Limits stack_limit = {8 << 20, ~std::uint64_t{0}};  // guard
 /// process clone is EAGAIN whatever it is (sys_threads.cpp), and Linux counts the uid's threads, which differ.
 apkrt::descriptors::Limits task_limit = {9802, 9802};  // guarded by stack_limit_mutex
 
+/// The guest's RLIMIT_MEMLOCK, at first Android 15's: 64 KiB soft and hard (the emulator's answer), which
+/// mlock counts against (sys_memory.cpp).
+apkrt::descriptors::Limits memlock_limit_value = {64 << 10, 64 << 10};  // guarded by stack_limit_mutex
+
 /// prlimit64, and getrlimit and setrlimit, which are prlimit64 of the calling process. struct rlimit
 /// and struct rlimit64 are two 64-bit words on arm64. RLIMIT_NOFILE is the descriptor table's
-/// (ADR-0027), RLIMIT_STACK (ADR-0035) and RLIMIT_NPROC Android's; the other resources are not supported yet.
+/// (ADR-0027), RLIMIT_STACK (ADR-0035), RLIMIT_NPROC and RLIMIT_MEMLOCK Android's; the other resources are not
+/// supported yet.
 long sys_prlimit64(int pid, int resource, std::uint64_t new_address, std::uint64_t old_address) {
-    constexpr int rlimit_stack = 3, rlimit_nproc = 6, rlimit_nofile = 7;
+    constexpr int rlimit_stack = 3, rlimit_nproc = 6, rlimit_nofile = 7, rlimit_memlock = 8;
     using apkrt::descriptors::Limits;
     if (pid != 0 && pid != ::getpid()) return -linux_errno::esrch;
-    if (resource != rlimit_stack && resource != rlimit_nproc && resource != rlimit_nofile) {
+    if (resource != rlimit_stack && resource != rlimit_nproc && resource != rlimit_nofile &&
+        resource != rlimit_memlock) {
         char message[80];
         std::snprintf(message, sizeof message, "apkrt: resource limit %d is not supported yet\n", resource);
         report(message);
@@ -725,10 +763,11 @@ long sys_prlimit64(int pid, int resource, std::uint64_t new_address, std::uint64
     std::optional<Limits> requested;
     if (new_address != 0) requested = *as_pointer<const Limits>(new_address);
     Limits previous{};
-    if (resource == rlimit_stack || resource == rlimit_nproc) {
+    if (resource == rlimit_stack || resource == rlimit_nproc || resource == rlimit_memlock) {
         // setrlimit's rules, as descriptors::set_limits has them for RLIMIT_NOFILE.
         const std::lock_guard lock(stack_limit_mutex);
-        Limits &limit = resource == rlimit_stack ? stack_limit : task_limit;
+        Limits &limit = resource == rlimit_stack ? stack_limit : resource == rlimit_nproc ? task_limit
+                                                                                         : memlock_limit_value;
         previous = limit;
         if (requested) {
             if (requested->soft > requested->hard) return -linux_errno::einval;
@@ -743,6 +782,107 @@ long sys_prlimit64(int pid, int resource, std::uint64_t new_address, std::uint64
     }
     if (old_address != 0) *as_pointer<Limits>(old_address) = previous;
     return 0;
+}
+
+/// struct rusage on Linux arm64 (include/uapi/linux/resource.h): two timevals of two 64-bit words each (Darwin's
+/// tv_usec is 32-bit), then 14 longs.
+struct LinuxRusage {
+    std::int64_t user[2], system[2];
+    std::int64_t maxrss, ixrss, idrss, isrss, minflt, majflt, nswap, inblock, oublock, msgsnd, msgrcv, nsignals,
+        nvcsw, nivcsw;
+};
+static_assert(sizeof(LinuxRusage) == 144);
+
+/// getrusage (kernel/sys.c): RUSAGE_SELF the process's, from Darwin's, with ru_maxrss in KiB where Darwin counts
+/// bytes; RUSAGE_THREAD the calling thread's user and system time (Mach's thread_info) with the process's maxrss, as
+/// Linux gives, and 0 for the counters Mach does not keep per thread; RUSAGE_CHILDREN 0, as a guest never has a
+/// child (no fork on iOS).
+long sys_getrusage(int who, std::uint64_t address) {
+    constexpr int rusage_self = 0, rusage_children = -1, rusage_thread = 1;
+    if (who != rusage_self && who != rusage_children && who != rusage_thread) return -linux_errno::einval;
+    if (address == 0) return -linux_errno::efault;
+    LinuxRusage usage{};
+    if (who != rusage_children) {
+        rusage host{};
+        ::getrusage(RUSAGE_SELF, &host);
+        usage.maxrss = host.ru_maxrss / 1024;
+        if (who == rusage_self) {
+            usage.user[0] = host.ru_utime.tv_sec;
+            usage.user[1] = host.ru_utime.tv_usec;
+            usage.system[0] = host.ru_stime.tv_sec;
+            usage.system[1] = host.ru_stime.tv_usec;
+            usage.ixrss = host.ru_ixrss;
+            usage.idrss = host.ru_idrss;
+            usage.isrss = host.ru_isrss;
+            usage.minflt = host.ru_minflt;
+            usage.majflt = host.ru_majflt;
+            usage.nswap = host.ru_nswap;
+            usage.inblock = host.ru_inblock;
+            usage.oublock = host.ru_oublock;
+            usage.msgsnd = host.ru_msgsnd;
+            usage.msgrcv = host.ru_msgrcv;
+            usage.nsignals = host.ru_nsignals;
+            usage.nvcsw = host.ru_nvcsw;
+            usage.nivcsw = host.ru_nivcsw;
+        } else {
+            thread_basic_info_data_t info{};
+            mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+            const thread_act_t self = mach_thread_self();
+            const kern_return_t result =
+                thread_info(self, THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &count);
+            mach_port_deallocate(mach_task_self(), self);
+            if (result == KERN_SUCCESS) {
+                usage.user[0] = info.user_time.seconds;
+                usage.user[1] = info.user_time.microseconds;
+                usage.system[0] = info.system_time.seconds;
+                usage.system[1] = info.system_time.microseconds;
+            }
+        }
+    }
+    *as_pointer<LinuxRusage>(address) = usage;
+    return 0;
+}
+
+/// times (kernel/sys.c): the process's CPU time in USER_HZ ticks (100 a second), the children's 0, and as the result
+/// the ticks since boot on the clock CLOCK_BOOTTIME reads; Linux counts them from a jiffies value set 5 minutes before
+/// its 32-bit wrap, which only a difference of two results cancels, and a difference is all an app can use.
+long sys_times(std::uint64_t address) {
+    constexpr std::int64_t ticks_per_second = 100;
+    if (address != 0) {
+        rusage host{};
+        ::getrusage(RUSAGE_SELF, &host);
+        const auto ticks = [](const timeval &time) {
+            return static_cast<std::int64_t>(time.tv_sec) * ticks_per_second + time.tv_usec / 10000;
+        };
+        const std::int64_t tms[4] = {ticks(host.ru_utime), ticks(host.ru_stime), 0, 0};
+        std::memcpy(as_pointer<void>(address), tms, sizeof tms);
+    }
+    return static_cast<long>(clock_gettime_nsec_np(CLOCK_MONOTONIC) / (1'000'000'000 / ticks_per_second));
+}
+
+/// wait4 and waitid (kernel/exit.c) of a process without children, which a guest always is: the options and the id
+/// checked first, as kernel_wait4 and kernel_waitid check them, then ECHILD.
+long sys_wait4(int pid, std::uint64_t, int options, std::uint64_t) {
+    constexpr int wnohang = 1, wuntraced = 2, wcontinued = 8, wnothread = 0x20000000, wall = 0x40000000;
+    constexpr int wclone = static_cast<int>(0x80000000u);
+    if ((options & ~(wnohang | wuntraced | wcontinued | wnothread | wall | wclone)) != 0) return -linux_errno::einval;
+    if (pid == std::numeric_limits<int>::min()) return -linux_errno::esrch;  // -INT_MIN overflows
+    return -linux_errno::echild;
+}
+
+long sys_waitid(int which, int id, std::uint64_t, int options, std::uint64_t) {
+    constexpr int wnohang = 1, wstopped = 2, wexited = 4, wcontinued = 8, wnowait = 0x01000000;
+    constexpr int wnothread = 0x20000000, wall = 0x40000000, wclone = static_cast<int>(0x80000000u);
+    constexpr int p_all = 0, p_pid = 1, p_pgid = 2, p_pidfd = 3;
+    if ((options & ~(wnohang | wnowait | wexited | wstopped | wcontinued | wnothread | wall | wclone)) != 0 ||
+        (options & (wexited | wstopped | wcontinued)) == 0) {
+        return -linux_errno::einval;
+    }
+    if (which == p_pid && id <= 0) return -linux_errno::einval;
+    if (which == p_pgid && id < 0) return -linux_errno::einval;
+    if (which == p_pidfd) return id < 0 ? -linux_errno::einval : -linux_errno::ebadf;  // pidfd_open is not offered
+    if (which != p_all && which != p_pid && which != p_pgid) return -linux_errno::einval;
+    return -linux_errno::echild;
 }
 
 // getrandom flags (include/uapi/linux/random.h): GRND_NONBLOCK, GRND_RANDOM, GRND_INSECURE.
@@ -801,6 +941,14 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             if (x[0] == 0 || x[1] == 0 || x[2] == 0) return -linux_errno::efault;
             for (int index = 0; index < 3; ++index) *reinterpret_cast<std::uint32_t *>(x[index]) = apkrt::app_uid;
             return 0;
+        // Only to the app's own uid: an app has no CAP_SETUID (kernel/sys.c, __sys_setresuid). setresgid and the other
+        // id setters are not reached: Android's seccomp filter for apps kills them.
+        case nr::setresuid:
+            for (int index = 0; index < 3; ++index) {
+                const auto id = static_cast<std::uint32_t>(x[index]);
+                if (id != 0xffff'ffffu && id != apkrt::app_uid) return -linux_errno::eperm;
+            }
+            return 0;
         // The app's supplementary groups (identity.h), as Linux's getgroups gives them: a size of 0 asks for the
         // count, and a size below 0 or below the count is EINVAL.
         case nr::getgroups: {
@@ -827,6 +975,18 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             return sys_msync(x[0], x[1], as_int(x[2]));
         case nr::madvise:
             return sys_madvise(x[0], x[1], as_int(x[2]));
+        case nr::mincore:
+            return sys_mincore(x[0], x[1], x[2]);
+        case nr::mlock:
+            return sys_mlock(x[0], x[1], 0);
+        case nr::mlock2:
+            return sys_mlock(x[0], x[1], as_int(x[2]));
+        case nr::munlock:
+            return sys_munlock(x[0], x[1]);
+        case nr::mlockall:
+            return sys_mlockall(as_int(x[0]));
+        case nr::munlockall:
+            return sys_munlockall();
         case nr::process_vm_readv:
             return sys_process_vm_readv(as_int(x[0]), x[1], x[2], x[3], x[4], x[5]);
 
@@ -848,6 +1008,14 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             return sys_prlimit64(0, as_int(x[0]), x[1], 0);
         case nr::prlimit64:
             return sys_prlimit64(as_int(x[0]), as_int(x[1]), x[2], x[3]);
+        case nr::getrusage:
+            return sys_getrusage(as_int(x[0]), x[1]);
+        case nr::times:
+            return sys_times(x[0]);
+        case nr::wait4:
+            return sys_wait4(as_int(x[0]), x[1], as_int(x[2]), x[3]);
+        case nr::waitid:
+            return sys_waitid(as_int(x[0]), as_int(x[1]), x[2], as_int(x[3]), x[4]);
         case nr::getrandom:
             return sys_getrandom(x[0], x[1], static_cast<unsigned>(x[2]));
         case nr::memfd_create:
@@ -951,6 +1119,29 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             return sys_pselect6(as_int(x[0]), x[1], x[2], x[3], x[4], x[5]);
         case nr::fcntl:
             return sys_fcntl(as_int(x[0]), as_int(x[1]), x[2]);
+        case nr::flock:
+            return sys_flock(as_int(x[0]), as_int(x[1]));
+        // Extended attributes (sys_files.cpp); the l* calls do not follow a last symbolic link.
+        case nr::setxattr:
+        case nr::lsetxattr:
+            return sys_setxattr(x[0], x[1], x[2], x[3], as_int(x[4]), x[8] == nr::setxattr);
+        case nr::fsetxattr:
+            return sys_fsetxattr(as_int(x[0]), x[1], x[2], x[3], as_int(x[4]));
+        case nr::getxattr:
+        case nr::lgetxattr:
+            return sys_getxattr(x[0], x[1], x[2], x[3], x[8] == nr::getxattr);
+        case nr::fgetxattr:
+            return sys_fgetxattr(as_int(x[0]), x[1], x[2], x[3]);
+        case nr::listxattr:
+        case nr::llistxattr:
+            return sys_listxattr(x[0], x[1], x[2], x[8] == nr::listxattr);
+        case nr::flistxattr:
+            return sys_flistxattr(as_int(x[0]), x[1], x[2]);
+        case nr::removexattr:
+        case nr::lremovexattr:
+            return sys_removexattr(x[0], x[1], x[8] == nr::removexattr);
+        case nr::fremovexattr:
+            return sys_fremovexattr(as_int(x[0]), x[1]);
         case nr::ioctl:
             return sys_ioctl(as_int(x[0]), static_cast<std::uint32_t>(x[1]), x[2]);
         case nr::faccessat:
@@ -1026,6 +1217,21 @@ __attribute__((no_sanitize("undefined"))) long dispatch(const apkrt_syscall_fram
             return sys_clock_nanosleep(as_int(x[0]), as_int(x[1]), x[2], x[3]);
         case nr::nanosleep:
             return sys_nanosleep(x[0], x[1]);
+        // Interval and POSIX timers (sys_timers.cpp).
+        case nr::getitimer:
+            return sys_getitimer(as_int(x[0]), x[1]);
+        case nr::setitimer:
+            return sys_setitimer(as_int(x[0]), x[1], x[2]);
+        case nr::timer_create:
+            return sys_timer_create(as_int(x[0]), x[1], x[2]);
+        case nr::timer_settime:
+            return sys_timer_settime(as_int(x[0]), as_int(x[1]), x[2], x[3]);
+        case nr::timer_gettime:
+            return sys_timer_gettime(as_int(x[0]), x[1]);
+        case nr::timer_getoverrun:
+            return sys_timer_getoverrun(as_int(x[0]));
+        case nr::timer_delete:
+            return sys_timer_delete(as_int(x[0]));
         case nr::gettimeofday:
             return sys_gettimeofday(x[0], x[1]);
         case nr::sched_getaffinity:
@@ -1402,6 +1608,17 @@ void note_history(const apkrt_syscall_frame &frame, long result) {
 }
 
 }  // namespace
+
+namespace apkrt::sys {
+std::uint64_t memlock_limit() {
+    const std::lock_guard lock(stack_limit_mutex);
+    return memlock_limit_value.soft;
+}
+
+std::optional<clockid_t> darwin_clock(int linux_clock) {
+    return to_darwin_clock(linux_clock);
+}
+}  // namespace apkrt::sys
 
 extern "C" void *apkrt_syscall_dispatch(apkrt_syscall_frame *frame) {
     // errno belongs to the host: keep the host's value, whatever the syscall did to it.

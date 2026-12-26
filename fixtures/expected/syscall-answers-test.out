@@ -1,0 +1,107 @@
+getrusage self: ok
+getrusage self: user time grew with 0.1 s of CPU: yes
+getrusage self: microseconds below a second: yes
+getrusage self: max rss in KiB: yes
+getrusage thread: ok
+getrusage thread: user time at least 0.05 s: yes
+getrusage children: ok
+getrusage of 5: EINVAL
+times: ok
+times: elapsed ticks grew: yes
+times: user ticks grew: yes
+times: children's ticks zero: yes
+flock exclusive: ok
+flock exclusive again, own descriptor: ok
+flock exclusive, second open: EAGAIN
+flock shared, second open: EAGAIN
+flock unlock: ok
+flock exclusive, second open after unlock: ok
+flock shared, first open: EAGAIN
+flock without an operation: EINVAL
+flock of a closed descriptor: EBADF
+mincore: ok
+mincore: the written page resident, the other not: yes
+mincore not on a page: EINVAL
+mincore of unmapped pages: ENOMEM
+RLIMIT_MEMLOCK: ok
+RLIMIT_MEMLOCK: soft 64 KiB to 8 MiB: yes
+RLIMIT_MEMLOCK: soft 64 KiB, hard 64 KiB
+mlock: ok
+munlock: ok
+mlock of unmapped pages: ENOMEM
+mlock2: ok
+mlock2 with an unknown flag: EINVAL
+mlockall without flags: EINVAL
+mlockall current: ENOMEM
+munlockall: ok
+getitimer real, unset: ok
+getitimer real, unset: zero: yes
+getitimer of 5: EINVAL
+setitimer real 0.3 s: ok
+getitimer real: left within 0.3 s: yes
+setitimer real: SIGALRM: yes
+setitimer real: si_code SI_KERNEL: yes
+setitimer real every 20 ms: three SIGALRMs: yes
+setitimer real off: ok
+setitimer real off: the old interval 20 ms: yes
+setitimer of 5: EINVAL
+setitimer with a million microseconds: EINVAL
+setitimer virtual 0.05 s of CPU: ok
+setitimer virtual: its signal after CPU time: yes
+setitimer prof 0.05 s of CPU: ok
+setitimer prof: its signal after CPU time: yes
+timer_create monotonic, a signal: ok
+timer_settime 0.05 s: ok
+timer_gettime: ok
+timer_gettime: left within 0.05 s: yes
+timer: SIGUSR2: yes
+timer: si_code SI_TIMER, the value 42: yes
+timer_getoverrun: 0
+timer every 5 ms, blocked for 0.1 s: one signal, overruns counted: yes
+timer: si_overrun the same: yes
+timer_settime off: ok
+timer_settime off: the old interval 5 ms: yes
+timer_settime with a billion nanoseconds: EINVAL
+timer_settime absolute: ok
+timer absolute: SIGUSR2: yes
+timer_delete: ok
+timer_create of clock 99: EINVAL
+timer_create process CPU time: ok
+timer process CPU time: SIGUSR2 after CPU time: yes
+timer_create without notification: ok
+timer without notification: left within a second: yes
+timer_create with a thread: ok
+timer with a thread: called with 7 on another thread: yes
+timer_delete with a thread: ok
+wait4 any child: ECHILD
+waitpid any child, blocking: ECHILD
+waitid all: ECHILD
+waitid without an event: EINVAL
+wait4 with an unknown option: EINVAL
+setresuid to the own uid: ok
+setresuid unchanged: ok
+setresuid to root: EPERM
+setxattr user: ok
+getxattr user: ok
+getxattr user: the value: harbor
+getxattr user, size only: 6
+getxattr user, small buffer: ERANGE
+getxattr missing: ENODATA
+setxattr create, exists: EEXIST
+setxattr replace, missing: ENODATA
+setxattr without a namespace: EOPNOTSUPP
+getxattr without a namespace: EOPNOTSUPP
+listxattr: user.minato listed, no other user name: yes
+listxattr, size only, at least the name: yes
+listxattr, small buffer: ERANGE
+fgetxattr user: ok
+fsetxattr user: ok
+flistxattr: user.second listed: yes
+fremovexattr user: ok
+lsetxattr user on a symbolic link: EPERM
+lgetxattr user through a link, not followed: ENODATA
+getxattr user through a link, followed: ok
+removexattr user: ok
+removexattr missing: ENODATA
+lremovexattr user on a symbolic link: EPERM
+done

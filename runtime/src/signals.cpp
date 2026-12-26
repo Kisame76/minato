@@ -23,6 +23,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <vector>
 
 namespace apkrt::signals {
 namespace {
@@ -530,21 +531,35 @@ bool is_real_time(int signal) {
 }
 
 /// Adds a signal to the thread's pending ones. Standard signals do not queue; real-time ones do,
-/// up to the queue's size (then EAGAIN, as Linux answers at its RLIMIT_SIGPENDING).
-long enqueue_locked(ThreadSignals &state, int signal, const LinuxSiginfo &info) {
-    if (is_real_time(signal)) {
+/// up to the queue's size (then EAGAIN, as Linux answers at its RLIMIT_SIGPENDING). A POSIX timer's
+/// signal (`timer`, its id) has an entry of its own, standard or real-time, as Linux queues a timer's
+/// preallocated sigqueue whatever else of the signal waits; a standard signal sent while one of its kind is
+/// pending, a timer's too, is dropped (legacy_queue). One `moved` from the process's pending signals is not: it
+/// was pending in a set of its own.
+long enqueue_locked(ThreadSignals &state, int signal, const LinuxSiginfo &info, std::int32_t timer = -1,
+                    bool moved = false) {
+    if (is_real_time(signal) || timer >= 0) {
         if (state.queued == ThreadSignals::queue_capacity) return -11;  // EAGAIN
-        state.queue[state.queued++] = {signal, info};
-    } else if ((state.pending.load() & bit(signal)) == 0) {
+        state.queue[state.queued++] = {signal, info, timer};
+    } else if (((moved ? state.with_info : state.pending.load()) & bit(signal)) == 0) {
         state.info[signal] = info;
+        state.with_info |= bit(signal);
     }
     state.pending.fetch_or(bit(signal));
     return 0;
 }
 
-long enqueue(ThreadSignals &state, int signal, const LinuxSiginfo &info) {
+long enqueue(ThreadSignals &state, int signal, const LinuxSiginfo &info, std::int32_t timer = -1,
+             bool moved = false) {
     const SpinLock lock(state.lock);
-    return enqueue_locked(state, signal, info);
+    return enqueue_locked(state, signal, info, timer, moved);
+}
+
+bool in_queue(const ThreadSignals &state, int signal) {
+    for (int index = 0; index < state.queued; ++index) {
+        if (state.queue[index].signal == signal) return true;
+    }
+    return false;
 }
 
 /// The next signal among `allowed` as Linux picks it: synchronous ones first, then the lowest.
@@ -554,27 +569,45 @@ int next_signal(std::uint64_t candidates) {
     return __builtin_ctzll(first) + 1;
 }
 
-bool take_locked(ThreadSignals &state, std::uint64_t allowed, int &signal, LinuxSiginfo &info) {
+/// Takes the next pending signal among `allowed`: of a standard signal the one info[] holds first, then the timers'
+/// entries in order; `timer` is the POSIX timer whose entry it was, or -1.
+bool take_locked(ThreadSignals &state, std::uint64_t allowed, int &signal, LinuxSiginfo &info, std::int32_t &timer) {
+    timer = -1;
     signal = next_signal(state.pending.load() & allowed);
     if (signal == 0) return false;
-    if (!is_real_time(signal)) {
+    if ((state.with_info & bit(signal)) != 0) {
         info = state.info[signal];
-        state.pending.fetch_and(~bit(signal));
+        state.with_info &= ~bit(signal);
+        if (!in_queue(state, signal)) state.pending.fetch_and(~bit(signal));
         return true;
     }
     int index = 0;
     while (index < state.queued && state.queue[index].signal != signal) ++index;
-    if (index == state.queued) {  // cannot happen: the bit is set only while the queue has one
+    if (index == state.queued) {  // cannot happen: the bit is set only while info[] or the queue has one
         state.pending.fetch_and(~bit(signal));
         return false;
     }
     info = state.queue[index].info;
+    timer = state.queue[index].timer;
     for (int next = index + 1; next < state.queued; ++next) state.queue[next - 1] = state.queue[next];
     --state.queued;
-    bool more = false;
-    for (int next = 0; next < state.queued; ++next) more = more || state.queue[next].signal == signal;
-    if (!more) state.pending.fetch_and(~bit(signal));
+    if (!in_queue(state, signal)) state.pending.fetch_and(~bit(signal));
     return true;
+}
+
+/// Drops every pending `signal` of `state`, with the POSIX timers whose entries went into `timers`.
+void drop_locked(ThreadSignals &state, int signal, std::vector<std::int32_t> &timers) {
+    int kept = 0;
+    for (int index = 0; index < state.queued; ++index) {
+        if (state.queue[index].signal != signal) {
+            state.queue[kept++] = state.queue[index];
+        } else if (state.queue[index].timer >= 0) {
+            timers.push_back(state.queue[index].timer);
+        }
+    }
+    state.queued = kept;
+    state.with_info &= ~bit(signal);
+    state.pending.fetch_and(~bit(signal));
 }
 
 // --- Delivery -----------------------------------------------------------------------------------------
@@ -717,10 +750,12 @@ void deliver_pending(ThreadSignals &state, GuestContext &context) {
     for (int round = 0; round < signal_count; ++round) {
         int signal;
         LinuxSiginfo info;
+        std::int32_t timer;
         {
             const SpinLock lock(state.lock);
-            if (!take_locked(state, ~state.mask.load(), signal, info)) break;
+            if (!take_locked(state, ~state.mask.load(), signal, info, timer)) break;
         }
+        timer_signal_taken(info, timer);
         // After the program's end nothing is delivered; its SIGKILL comes after the mark (ADR-0028).
         if (process::ended()) process::stop();
         const auto chosen = action(signal);
@@ -1097,25 +1132,26 @@ void set_action(int signal, const LinuxSigaction &value) {
         const SpinLock lock(actions_lock);
         actions[signal] = value;
     }
-    // POSIX: a signal set to be ignored is dropped where it is pending.
+    // POSIX: a signal set to be ignored is dropped where it is pending, a POSIX timer's entry too
+    // (flush_sigqueue_mask).
     if (!ignored(value, signal)) return;
+    std::vector<std::int32_t> timers;
     const auto drop = [&](ThreadSignals &state) {
         const SpinLock lock(state.lock);
-        if (is_real_time(signal)) {
-            int kept = 0;
-            for (int index = 0; index < state.queued; ++index) {
-                if (state.queue[index].signal != signal) state.queue[kept++] = state.queue[index];
-            }
-            state.queued = kept;
-        }
-        state.pending.fetch_and(~bit(signal));
+        drop_locked(state, signal, timers);
     };
     threads::for_each([&](threads::GuestThread &thread) { drop(thread.signals); });
     drop(process_signals);
+    for (const std::int32_t timer : timers) timer_signal_dropped(timer, true);
 }
 
 ThreadSignals::~ThreadSignals() {
     if (const int descriptor = wait_queue.load(); descriptor >= 0) ::close(descriptor);
+    // A thread that ends takes its pending signals with it (flush_sigqueue). A POSIX timer whose entry was among them
+    // goes on: a process-directed one's would wait in Linux's shared set, a thread's finds its thread gone next time.
+    for (int index = 0; index < queued; ++index) {
+        if (queue[index].timer >= 0) timer_signal_dropped(queue[index].timer, false);
+    }
 }
 
 void raise_signal_word(ThreadSignals &state) {
@@ -1149,14 +1185,20 @@ int wait_queue_of(ThreadSignals &state) {
     return made;
 }
 
-long send_to_thread(std::int32_t tid, int signal, const LinuxSiginfo &info) {
+namespace {
+
+/// send_to_thread, with the POSIX timer `timer` whose signal it is, or -1: a timer's dropped signal answers 1.
+long send_to_thread_as(std::int32_t tid, int signal, const LinuxSiginfo &info, std::int32_t timer) {
     long result = -3;  // ESRCH
     threads::find(tid, [&](threads::GuestThread &thread) {
         result = 0;
         if (signal == 0) return;
         // Linux drops a signal that would be ignored right away, unless it is blocked.
-        if (ignored(action(signal), signal) && (thread.signals.mask.load() & bit(signal)) == 0) return;
-        result = enqueue(thread.signals, signal, info);
+        if (ignored(action(signal), signal) && (thread.signals.mask.load() & bit(signal)) == 0) {
+            if (timer >= 0) result = 1;
+            return;
+        }
+        result = enqueue(thread.signals, signal, info, timer);
         if (result != 0) return;
         notify(thread.signals);
         // The calling thread takes it at the end of this syscall; another one gets the runtime
@@ -1166,6 +1208,8 @@ long send_to_thread(std::int32_t tid, int signal, const LinuxSiginfo &info) {
     });
     return result;
 }
+
+}  // namespace
 
 void stop_other_threads() {
     const threads::GuestThread *self = threads::current();
@@ -1180,44 +1224,76 @@ void stop_other_threads() {
     });
 }
 
-long send_to_process(int signal, const LinuxSiginfo &info) {
-    // The calling thread unless it blocks the signal, else the first thread that does not.
+namespace {
+
+/// send_to_process, with the POSIX timer `timer` whose signal it is, or -1: a timer's dropped signal answers 1.
+long send_to_process_as(int signal, const LinuxSiginfo &info, std::int32_t timer) {
+    // The calling thread unless it blocks the signal, else the first thread that does not. A host thread (the
+    // timers') has no mask of the guest's: the first thread that does not block it.
     threads::GuestThread *self = threads::current();
-    std::int32_t target = self != nullptr ? self->tid : ::getpid();
-    if (signal != 0 && self != nullptr && (self->signals.mask.load() & bit(signal)) != 0) {
+    const std::int32_t none = self != nullptr ? self->tid : 0;
+    std::int32_t target = none;
+    if (signal != 0 && (self == nullptr || (self->signals.mask.load() & bit(signal)) != 0)) {
         long kept = 1;
         {
             const SpinLock lock(process_signals.lock);
             threads::for_each([&](threads::GuestThread &thread) {
-                if (target == self->tid && (thread.signals.mask.load() & bit(signal)) == 0) target = thread.tid;
+                if (target == none && (thread.signals.mask.load() & bit(signal)) == 0) target = thread.tid;
             });
             // Every thread blocks it: it waits with the process, as with ART, whose signal catcher takes the
             // SIGQUIT every thread blocks in sigwait.
-            if (target == self->tid) kept = enqueue_locked(process_signals, signal, info);
+            if (target == none) kept = enqueue_locked(process_signals, signal, info, timer);
         }
         if (kept != 1) {
             if (kept == 0) threads::for_each([](threads::GuestThread &thread) { notify(thread.signals); });
             return kept;
         }
     }
-    return send_to_thread(target, signal, info);
+    return send_to_thread_as(target != 0 ? target : ::getpid(), signal, info, timer);
+}
+
+}  // namespace
+
+long send_to_thread(std::int32_t tid, int signal, const LinuxSiginfo &info) {
+    return send_to_thread_as(tid, signal, info, -1);
+}
+
+long send_to_process(int signal, const LinuxSiginfo &info) {
+    return send_to_process_as(signal, info, -1);
+}
+
+long send_timer_signal(std::int32_t tid, int signal, const LinuxSiginfo &info, std::int32_t timer) {
+    return tid != 0 ? send_to_thread_as(tid, signal, info, timer) : send_to_process_as(signal, info, timer);
 }
 
 void claim_process_signals(ThreadSignals &state) {
     if (process_signals.pending.load() == 0) return;
-    const SpinLock lock(process_signals.lock);
-    int signal;
-    LinuxSiginfo info;
-    while (take_locked(process_signals, ~state.mask.load(), signal, info)) enqueue(state, signal, info);
+    std::vector<std::int32_t> lost;
+    {
+        const SpinLock lock(process_signals.lock);
+        int signal;
+        LinuxSiginfo info;
+        std::int32_t timer;
+        while (take_locked(process_signals, ~state.mask.load(), signal, info, timer)) {
+            if (enqueue(state, signal, info, timer, true) != 0 && timer >= 0) lost.push_back(timer);
+        }
+    }
+    for (const std::int32_t timer : lost) timer_signal_dropped(timer, false);
 }
 
 bool take(ThreadSignals &state, std::uint64_t allowed, int &signal, LinuxSiginfo &info) {
+    bool taken;
+    std::int32_t timer;
     {
         const SpinLock lock(state.lock);
-        if (take_locked(state, allowed, signal, info)) return true;
+        taken = take_locked(state, allowed, signal, info, timer);
     }
-    const SpinLock lock(process_signals.lock);  // the thread's own first, as Linux's dequeue_signal
-    return take_locked(process_signals, allowed, signal, info);
+    if (!taken) {
+        const SpinLock lock(process_signals.lock);  // the thread's own first, as Linux's dequeue_signal
+        taken = take_locked(process_signals, allowed, signal, info, timer);
+    }
+    if (taken) timer_signal_taken(info, timer);
+    return taken;
 }
 
 std::uint64_t pending(const ThreadSignals &state) {

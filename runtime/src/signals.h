@@ -107,11 +107,14 @@ struct ThreadSignals {
     static constexpr std::uint32_t host_call_capacity = 16;
     HostCall host_call_stack[host_call_capacity] = {};
     LinuxSiginfo info[signal_count + 1] = {};  // what came with each pending standard signal
+    std::uint64_t with_info = 0;                 // the standard signals info[] holds one of
     struct Queued {
         int signal;
         LinuxSiginfo info;
+        std::int32_t timer = -1;  // a POSIX timer's own entry, as Linux's preallocated sigqueue: its id
     };
-    static constexpr int queue_capacity = 64;  // real-time signals queue, in order
+    // Real-time signals queue, in order, and each POSIX timer's signal has an entry of its own, standard ones too.
+    static constexpr int queue_capacity = 64;
     Queued queue[queue_capacity] = {};
     int queued = 0;
     std::atomic_flag lock = ATOMIC_FLAG_INIT;
@@ -230,6 +233,21 @@ long send_to_thread(std::int32_t tid, int signal, const LinuxSiginfo &info);
 /// that does not. When every thread blocks it, it waits with the process, as Linux's shared_pending:
 /// for take, or for the first thread that unblocks it.
 long send_to_process(int signal, const LinuxSiginfo &info);
+
+/// A POSIX timer's signal, as Linux's send_sigqueue sends it (sys_timers.cpp): an entry of its own in the queue,
+/// beside any other of the same signal; to the thread `tid`, or to the process for 0. 1 when the signal is ignored
+/// and dropped, else as send_to_thread and send_to_process answer.
+long send_timer_signal(std::int32_t tid, int signal, const LinuxSiginfo &info, std::int32_t timer);
+
+/// What a timer does as one of its signals leaves the queue, for the guest's handler or a sigwait (sys_timers.cpp):
+/// a periodic timer is set again, and si_overrun gets the periods that passed meanwhile. `timer` is the POSIX timer
+/// whose entry it was, or -1 (a SIGALRM sets ITIMER_REAL again whatever sent it).
+void timer_signal_taken(LinuxSiginfo &info, std::int32_t timer);
+
+/// A POSIX timer's entry left a queue untaken (sys_timers.cpp): `flushed` as its signal became ignored, where a
+/// periodic timer then waits for timer_settime as on Linux 6.6; else lost with the thread whose queue held it or at a
+/// move into a full queue, where Linux's entry would have stayed: the timer goes on.
+void timer_signal_dropped(std::int32_t timer, bool flushed);
 
 /// After the thread's mask changed: the process's waiting signals it no longer blocks become its own.
 void claim_process_signals(ThreadSignals &state);

@@ -1,0 +1,18 @@
+SIGUSR1 of a kill and two timers: SI_USER
+SIGUSR1 of a kill and two timers: SI_TIMER, value 1, overrun 0
+SIGUSR1 of a kill and two timers: SI_TIMER, value 2, overrun 0
+SIGUSR1 of a kill and two timers: then EAGAIN
+SIGUSR1 of a timer, then a kill: SI_TIMER, value 6, overrun 0
+SIGUSR1 of a timer, then a kill: then EAGAIN
+SIGUSR2 after SIG_IGN: then EAGAIN
+SIGUSR2 of the timer set again: SI_TIMER, value 3, overrun 0
+SIGUSR2 of the timer set again: then EAGAIN
+SIGURG blocked: SI_TIMER, value 4, overrun 0
+SIGURG blocked: then EAGAIN
+behind 64 queued signals: 64 taken, then SI_TIMER, value 5, overrun 0
+behind 64 queued signals: 0 taken, then EAGAIN
+timer_settime without a value: -1, Invalid argument
+timer_gettime of a deleted timer, no buffer: -1, Invalid argument
+ITIMER_PROF set to 0 with an interval of 1 s: interval 1 s 0 us, value 0 s 0 us
+ITIMER_REAL set to 0 with an interval of 1 s: interval 0 s 0 us, value 0 s 0 us
+done

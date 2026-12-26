@@ -30,6 +30,7 @@ constexpr long enoent = 2;
 constexpr long esrch = 3;
 constexpr long eintr = 4;
 constexpr long eio = 5;
+constexpr long e2big = 7;
 constexpr long ebadf = 9;
 constexpr long echild = 10;
 constexpr long eagain = 11;
@@ -129,6 +130,23 @@ std::int64_t nanoseconds_of(const timespec &time);
 
 /// The deadline `nanoseconds` (not negative) from now; INT64_MAX where it does not fit.
 std::int64_t deadline_after(std::int64_t nanoseconds);
+
+/// The Darwin clock that clock_gettime reads for a Linux clock id; nullopt for an id it does not offer.
+std::optional<clockid_t> darwin_clock(int linux_clock);
+
+// --- Timers (sys_timers.cpp) --------------------------------------------------------------------------
+
+/// getitimer and setitimer: ITIMER_REAL on CLOCK_MONOTONIC, ITIMER_VIRTUAL and ITIMER_PROF on the process's user and
+/// user + system CPU time; their SIGALRM, SIGVTALRM and SIGPROF go to the process, as Linux's do.
+long sys_getitimer(int which, std::uint64_t value);
+long sys_setitimer(int which, std::uint64_t value, std::uint64_t old_value);
+/// POSIX timers (kernel/time/posix-timers.c): SIGEV_SIGNAL, SIGEV_NONE and SIGEV_THREAD_ID, which bionic's
+/// SIGEV_THREAD timers use with a thread of their own.
+long sys_timer_create(int clock, std::uint64_t event, std::uint64_t id);
+long sys_timer_settime(int id, int flags, std::uint64_t value, std::uint64_t old_value);
+long sys_timer_gettime(int id, std::uint64_t value);
+long sys_timer_getoverrun(int id);
+long sys_timer_delete(int id);
 
 // --- Waiting (sys_signals.cpp, ADR-0026) --------------------------------------------------------------
 //
@@ -264,6 +282,20 @@ long sys_madvise(std::uint64_t address, std::uint64_t length, int advice);
 /// unaligned start, ENOMEM for a range that is not all mapped.
 long sys_msync(std::uint64_t address, std::uint64_t length, int flags);
 
+/// mincore (mm/mincore.c): EINVAL for a start not on a page, ENOMEM for a range not all mapped, else one byte per
+/// guest page with bit 0 set where the page is resident.
+long sys_mincore(std::uint64_t address, std::uint64_t length, std::uint64_t vector);
+/// mlock, mlock2 and munlock (mm/mlock.c) of mapped ranges, counted against RLIMIT_MEMLOCK as for a process without
+/// CAP_IPC_LOCK. iOS does not swap, so the pages stay resident without a host lock.
+long sys_mlock(std::uint64_t address, std::uint64_t length, int flags);
+long sys_munlock(std::uint64_t address, std::uint64_t length);
+/// mlockall and munlockall: Darwin has neither; mlockall(MCL_CURRENT) is refused when what is mapped exceeds
+/// RLIMIT_MEMLOCK, as Linux refuses it.
+long sys_mlockall(int flags);
+long sys_munlockall();
+/// The guest's RLIMIT_MEMLOCK soft limit in bytes (syscalls.cpp).
+std::uint64_t memlock_limit();
+
 namespace memory {
 /// The munmap that sys_munmap deferred for a guest thread's own stack, once the thread is off it (threads.cpp).
 void unmap_deferred(std::uint64_t start, std::uint64_t length);
@@ -324,6 +356,18 @@ long sys_gettid();
 // --- Files (sys_files.cpp) ---------------------------------------------------------------------------
 
 long sys_fcntl(int fd, int command, std::uint64_t argument);
+/// flock on the host descriptor, with Linux's checks and errors.
+long sys_flock(int fd, int operation);
+/// The extended attributes: "user." names on the host file's own attributes; `follow` is false for the l* calls.
+long sys_setxattr(std::uint64_t path, std::uint64_t name, std::uint64_t value, std::uint64_t size, int flags,
+                  bool follow);
+long sys_fsetxattr(int fd, std::uint64_t name, std::uint64_t value, std::uint64_t size, int flags);
+long sys_getxattr(std::uint64_t path, std::uint64_t name, std::uint64_t value, std::uint64_t size, bool follow);
+long sys_fgetxattr(int fd, std::uint64_t name, std::uint64_t value, std::uint64_t size);
+long sys_listxattr(std::uint64_t path, std::uint64_t list, std::uint64_t size, bool follow);
+long sys_flistxattr(int fd, std::uint64_t list, std::uint64_t size);
+long sys_removexattr(std::uint64_t path, std::uint64_t name, bool follow);
+long sys_fremovexattr(int fd, std::uint64_t name);
 long sys_fstat(int fd, std::uint64_t buffer);
 long sys_openat(int directory, std::uint64_t path, int flags, int mode);
 long sys_close(int fd);

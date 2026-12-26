@@ -23,6 +23,7 @@
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <sys/xattr.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -2484,6 +2485,249 @@ long sys_fchown(int fd, std::uint32_t owner, std::uint32_t group) {
     const long result = chown_answer(owner_of(*description), owner, group);
     if (result == 0 && chown_sets(owner, group)) inotify::notify_open_file(inotify::in_attrib, *description);
     return result;
+}
+
+/// flock (fs/locks.c) on Darwin's flock, which has Linux's semantics and numbers: the operation is checked before the
+/// descriptor; LOCK_MAND, which Linux no longer supports, succeeds without a lock. A blocking lock tries again after a
+/// pause that a signal ends (EINTR), as record_lock does. A descriptor without a host file (an eventfd, an epoll, a
+/// memfd) takes the lock without a host one: Linux locks those too, and no other process can open them.
+long sys_flock(int fd, int operation) {
+    constexpr int lock_sh = 1, lock_ex = 2, lock_nb = 4, lock_un = 8, lock_mand = 32;
+    if ((operation & lock_mand) != 0) return 0;
+    const int type = operation & ~lock_nb;
+    if (type != lock_sh && type != lock_ex && type != lock_un) return -linux_errno::einval;
+    const auto description = descriptors::get(fd);
+    if (!description) return -linux_errno::ebadf;
+    if (description->kind() != Description::Kind::file || memfd::as_file(*description) != nullptr) return 0;
+    const int file = description->host();
+    const auto taken = [&] { return ::flock(file, type | lock_nb) == 0; };
+    if (taken()) return 0;
+    if (errno != EWOULDBLOCK || (operation & lock_nb) != 0) return -to_linux_errno(errno);
+    auto &state = signals::current();
+    std::int64_t pause = 1'000'000;  // 1 ms, then twice as long each time, up to 64 ms
+    while (true) {
+        if (wait_until(state, [] { return false; }, monotonic_now() + pause) == WaitEnd::signal) {
+            return -linux_errno::eintr;
+        }
+        if (taken()) return 0;
+        if (errno != EWOULDBLOCK) return -to_linux_errno(errno);
+        pause = std::min<std::int64_t>(2 * pause, 64'000'000);
+    }
+}
+
+// --- Extended attributes (fs/xattr.c) -------------------------------------------------------------------------------
+// A "user." attribute is the host file's own attribute of the same name; Darwin's own attributes (com.apple.*) have no
+// such name, so a list leaves them out. Android's SELinux labels and ACLs (security.*, system.*) have nothing on the
+// host to come from: those namespaces answer EOPNOTSUPP, as a file system without them does.
+
+namespace {
+
+constexpr int linux_xattr_create = 1, linux_xattr_replace = 2;
+constexpr std::size_t xattr_name_max = 255, xattr_size_max = 65536, xattr_list_max = 65536;
+
+enum class XattrSpace { user, trusted, labels, unknown };
+
+XattrSpace space_of(std::string_view name) {
+    if (name.starts_with("user.")) return XattrSpace::user;
+    if (name.starts_with("trusted.")) return XattrSpace::trusted;
+    if (name.starts_with("security.") || name.starts_with("system.")) return XattrSpace::labels;
+    return XattrSpace::unknown;
+}
+
+/// The name argument as setxattr_copy and getxattr copy it: ERANGE for an empty one or one longer than 255 bytes.
+long read_xattr_name(std::uint64_t address, std::string &name) {
+    if (address == 0) return -linux_errno::efault;
+    const auto *text = as_pointer<const char>(address);
+    const std::size_t length = ::strnlen(text, xattr_name_max + 1);
+    if (length == 0 || length > xattr_name_max) return -linux_errno::erange;
+    name.assign(text, length);
+    return 0;
+}
+
+using XattrObject = std::pair<Owner, struct stat>;
+
+/// xattr_permission: "trusted." needs CAP_SYS_ADMIN, which the app lacks; "user." only on a file or a folder, and a
+/// change on a sticky folder only by its owner; then the file's mode for the app (inode_permission). The VFS leaves
+/// security.* and system.* to their handlers.
+long xattr_permission(const XattrObject &object, XattrSpace space, bool write) {
+    const mode_t mode = object.second.st_mode;
+    if (space == XattrSpace::labels) return 0;
+    if (space == XattrSpace::trusted) return write ? -linux_errno::eperm : -linux_errno::enodata;
+    if (space == XattrSpace::user) {
+        if (!S_ISREG(mode) && !S_ISDIR(mode)) return write ? -linux_errno::eperm : -linux_errno::enodata;
+        if (S_ISDIR(mode) && (mode & S_ISVTX) != 0 && write && object.first.uid != app_uid) return -linux_errno::eperm;
+    }
+    return (granted(mode, object.first) & (write ? 02 : 04)) != 0 ? 0 : -linux_errno::eacces;
+}
+
+/// A host xattr call's result: Darwin's ENOATTR is Linux's ENODATA, and a name Darwin finds too long (above 127
+/// bytes, Linux's limit is 255) answers ERANGE, Linux's answer for a name too long.
+long xattr_result(long result) {
+    if (result >= 0) return result;
+    if (errno == ENOATTR) return -linux_errno::enodata;
+    if (errno == ENAMETOOLONG) return -linux_errno::erange;
+    return -to_linux_errno(errno);
+}
+
+long get_xattr(int descriptor, const XattrObject &object, std::uint64_t name_address, std::uint64_t value,
+               std::uint64_t size) {
+    std::string name;
+    if (const long error = read_xattr_name(name_address, name)) return error;
+    const auto space = space_of(name);
+    if (const long refused = xattr_permission(object, space, false)) return refused;
+    if (space != XattrSpace::user) return -linux_errno::eopnotsupp;
+    size = std::min<std::uint64_t>(size, xattr_size_max);  // getxattr caps it, then answers E2BIG
+    const long result =
+        xattr_result(::fgetxattr(descriptor, name.c_str(), size == 0 ? nullptr : as_pointer<void>(value), size, 0, 0));
+    return result == -linux_errno::erange && size == xattr_size_max ? -linux_errno::e2big : result;
+}
+
+long set_xattr(int descriptor, const XattrObject &object, std::uint64_t name_address, std::uint64_t value,
+               std::uint64_t size, int flags) {
+    if ((flags & ~(linux_xattr_create | linux_xattr_replace)) != 0) return -linux_errno::einval;
+    std::string name;
+    if (const long error = read_xattr_name(name_address, name)) return error;
+    if (size > xattr_size_max) return -linux_errno::e2big;
+    if (size != 0 && value == 0) return -linux_errno::efault;
+    const auto space = space_of(name);
+    if (const long refused = xattr_permission(object, space, true)) return refused;
+    if (space != XattrSpace::user) return -linux_errno::eopnotsupp;
+    const bool create = (flags & linux_xattr_create) != 0, replace = (flags & linux_xattr_replace) != 0;
+    if (create && replace) {  // Darwin refuses the pair; Linux's file systems answer by whether the name is there
+        return ::fgetxattr(descriptor, name.c_str(), nullptr, 0, 0, 0) >= 0 ? -linux_errno::eexist
+                                                                            : -linux_errno::enodata;
+    }
+    const int host_flags = (create ? XATTR_CREATE : 0) | (replace ? XATTR_REPLACE : 0);
+    const void *bytes = size == 0 ? "" : as_pointer<const void>(value);
+    return xattr_result(::fsetxattr(descriptor, name.c_str(), bytes, size, 0, host_flags));
+}
+
+long remove_xattr(int descriptor, const XattrObject &object, std::uint64_t name_address) {
+    std::string name;
+    if (const long error = read_xattr_name(name_address, name)) return error;
+    const auto space = space_of(name);
+    if (const long refused = xattr_permission(object, space, true)) return refused;
+    if (space != XattrSpace::user) return -linux_errno::eopnotsupp;
+    return xattr_result(::fremovexattr(descriptor, name.c_str(), 0));
+}
+
+/// The "user." names of the host file's attributes, each ending in a NUL, as Linux lists them; -1 lists none (a link
+/// of the runtime's own). listxattr checks no permission.
+long list_xattr(int descriptor, std::uint64_t list, std::uint64_t size) {
+    size = std::min<std::uint64_t>(size, xattr_list_max);
+    std::string names;
+    while (descriptor >= 0) {
+        const ssize_t needed = ::flistxattr(descriptor, nullptr, 0, 0);
+        if (needed < 0) return xattr_result(needed);
+        std::string all(static_cast<std::size_t>(needed), '\0');
+        const ssize_t got = needed == 0 ? 0 : ::flistxattr(descriptor, all.data(), all.size(), 0);
+        if (got < 0 && errno == ERANGE) continue;  // an attribute came meanwhile
+        if (got < 0) return xattr_result(got);
+        all.resize(static_cast<std::size_t>(got));
+        for (std::size_t at = 0; at < all.size();) {
+            const std::size_t end = std::min(all.find('\0', at), all.size());
+            const std::string_view each(all.data() + at, end - at);
+            if (space_of(each) == XattrSpace::user) names.append(each).push_back('\0');
+            at = end + 1;
+        }
+        break;
+    }
+    if (size == 0) return static_cast<long>(names.size());
+    if (names.size() > size) return size == xattr_list_max ? -linux_errno::e2big : -linux_errno::erange;
+    if (list == 0) return -linux_errno::efault;
+    std::memcpy(as_pointer<void>(list), names.data(), names.size());
+    return static_cast<long>(names.size());
+}
+
+/// Runs `call` on what a path xattr call acts on: the file, or with `follow` false a final link itself, opened below
+/// its mount without being read (O_EVTONLY, which Darwin's f*xattr calls take), with its owner and status; a link of
+/// the runtime's own (vfs::link_target) has no host file. A change (`write`) answers EROFS on the system's partitions
+/// first (mnt_want_write) and tells inotify (fsnotify_xattr).
+template <typename Call>
+long xattr_at(std::uint64_t path, bool follow, bool write, Call call) {
+    const auto host = resolve(linux_at_fdcwd, path, follow);
+    if (host.error != 0) return host.error;
+    if (host.link) {
+        if (write && read_only(host.guest)) return -linux_errno::erofs;
+        XattrObject object{owner_at(host), {}};
+        object.second.st_mode = S_IFLNK | 0777;
+        return call(-1, object);
+    }
+    const int flags = O_EVTONLY | O_NONBLOCK | O_CLOEXEC | beneath(host, O_RESOLVE_BENEATH) | (follow ? 0 : O_SYMLINK);
+    const int descriptor = ::openat(host.directory, host.path.c_str(), flags);
+    if (descriptor < 0) return -to_linux_errno(errno);
+    const long result = write && read_only(host.guest) ? -linux_errno::erofs : call(descriptor, owned(descriptor));
+    ::close(descriptor);
+    if (result >= 0 && write) notify_at(inotify::in_attrib, host, follow);
+    return result;
+}
+
+/// xattr_at for the f* calls: a descriptor without a host file is an anonymous inode, of no file type, on Linux; a
+/// memfd's change is refused by SELinux, as its setattr is (sys_fchmod), and it has no "user." attribute.
+template <typename Call>
+long xattr_of(int fd, bool write, Call call) {
+    const auto description = descriptors::get(fd);
+    if (!description) return -linux_errno::ebadf;
+    const bool memfd = memfd::as_file(*description) != nullptr;
+    if (memfd && write) return -linux_errno::eacces;
+    if (memfd || description->kind() != Description::Kind::file) {
+        XattrObject object{owner_of(*description), {}};
+        object.second.st_mode = S_IRUSR | S_IWUSR;
+        return call(-1, object);
+    }
+    if (write && read_only(*description)) return -linux_errno::erofs;
+    XattrObject object{owner_of(*description), {}};
+    if (::fstat(description->host(), &object.second) != 0) return -to_linux_errno(errno);
+    const long result = call(description->host(), object);
+    if (result >= 0 && write) inotify::notify_open_file(inotify::in_attrib, *description);
+    return result;
+}
+
+}  // namespace
+
+long sys_setxattr(std::uint64_t path, std::uint64_t name, std::uint64_t value, std::uint64_t size, int flags,
+                  bool follow) {
+    return xattr_at(path, follow, true, [&](int descriptor, const XattrObject &object) {
+        return set_xattr(descriptor, object, name, value, size, flags);
+    });
+}
+
+long sys_fsetxattr(int fd, std::uint64_t name, std::uint64_t value, std::uint64_t size, int flags) {
+    return xattr_of(fd, true, [&](int descriptor, const XattrObject &object) {
+        return set_xattr(descriptor, object, name, value, size, flags);
+    });
+}
+
+long sys_getxattr(std::uint64_t path, std::uint64_t name, std::uint64_t value, std::uint64_t size, bool follow) {
+    return xattr_at(path, follow, false, [&](int descriptor, const XattrObject &object) {
+        return get_xattr(descriptor, object, name, value, size);
+    });
+}
+
+long sys_fgetxattr(int fd, std::uint64_t name, std::uint64_t value, std::uint64_t size) {
+    return xattr_of(fd, false, [&](int descriptor, const XattrObject &object) {
+        return get_xattr(descriptor, object, name, value, size);
+    });
+}
+
+long sys_listxattr(std::uint64_t path, std::uint64_t list, std::uint64_t size, bool follow) {
+    return xattr_at(path, follow, false,
+                    [&](int descriptor, const XattrObject &) { return list_xattr(descriptor, list, size); });
+}
+
+long sys_flistxattr(int fd, std::uint64_t list, std::uint64_t size) {
+    return xattr_of(fd, false, [&](int descriptor, const XattrObject &) { return list_xattr(descriptor, list, size); });
+}
+
+long sys_removexattr(std::uint64_t path, std::uint64_t name, bool follow) {
+    return xattr_at(path, follow, true, [&](int descriptor, const XattrObject &object) {
+        return remove_xattr(descriptor, object, name);
+    });
+}
+
+long sys_fremovexattr(int fd, std::uint64_t name) {
+    return xattr_of(fd, true,
+                    [&](int descriptor, const XattrObject &object) { return remove_xattr(descriptor, object, name); });
 }
 
 long sys_ftruncate(int fd, std::int64_t length) {

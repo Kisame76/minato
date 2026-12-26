@@ -79,6 +79,10 @@ for relpath, name, leaked_re, owned_re in LEAKED:
 #      program.cpp            the guest's main thread, parked by stop() the same way.
 #      gaps.cpp               the gap scan uses only the paths it captured by value, its own locals, libcompression
 #                             and write(2); vfs::host_path runs before, on the creating thread -> no static-with-dtor.
+#      sys_timers.cpp         the interval and POSIX timers' thread takes only the timers' spin lock (an atomic_flag)
+#                             and reads the leaked `posix_timers` and the trivial `interval_timers`; its signal
+#                             sends stop at exit() (at_exit, registered when the thread starts, so it runs before
+#                             the statics made earlier are destroyed) -> no static-with-dtor.
 DETACH_RE = re.compile(r"\.detach\s*\(\s*\)|PTHREAD_CREATE_DETACHED")
 EXPECTED = {
     "runtime/src/stall_watchdog.cpp": 1,
@@ -89,6 +93,7 @@ EXPECTED = {
     "runtime/src/sys_threads.cpp": 1,
     "runtime/src/program.cpp": 1,
     "runtime/src/gaps.cpp": 1,
+    "runtime/src/sys_timers.cpp": 1,
 }
 found = {}
 for base in ("runtime/src", "graphics/host"):

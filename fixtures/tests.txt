@@ -216,6 +216,12 @@ el0-check system measures
 camera-media-test system runtime-only
 # libmediandk.so's AMEDIAFORMAT_KEY_* and AMEDIACODEC_KEY_* strings, Android 15's values (ADR-0060 e2b).
 media-keys-test system
+# The libc calls whose syscalls answered ENOSYS where Android 15 answers (resource use, flock, mincore and mlock,
+# interval and POSIX timers, wait4 and waitid without children, setresuid, extended attributes).
+syscall-answers-test system
+# A POSIX timer's signal as an entry of its own in the signal queue, beside a kill() and another timer's; queued
+# again after a flush by SIG_IGN; waiting while blocked though ignored by default.
+timer-queue-test system
 # ALooper and AConfiguration of libandroid.so (ADR-0028, decision 9).
 looper-test system
 configuration-test system

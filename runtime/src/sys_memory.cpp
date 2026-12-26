@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -46,8 +47,68 @@ struct SharedMapping {
 };
 std::vector<SharedMapping> shared_mappings;
 
-/// The shared mappings' parts in [begin, end) go, as proc::unmap's names do.
+/// The ranges mlock locked, which Linux counts in mm->locked_vm against RLIMIT_MEMLOCK: begin to end, apart from one
+/// another; under memory_lock. No host lock goes with them (sys_mlock).
+std::map<std::uint64_t, std::uint64_t> locked_ranges;
+
+/// The locked bytes in [begin, end).
+std::uint64_t locked_within(std::uint64_t begin, std::uint64_t end) {
+    std::uint64_t bytes = 0;
+    for (auto at = locked_ranges.upper_bound(begin); at != locked_ranges.begin();) {  // one may start before begin
+        --at;
+        if (at->second > begin) bytes += std::min(at->second, end) - begin;
+        break;
+    }
+    for (auto at = locked_ranges.upper_bound(begin); at != locked_ranges.end() && at->first < end; ++at) {
+        bytes += std::min(at->second, end) - at->first;
+    }
+    return bytes;
+}
+
+std::uint64_t locked_total() {
+    std::uint64_t bytes = 0;
+    for (const auto &[begin, end] : locked_ranges) bytes += end - begin;
+    return bytes;
+}
+
+/// [begin, end) is no longer locked: munlock, and every unmap or replacement of the pages (forget_shared).
+void forget_locked(std::uint64_t begin, std::uint64_t end) {
+    if (begin >= end || locked_ranges.empty()) return;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> kept;
+    auto at = locked_ranges.upper_bound(begin);
+    if (at != locked_ranges.begin()) --at;
+    while (at != locked_ranges.end() && at->first < end) {
+        if (at->second <= begin) {
+            ++at;
+            continue;
+        }
+        if (at->first < begin) kept.emplace_back(at->first, begin);
+        if (at->second > end) kept.emplace_back(end, at->second);
+        at = locked_ranges.erase(at);
+    }
+    for (const auto &[from, to] : kept) locked_ranges[from] = to;
+}
+
+/// [begin, end) is locked, joined with the locked ranges it touches.
+void add_locked(std::uint64_t begin, std::uint64_t end) {
+    forget_locked(begin, end);
+    auto after = locked_ranges.find(end);
+    if (after != locked_ranges.end()) {
+        end = after->second;
+        locked_ranges.erase(after);
+    }
+    auto before = locked_ranges.lower_bound(begin);
+    if (before != locked_ranges.begin() && std::prev(before)->second == begin) {
+        begin = std::prev(before)->first;
+        locked_ranges.erase(std::prev(before));
+    }
+    locked_ranges[begin] = end;
+}
+
+/// The shared mappings' parts in [begin, end) go, as proc::unmap's names do, and so do the pages' locks (Linux's
+/// munmap and MAP_FIXED unlock what they take away; a mremap moves the lock, which here goes: never a false ENOMEM).
 void forget_shared(std::uint64_t begin, std::uint64_t end) {
+    forget_locked(begin, end);
     std::vector<SharedMapping> kept;
     for (auto &mapping : shared_mappings) {
         if (mapping.inode.expired()) continue;
@@ -1216,6 +1277,82 @@ long sys_msync(std::uint64_t address, std::uint64_t length, int flags) {
     // Linux answers ENOMEM for a range with a hole, also before it syncs the part that is mapped.
     if (!inspect(host.address, host.address + host.length).mapped) return -linux_errno::enomem;
     return result_or_error(::msync(as_pointer<void>(host.address), host.length, host_flags));
+}
+
+// --- Residency and locks (mm/mincore.c, mm/mlock.c) ------------------------------------------------------------
+
+/// mincore on Darwin's, whose byte has MINCORE_INCORE in bit 0 as Linux's has, but which answers 0 for a range not
+/// mapped or a start not on a page: those checks are made here first, as msync makes them.
+long sys_mincore(std::uint64_t address, std::uint64_t length, std::uint64_t vector) {
+    const std::uint64_t page = vm_page_size;
+    const std::lock_guard lock(memory_lock);
+    const HostRange host = to_host_range(address, length);
+    if (host.address == address && (address & (page - 1)) != 0) return -linux_errno::einval;
+    if (length > ~std::uint64_t{0} - address) return -linux_errno::enomem;  // access_ok
+    if (length == 0) return 0;
+    if (!inspect(host.address, host.address + host.length).mapped) return -linux_errno::enomem;
+    const std::uint64_t pages = (length + page - 1) / page;
+    std::vector<char> host_vector((host.length + page - 1) / page + 1, 0);
+    if (::mincore(as_pointer<void>(host.address), host.length, host_vector.data()) != 0) {
+        return -to_linux_errno(errno);
+    }
+    std::vector<unsigned char> resident(pages);
+    for (std::uint64_t index = 0; index < pages; ++index) resident[index] = host_vector[index] & 1;
+    if (!memory::copy_checked(vector, reinterpret_cast<std::uint64_t>(resident.data()), pages)) {
+        return -linux_errno::efault;
+    }
+    return 0;
+}
+
+/// mlock and mlock2 (do_mlock): MLOCK_ONFAULT the only flag; EPERM while RLIMIT_MEMLOCK is 0; the range rounded out
+/// to whole pages, and ENOMEM when it is not all mapped or when what would be locked then exceeds RLIMIT_MEMLOCK (an
+/// app has no CAP_IPC_LOCK). iOS has no swap, so a page stays resident without a host lock, which would wire memory
+/// against the system's limits.
+long sys_mlock(std::uint64_t address, std::uint64_t length, int flags) {
+    constexpr int mlock_onfault = 1;
+    if ((flags & ~mlock_onfault) != 0) return -linux_errno::einval;
+    const std::uint64_t limit = memlock_limit();
+    if (limit == 0) return -linux_errno::eperm;  // can_do_mlock
+    const std::uint64_t page = vm_page_size;
+    const std::uint64_t begin = address & ~(page - 1);
+    if (length > ~std::uint64_t{0} - address - page) return -linux_errno::enomem;
+    const std::uint64_t end = (address + length + page - 1) & ~(page - 1);
+    if (end == begin) return 0;
+    const std::lock_guard lock(memory_lock);
+    if (locked_total() + (end - begin) - locked_within(begin, end) > limit) return -linux_errno::enomem;
+    if (!inspect(begin, end).mapped) return -linux_errno::enomem;
+    add_locked(begin, end);
+    return 0;
+}
+
+long sys_munlock(std::uint64_t address, std::uint64_t length) {
+    const std::uint64_t page = vm_page_size;
+    const std::uint64_t begin = address & ~(page - 1);
+    if (length > ~std::uint64_t{0} - address - page) return -linux_errno::enomem;
+    const std::uint64_t end = (address + length + page - 1) & ~(page - 1);
+    if (end == begin) return 0;
+    const std::lock_guard lock(memory_lock);
+    if (!inspect(begin, end).mapped) return -linux_errno::enomem;
+    forget_locked(begin, end);
+    return 0;
+}
+
+/// mlockall: MCL_CURRENT locks everything mapped, which for an app always exceeds RLIMIT_MEMLOCK (64 KiB at most: an
+/// app cannot raise it), so Linux refuses it with ENOMEM; MCL_FUTURE alone succeeds. Later mappings are not counted
+/// as locked here, where Linux would lock and count them.
+long sys_mlockall(int flags) {
+    constexpr int mcl_current = 1, mcl_future = 2, mcl_onfault = 4;
+    if (flags == 0 || (flags & ~(mcl_current | mcl_future | mcl_onfault)) != 0 || flags == mcl_onfault) {
+        return -linux_errno::einval;
+    }
+    if (memlock_limit() == 0) return -linux_errno::eperm;
+    return (flags & mcl_current) != 0 ? -linux_errno::enomem : 0;
+}
+
+long sys_munlockall() {
+    const std::lock_guard lock(memory_lock);
+    locked_ranges.clear();
+    return 0;
 }
 
 long sys_madvise(std::uint64_t address, std::uint64_t length, int advice) {
