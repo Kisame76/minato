@@ -335,6 +335,8 @@ signatures. A crash names its cause when the app returns to the library.
   it opens, and in Get Info until the app's next start.
 - No views drawn by another process: `SurfaceControlViewHost` and its `SurfacePackage` are missing, so an app's code
   that makes one fails with `NoClassDefFoundError`.
+  `SurfaceSyncGroup` puts changes to the app's own windows into one frame; a view of another process cannot join a
+  group, and a transaction added to one is not applied.
 - Nothing runs once iOS suspends the app: services, jobs and alarms run only while iOS keeps the app running.
 - No system roles: no launchers, input methods, accessibility services, VPN, SMS or dialer apps, overlays or home
   screen widgets. A VPN app starts and gets Android's answers for a user who declined the VPN: the consent ends as
