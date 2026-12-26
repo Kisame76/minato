@@ -2,14 +2,18 @@
    apkrt_stall_set_return_work_source, apkrt.h), from ANGLE's own memory counters (patch 0015,
    ANGLEMetalMemoryCounters): the bytes of the textures and buffers ANGLE holds in Metal, relaxed atomic loads.
    - Work toward a first frame: the most of those bytes seen, so a loop that uploads into the same textures again
-     stays flat, plus the runtime's asset work (apkrt_stall_asset_work).
+     stays flat once its staging buffers are seen (see Limits), plus the runtime's asset work
+     (apkrt_stall_asset_work).
    - Work after a return: the sum of their rises from one pull to the next, so a reload that deletes its textures and
      makes them again grows it, plus the runtime's cumulative asset reads (apkrt_stall_asset_read_cumulative).
    The texture and buffer part counts for a window that had an EGL window surface (angle.m names each one); any other
    surface (a Vulkan one, a Java app's window) gets the asset part alone, as from the runtime's own sources.
    Limits: the counters are process-wide, so two GL windows get the same part; a rise that falls back between two
-   pulls (the watchdog's tick, 1 s) is not seen; an upload into a texture that has its storage already moves no bytes
-   ANGLE holds; ANGLEMetalMemoryCounters also reads the device's currentAllocatedSize, a property read.
+   pulls (the watchdog's tick, 500 ms) is not seen; ANGLE stages every texture upload (alwaysPreferStagedTextureUploads)
+   in a shared buffer of the upload's size, held while the upload is in flight, so a loop that uploads into the same
+   textures again can raise the work until a pull has seen its most staging buffers in flight at once, which moves the
+   watchdog's 10 s deadline by a few seconds (its 60 s cap stays); ANGLEMetalMemoryCounters also reads the device's
+   currentAllocatedSize, a property read.
    Registered once, at the first EGL window surface, when ANGLE has the counters; without them (an ANGLE before patch
    0015) the runtime's sources stay. Both sources are lock-free and call nothing that locks: the watchdog pulls them
    under its own lock, one at a time. */

@@ -3,7 +3,9 @@
 // source answers the runtime's asset part alone. Once a window had one: its work toward a first frame grows with a
 // 4 MiB texture and stays at its most after the texture's delete and after a remake of the same size, so a loop that
 // uploads the same scene again stays flat; its work after a return grows with the texture, does not fall with the
-// delete, and grows by the 4 MiB again at the remake, so a reload after a return counts as work.
+// delete, and grows by the 4 MiB again at the remake, so a reload after a return counts as work. Each pull comes once
+// ANGLE holds the texture alone: its upload's staging buffer (ANGLE stages every upload) lives on for a moment
+// after glFinish, and a pull that sees it measures that buffer, not the texture.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <EGL/eglext_angle.h>
@@ -70,13 +72,20 @@ uint64_t held() {
     return bytes;
 }
 
-GLuint make_texture(const std::vector<unsigned char> &data) {
+// Makes the texture and waits (at most 2 s) until Metal freed its upload's staging buffer, a shared buffer of the
+// upload's size that outlives glFinish by about 0.2 ms: ANGLE holds no more than `before` and the texture again.
+GLuint make_texture(const std::vector<unsigned char> &data, uint64_t before) {
     GLuint texture = 0;
     GL(GenTextures)(1, &texture);
     GL(BindTexture)(GL_TEXTURE_2D, texture);
     GL(TexStorage2D)(GL_TEXTURE_2D, 1, GL_RGBA8, side, side);
     GL(TexSubImage2D)(GL_TEXTURE_2D, 0, 0, 0, side, side, GL_RGBA, GL_UNSIGNED_BYTE, data.data());
     GL(Finish)();
+    bool alone = false;
+    for (int round = 0; round < 2000 && !(alone = held() <= before + texture_bytes); ++round) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(alone, "Metal freed the upload's staging buffer within 2 s");
     return texture;
 }
 
@@ -149,7 +158,7 @@ int main(int argc, char **argv) {
         const uint64_t work0 = minato_graphics_stall_work(window), back0 = minato_graphics_stall_return_work(window);
 
         std::vector<unsigned char> data(texture_bytes, 0x5a);
-        GLuint texture = make_texture(data);
+        GLuint texture = make_texture(data, base);
         const uint64_t work1 = minato_graphics_stall_work(window), back1 = minato_graphics_stall_return_work(window);
         check(work1 >= work0 + texture_bytes, "the work grows with the texture's 4 MiB");
         check(back1 >= back0 + texture_bytes, "the return work grows with the texture's 4 MiB");
@@ -159,7 +168,7 @@ int main(int argc, char **argv) {
         check(work2 >= work1 && work2 < work1 + texture_bytes / 4, "the work stays at its most after the delete");
         check(back2 >= back1 && back2 < back1 + texture_bytes / 4, "the return work does not fall with the delete");
 
-        texture = make_texture(data);
+        texture = make_texture(data, base);
         const uint64_t work3 = minato_graphics_stall_work(window), back3 = minato_graphics_stall_return_work(window);
         check(work3 >= work2 && work3 < work1 + texture_bytes / 4,
               "a remake of the same size leaves the work flat (a loop that uploads the same scene again)");
