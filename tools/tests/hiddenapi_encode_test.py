@@ -38,10 +38,12 @@ def shorty_char(descriptor):
 
 def make_dex(classes):
     """A standard dex file (version 039) of `classes`: dicts with desc, static_fields and instance_fields (name,
-    type), direct and virtual (name, return type, parameter types)."""
+    type), direct and virtual (name, return type, parameter types), and optionally super (java.lang.Object),
+    interfaces and access (public; 0x601 for an interface); super None for java.lang.Object itself."""
     strings = {"Ljava/lang/Object;"}
     for cls in classes:
         strings.add(cls["desc"])
+        strings.update([cls.get("super") or "Ljava/lang/Object;"] + cls.get("interfaces", []))
         for name, kind in cls.get("static_fields", []) + cls.get("instance_fields", []):
             strings.update((name, kind))
         for name, ret, params in cls.get("direct", []) + cls.get("virtual", []):
@@ -54,6 +56,7 @@ def make_dex(classes):
     used = {"Ljava/lang/Object;"}
     for cls in classes:
         used.add(cls["desc"])
+        used.update([cls.get("super") or "Ljava/lang/Object;"] + cls.get("interfaces", []))
         for _, kind in cls.get("static_fields", []) + cls.get("instance_fields", []):
             used.add(kind)
         for _, ret, params in cls.get("direct", []) + cls.get("virtual", []):
@@ -91,7 +94,8 @@ def make_dex(classes):
         string_offsets.append(data_off + len(data))
         data += uleb(len(text)) + text.encode() + b"\0"
     type_list_offsets = {}
-    for params in sorted({p[1] for p in protos if p[1]}):
+    for params in sorted({p[1] for p in protos if p[1]} | {tuple(c["interfaces"]) for c in classes
+                                                           if c.get("interfaces")}):
         data += bytes(-(data_off + len(data)) % 4)
         type_list_offsets[params] = data_off + len(data)
         data += struct.pack("<I", len(params)) + b"".join(struct.pack("<H", type_index[x]) for x in params)
@@ -144,8 +148,10 @@ def make_dex(classes):
     for desc, name, proto in methods:
         body += struct.pack("<HHI", type_index[desc], proto_index[proto], string_index[name])
     for cls, class_data in zip(classes, class_data_offsets):
-        body += struct.pack("<8I", type_index[cls["desc"]], 1, type_index["Ljava/lang/Object;"], 0, NO_INDEX, 0,
-                            class_data, 0)
+        body += struct.pack("<8I", type_index[cls["desc"]], cls.get("access", 1),
+                            NO_INDEX if "super" in cls and cls["super"] is None
+                            else type_index[cls.get("super", "Ljava/lang/Object;")],
+                            type_list_offsets.get(tuple(cls.get("interfaces", [])), 0), NO_INDEX, 0, class_data, 0)
     out = bytearray(0x70) + body + data
     struct.pack_into("<8s", out, 0, b"dex\n039\0")
     struct.pack_into("<IIII", out, 0x20, len(out), 0x70, 0x12345678, 0)
@@ -260,7 +266,7 @@ class Encode(unittest.TestCase):
         # test-api 32).
         expected = struct.pack("<IIII", 4 * 4 + 4, 16, 0, 0) + bytes([0, 1, 2, 0x24])
         self.assertEqual(out[offset:offset + len(expected)], expected)
-        self.assertEqual(stats, {"members": 5, "missing": 0})
+        self.assertEqual(stats, {"members": 5, "missing": 0, "inherited": 0})
         # The classes' own bytes are untouched up to the old map list, which became padding.
         old_map = u32(dex, 0x34)
         self.assertEqual(out[0x70:old_map], dex[0x70:old_map])
@@ -277,7 +283,7 @@ class Encode(unittest.TestCase):
         tool = load()
         dex = make_dex([FOO])
         out, stats = tool.encode_dex(dex, {"LFoo;->a:I": 0}, 2)
-        self.assertEqual(stats, {"members": 4, "missing": 3})
+        self.assertEqual(stats, {"members": 4, "missing": 3, "inherited": 0})
         offset = [item for item in map_items(out) if item[0] == 0xF000][0][3]
         self.assertEqual(out[offset + 8:offset + 12], bytes([0, 2, 2, 2]))
         out, stats = tool.encode_dex(dex, {"LFoo;->a:I": 0}, 0)
@@ -295,6 +301,99 @@ class Encode(unittest.TestCase):
         seal(dex)
         with self.assertRaises(ValueError):
             load().encode_dex(bytes(dex), self.table(), 2)
+
+
+def flags_in(tool, dex):
+    """{member: flag} of an encoded dex file, read back from its hiddenapi class data section."""
+    reader = tool.Dex(dex)
+    sections = [item[3] for item in map_items(dex) if item[0] == 0xF000]
+    found = {}
+    for index in range(reader.class_count):
+        keys = reader.members(index) or []
+        start = u32(dex, sections[0] + 4 * (index + 1)) if sections else 0
+        pos = sections[0] + start if start else None
+        for key in keys:
+            value = 0
+            if pos is not None:
+                value, pos = tool.read_uleb(dex, pos)
+            found[key] = value
+    return found
+
+
+# Android's API kinds spread down to overrides (hiddenapi.cc, ForEachResolvableMember): Base's members as the CSV has
+# them, then classes the CSV does not name.
+OBJECT_CSV = "Ljava/lang/Object;->toString()Ljava/lang/String;,core-platform-api,public-api,sdk,system-api,test-api\n"
+INHERIT_CSV = OBJECT_CSV + """LBase;-><init>()V,public-api,sdk,system-api,test-api
+LBase;->run()V,public-api,sdk,system-api,test-api
+LBase;->old()V,lo-prio,max-target-o
+LBase;->core()V,core-platform-api,max-target-q
+LBase;->hidden()V,blocked
+LBase;->tool()V,public-api,sdk
+LBase;->x:I,public-api,sdk
+LBase;->gone()V,public-api,sdk
+LApi;->act()V,public-api,sdk,system-api,test-api
+"""
+OBJECT = {"desc": "Ljava/lang/Object;", "super": None, "virtual": [("toString", "Ljava/lang/String;", [])]}
+BASE = {"desc": "LBase;", "instance_fields": [("x", "I")], "direct": [("<init>", "V", []), ("tool", "V", [])],
+        "virtual": [("run", "V", []), ("old", "V", []), ("core", "V", []), ("hidden", "V", [])]}
+SUB = {"desc": "LSub;", "super": "LBase;", "instance_fields": [("x", "I")],
+       "direct": [("<init>", "V", []), ("tool", "V", []), ("gone", "V", [])],
+       "virtual": [("run", "V", []), ("old", "V", []), ("core", "V", []), ("hidden", "V", []),
+                   ("toString", "Ljava/lang/String;", [])]}
+API = {"desc": "LApi;", "access": 0x601, "virtual": [("act", "V", [])]}
+HELPER = {"desc": "LHelper;", "virtual": [("act", "V", [])]}
+USER = {"desc": "LUser;", "super": "LHelper;", "interfaces": ["LApi;"]}
+SHADOWED = {"desc": "LShadowed;", "virtual": [("act", "V", [])]}
+SHADOW = {"desc": "LShadow;", "super": "LShadowed;", "interfaces": ["LApi;"], "virtual": [("act", "V", [])]}
+
+
+class Inherit(unittest.TestCase):
+    def encode(self, classes, classpath=()):
+        tool = load()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "flags.csv")
+            with open(path, "w") as handle:
+                handle.write(INHERIT_CSV)
+            table, kinds = tool.read_csv(path)
+        self.assertEqual(kinds["LBase;->core()V"], {"core-platform-api"})
+        self.assertNotIn("LBase;->old()V", kinds)
+        dex = make_dex(classes)
+        hierarchy = tool.Hierarchy()
+        for other in classpath:
+            hierarchy.add_dex(make_dex(other))
+        hierarchy.add_dex(dex)
+        out, stats = tool.encode_dex(dex, table, 2, lambda key: hierarchy.inherited(key, kinds))
+        verify(self, out)
+        return flags_in(tool, out), stats
+
+    def test_a_virtual_override_takes_the_api_kind_and_no_list(self):
+        flags, stats = self.encode([SUB], classpath=[[OBJECT, BASE]])
+        self.assertEqual(flags["LSub;->run()V"], 1 << 5)  # public-api, system-api, test-api above: sdk, test-api's
+        # domain, as Base's own line
+        self.assertEqual(flags["LSub;->toString()Ljava/lang/String;"], 1 << 4 | 1 << 5)  # Object's, with its domains
+        self.assertEqual(flags["LSub;->core()V"], 2 | 1 << 4)  # core-platform-api alone: blocked in its domain
+        self.assertEqual(stats["inherited"], 3)
+
+    def test_no_constructor_field_or_direct_method_inherits(self):
+        flags, _ = self.encode([OBJECT, BASE, SUB])
+        self.assertEqual(flags["LSub;-><init>()V"], 2)
+        self.assertEqual(flags["LSub;->x:I"], 2)
+        self.assertEqual(flags["LSub;->tool()V"], 2)
+        self.assertEqual(flags["LSub;->gone()V"], 2)  # static here, though the CSV's Base has it and ours does not
+        self.assertEqual(flags["LBase;->tool()V"], 0)  # the CSV's own line stays
+
+    def test_no_list_inherits(self):
+        flags, _ = self.encode([OBJECT, BASE, SUB])
+        self.assertEqual(flags["LSub;->old()V"], 2)  # lo-prio,max-target-o above: no API kind, --missing's flag
+        self.assertEqual(flags["LSub;->hidden()V"], 2)
+        self.assertEqual(flags["LBase;->old()V"], 3)
+
+    def test_an_interface_reaches_a_superclass_method_its_implementer_takes_over(self):
+        flags, stats = self.encode([OBJECT, API, HELPER, USER, SHADOWED, SHADOW])
+        self.assertEqual(flags["LHelper;->act()V"], 1 << 5)  # User implements Api and takes Helper's act
+        self.assertEqual(flags["LShadow;->act()V"], 1 << 5)  # implements Api itself
+        self.assertEqual(flags["LShadowed;->act()V"], 2)  # Shadow declares its own: Shadowed's is not reached
+        self.assertEqual(stats, {"members": 5, "missing": 1, "inherited": 2})
 
 
 def write_jar(path, entries):
@@ -365,6 +464,23 @@ class Command(unittest.TestCase):
             again = self.run_tool("--csv", csv, jar)
             self.assertNotEqual(again.returncode, 0)
             self.assertIn("already", again.stderr)
+
+    def test_classpath_gives_the_classes_above(self):
+        with tempfile.TemporaryDirectory() as folder:
+            csv = os.path.join(folder, "flags.csv")
+            with open(csv, "w") as handle:
+                handle.write(INHERIT_CSV)
+            core = os.path.join(folder, "core.jar")
+            write_jar(core, [("classes.dex", make_dex([OBJECT, BASE]))])
+            for classpath, run in ((core, 1 << 5), ("", 2)):
+                framework = os.path.join(folder, "framework.jar")
+                write_jar(framework, [("classes.dex", make_dex([SUB]))])
+                result = self.run_tool("--csv", csv, "--classpath", classpath, framework)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with zipfile.ZipFile(framework) as handle:
+                    self.assertEqual(flags_in(load(), handle.read("classes.dex"))["LSub;->run()V"], run)
+                with zipfile.ZipFile(core) as handle:
+                    self.assertNotIn(0xF000, [item[0] for item in map_items(handle.read("classes.dex"))])
 
 
 if __name__ == "__main__":

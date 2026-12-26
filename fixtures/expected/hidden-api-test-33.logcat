@@ -23,4 +23,6 @@ I/hidden-api-test-33: blocked android.app.Activity.DUMP_ARG_AUTOFILL: NoSuchFiel
 I/hidden-api-test-33: StrictMode: Landroid/app/Activity;->addDumpable(Landroid/util/Dumpable;)Z
 I/hidden-api-test-33: blocked+test-api android.app.Activity.addDumpable: NoSuchMethodException, not listed
 I/hidden-api-test-33: none android.app.Activity.noSuchMethod: NoSuchMethodException, not listed
+I/hidden-api-test-33: override ApplicationPackageManager.getPackageArchiveInfo: Java found, JNI found, StrictMode 0
+I/hidden-api-test-33: override ContextImpl.sendBroadcastWithMultiplePermissions: Java found, JNI found, StrictMode 0
 I/hidden-api-test-33: done

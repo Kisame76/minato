@@ -56,7 +56,7 @@ PREPARED_INPUTS=(framework/java framework/managers framework/patches framework/s
   tools/aconfig-flags.py tools/appopsgen.py
   tools/compatgen.py tools/event-log-tags.py tools/hiddenapi-encode.py tools/swap-dir.py tools/managergen
   fixtures/java/gapscan-test/io/github/kisame76/minato/test/gapscan/GapScan.java
-  --stat build/art/java/all-classes.jar build/art/boot_jars.json build/framework-res/java
+  --stat build/art/java/all-classes.jar build/art/boot_jars.json build/art/javalib build/framework-res/java
   build/framework-res/feature-flags.txt build/aidl/aidl build/sources/r8/r8.jar build/tools/jdk-17)
 while IFS= read -r dir; do PREPARED_INPUTS+=("build/sources/$dir"); done < <(
   { printf '%s\n' "${SOURCE_DIRS[@]}"; sed -e 's/#.*//' -e 's|/.*||' -e '/^[[:space:]]*$/d' framework/sources.txt; } | sort -u)
@@ -89,7 +89,8 @@ FINAL=build/framework
 # written.
 OUT=$FINAL.new.$$
 GEN=$OUT/gen
-for needed in "$JDK/bin/javac" "$R8" "$BOOT_CLASSES" build/art/boot_jars.json "$AIDL" "$R_JAVA/android/R.java" \
+for needed in "$JDK/bin/javac" "$R8" "$BOOT_CLASSES" build/art/boot_jars.json build/art/javalib/core-oj.jar "$AIDL" \
+    "$R_JAVA/android/R.java" \
     "$FEATURE_FLAGS" "$SOURCES/modules_utils/java" "$SOURCES/frameworks_base_api/core/api/current.txt"; do
   if [[ ! -e "$needed" ]]; then
     echo "$needed is missing: tools/fetch-sources.py --set art and --set framework, tools/build-art.sh," \
@@ -544,7 +545,11 @@ with zipfile.ZipFile(path + ".tmp", "w") as jar:
     jar.writestr(info, open(missing, "rb").read())
 os.replace(path + ".tmp", path)
 PY
-python3 tools/hiddenapi-encode.py --csv "$HIDDENAPI_FLAGS" --pin third_party/sources.json "$OUT/framework.jar"
+# The boot jars, read only, give the encoder the classes framework.jar builds on (an override of a java.lang.Object
+# member of Android's API takes that member's API kind, as in Android's build).
+BOOT_JARS=$(printf '%s:' build/art/javalib/*.jar)
+python3 tools/hiddenapi-encode.py --csv "$HIDDENAPI_FLAGS" --pin third_party/sources.json --classpath "$BOOT_JARS" \
+  "$OUT/framework.jar"
 python3 tools/swap-dir.py "$OUT" "$FINAL"
 trap - EXIT
 python3 tools/prepared-stamp.py write framework "$PREPARED_DIGEST"

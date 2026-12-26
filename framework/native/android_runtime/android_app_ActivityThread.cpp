@@ -13,6 +13,7 @@
 // ADR-0043 step c4 also SurfaceView's surface request, whose struct the native fills, and since ADR-0045 step 7b2
 // the input channel's connect, whose descriptor becomes an InputChannel (android_view_InputChannel.cpp).
 #include <android/configuration.h>
+#include <android/log.h>
 #include <algorithm>
 #include <dlfcn.h>
 #include <stddef.h>
@@ -555,6 +556,17 @@ int register_android_app_ActivityThread(JNIEnv *env) {
     jclass metrics = FindClassOrDie(env, "android/util/DisplayMetrics");
     gDisplayMetrics.widthPixels = GetFieldIDOrDie(env, metrics, "widthPixels", "I");
     gDisplayMetrics.heightPixels = GetFieldIDOrDie(env, metrics, "heightPixels", "I");
+    // libandroid's AAssetManager_fromJava resolves the AssetManager names it uses now, while no Java frame is on the
+    // thread: the platform's lookups, not the app's, under ART's hidden API check (as Android's libandroid uses the
+    // field ID that this library's registration cached). Without libandroid it would look them up at each call.
+    if (void *library = dlopen("libandroid.so", RTLD_NOW)) {
+        using RegisterJava = int (*)(JNIEnv *);
+        auto registerJava = reinterpret_cast<RegisterJava>(dlsym(library, "minato_AAssetManager_registerJava"));
+        if (const int error = registerJava != nullptr ? registerJava(env) : ENOSYS; error != 0) {
+            __android_log_print(ANDROID_LOG_WARN, "ActivityThread", "AAssetManager's names not resolved: %s",
+                                strerror(error));
+        }
+    }
     return RegisterMethodsOrDie(env, "android/app/ActivityThread", gActivityThreadMethods,
                                 NELEM(gActivityThreadMethods));
 }

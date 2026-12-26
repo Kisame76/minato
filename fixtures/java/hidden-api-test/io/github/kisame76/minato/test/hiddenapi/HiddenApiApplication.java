@@ -1,6 +1,7 @@
 package io.github.kisame76.minato.test.hiddenapi;
 
 import android.app.Application;
+import android.content.Intent;
 import android.os.StrictMode;
 import android.util.Log;
 
@@ -16,10 +17,15 @@ import java.lang.reflect.Method;
  * one source for three targets: hidden-api-test for 35, hidden-api-test-33 and hidden-api-test-28, whose lists
  * the target SDK sets (max-target-p to -s allow an app only up to their level; unsupported always; blocked never).
  * An app is denied what Android denies it: "NoSuchFieldException" or "NoSuchMethodException", and the member not in
- * the class's list.
+ * the class's list. Then two SDK methods that Minato's ApplicationPackageManager and ContextImpl declare as overrides
+ * where Android's classes take the member of the class above: looked up on the object's own class, with getMethod and
+ * from JNI (GetObjectClass, then GetMethodID, as NDK code looks a method up on a Context or PackageManager), each is
+ * found, as on Android, and StrictMode reports neither (each line names the class without its package, says what
+ * getMethod ("Java") and JNI found and counts the reports its lookups caused).
  */
 public class HiddenApiApplication extends Application {
     private String tag;
+    private int reports;  // StrictMode's reports so far
 
     // {list, kind (F field, M method, C constructor), class, member name, parameter types...}
     private static final String[][] PROBES = {
@@ -46,7 +52,10 @@ public class HiddenApiApplication extends Application {
         tag = target >= 35 ? "hidden-api-test" : target >= 33 ? "hidden-api-test-33" : "hidden-api-test-28";
         Log.i(tag, "target SDK " + target);
         StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().detectNonSdkApiUsage()
-            .penaltyListener(Runnable::run, violation -> Log.i(tag, "StrictMode: " + violation.getMessage())).build());
+            .penaltyListener(Runnable::run, violation -> {
+                reports++;
+                Log.i(tag, "StrictMode: " + violation.getMessage());
+            }).build());
         for (String[] probe : PROBES) {
             try {
                 probe(probe);
@@ -54,8 +63,33 @@ public class HiddenApiApplication extends Application {
                 Log.i(tag, probe[0] + " " + probe[2] + "." + probe[3] + ": " + thrown);
             }
         }
+        System.loadLibrary("hidden-api-test");
+        override(getPackageManager(), "getPackageArchiveInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
+            String.class, int.class);
+        override(getBaseContext(), "sendBroadcastWithMultiplePermissions",
+            "(Landroid/content/Intent;[Ljava/lang/String;)V", Intent.class, String[].class);
         Log.i(tag, "done");
     }
+
+    /** One line: what getMethod and JNI's GetMethodID find for `name` on the class of `object`, and how many reports
+     * StrictMode made meanwhile. */
+    private void override(Object object, String name, String signature, Class<?>... types) {
+        int before = reports;
+        Class<?> own = object.getClass();
+        String reflection = "found";
+        try {
+            own.getMethod(name, types);
+        } catch (NoSuchMethodException missing) {
+            reflection = missing.getClass().getSimpleName();
+        }
+        Throwable thrown = lookUp(object, name, signature);
+        Log.i(tag, "override " + own.getSimpleName() + "." + name + ": Java " + reflection + ", JNI "
+            + (thrown == null ? "found" : thrown.getClass().getSimpleName()) + ", StrictMode " + (reports - before));
+    }
+
+    /** GetMethodID(GetObjectClass(object), name, signature) in jni/hidden_api_test.c: null when found, else what it
+     * threw. */
+    private static native Throwable lookUp(Object object, String name, String signature);
 
     private void probe(String[] probe) throws Exception {
         Class<?> owner = Class.forName(probe[2]);

@@ -11,10 +11,11 @@
 #
 # MINATO_HIDDEN_API_POLICY (default just-warn, the policy app_process starts with): ART's policy for the run. With
 # just-warn nothing is denied, so only what the policy does not change is compared with Android's log: the target line,
-# every StrictMode line (the members the platform reports, in order) and the last line; and no line of the process's
-# log may say "denied)". With enabled, Android's default, the whole log is compared, each member found or not; until
-# the test API policy is on as well (Android denies a member that is blocked and a test API, ART's default here
-# allows it) the one line of addDumpable differs.
+# every StrictMode line (the members the platform reports, in order), the override lines (two SDK methods looked up on
+# the object's own class, with the number of StrictMode reports that caused) and the last line; and no line of the
+# process's log may say "denied)". With enabled, Android's default, the whole log is compared, each member found or
+# not; until the test API policy is on as well (Android denies a member that is blocked and a test API, ART's default
+# here allows it) the one line of addDumpable differs.
 # Usage: tools/hidden-api-check.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -51,7 +52,7 @@ for app in hidden-api-test hidden-api-test-33 hidden-api-test-28; do
     # Only the lines the policy does not change: the runner takes them as "logcat <line>" lines of a .txt file that must
     # be in the process's log, and --in-order holds their order among the log's other lines.
     expected="$work/expected.txt"
-    grep -E "^I/$app: (target SDK|StrictMode: |done)" "fixtures/expected/$app.logcat" >"$work/lines"
+    grep -E "^I/$app: (target SDK|StrictMode: |override |done)" "fixtures/expected/$app.logcat" >"$work/lines"
     sed 's/^/logcat /' "$work/lines" >"$expected"
     while IFS= read -r line; do extra+=(--in-order "$line"); done <"$work/lines"
     [[ "$policy" == just-warn ]] || extra+=(--env "MINATO_MEASURE_ART_OPTIONS=-Xhidden-api-policy:$policy")

@@ -753,34 +753,92 @@ char *path_at(const char *paths, jsize index) {
     return end != nullptr && end != paths ? strndup(paths, static_cast<size_t>(end - paths)) : nullptr;
 }
 
-// The paths of `assets`, and in `system_count` how many of them are the system's, each lookup checked at once, since
-// a JNI call with an exception pending aborts under CheckJNI; nullptr when one fails.
-char *paths_of(JNIEnv *env, jobject assets, jclass type, jsize *system_count) {
-    const jmethodID get_apk_paths = env->GetMethodID(type, "getApkPaths", "()[Ljava/lang/String;");
-    if (failed(env, "AssetManager.getApkPaths")) return nullptr;
-    const jmethodID get_system = env->GetStaticMethodID(type, "getSystem", "()Landroid/content/res/AssetManager;");
-    if (failed(env, "AssetManager.getSystem")) return nullptr;
-    jobject system = env->CallStaticObjectMethod(type, get_system);
+// What AAssetManager_fromJava uses of android.content.res.AssetManager: the class, its native object's field and the
+// two methods that give the APK paths.
+struct JavaNames {
+    jclass type;
+    jfieldID object;           // mObject
+    jmethodID get_apk_paths;   // getApkPaths()
+    jmethodID get_system;      // static getSystem()
+};
+
+// The names minato_AAssetManager_registerJava resolved (type a global reference), once java_names_ready is set.
+JavaNames java_names;
+bool java_names_ready;
+
+// The names in `type`, each lookup checked at once, since a JNI call with an exception pending aborts under CheckJNI;
+// false when one fails.
+bool look_up(JNIEnv *env, jclass type, JavaNames *names) {
+    names->type = type;
+    names->object = env->GetFieldID(type, "mObject", "J");
+    if (failed(env, "AssetManager.mObject")) return false;
+    names->get_apk_paths = env->GetMethodID(type, "getApkPaths", "()[Ljava/lang/String;");
+    if (failed(env, "AssetManager.getApkPaths")) return false;
+    names->get_system = env->GetStaticMethodID(type, "getSystem", "()Landroid/content/res/AssetManager;");
+    return !failed(env, "AssetManager.getSystem");
+}
+
+// The paths of `assets`, and in `system_count` how many of them are the system's; nullptr when a call fails.
+char *paths_of(JNIEnv *env, jobject assets, const JavaNames &names, jsize *system_count) {
+    jobject system = env->CallStaticObjectMethod(names.type, names.get_system);
     if (failed(env, "AssetManager.getSystem()") || system == nullptr) return nullptr;
-    char *const system_paths = apk_paths(env, system, get_apk_paths, system_count);
+    char *const system_paths = apk_paths(env, system, names.get_apk_paths, system_count);
     env->DeleteLocalRef(system);
     if (system_paths == nullptr) return nullptr;
     free(system_paths);
     jsize count = 0;
-    return apk_paths(env, assets, get_apk_paths, &count);
+    return apk_paths(env, assets, names.get_apk_paths, &count);
 }
 
 }  // namespace
 
+// The framework's registration resolves the names, with no Java frame on the thread: ART's hidden API check takes a
+// JNI lookup with none as the platform's (jni_internal.cc, GetJniAccessContext), as Android's AAssetManager_fromJava
+// reads mObject through the field ID that libandroid_runtime's registration cached (gAssetManagerOffsets). Looked up
+// in AAssetManager_fromJava itself, under the app's native method, getApkPaths (blocked, a test API), mObject and
+// getSystem (unsupported) would be the app's own non-SDK accesses: StrictMode's reports, and a denial under an
+// enforcing policy.
+// In libandroid.so, version APKRT_PRIVATE, for libandroid_runtime's registration (android_app_ActivityThread.cpp):
+// 0, or EFAULT for no env, ENOENT when AssetManager lacks a name, ENOMEM.
+extern "C" int minato_AAssetManager_registerJava(JNIEnv *env);
+extern "C" int minato_AAssetManager_registerJava(JNIEnv *env) {
+    if (env == nullptr) return EFAULT;
+    if (__atomic_load_n(&java_names_ready, __ATOMIC_ACQUIRE)) return 0;
+    jclass local = env->FindClass("android/content/res/AssetManager");
+    if (failed(env, "AssetManager") || local == nullptr) return ENOENT;
+    auto type = static_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    if (type == nullptr) return ENOMEM;
+    JavaNames names{};
+    if (!look_up(env, type, &names)) {
+        env->DeleteGlobalRef(type);
+        return ENOENT;
+    }
+    java_names = names;
+    __atomic_store_n(&java_names_ready, true, __ATOMIC_RELEASE);
+    return 0;
+}
+
 extern "C" AAssetManager *AAssetManager_fromJava(JNIEnv *env, jobject assetManager) {
     if (env == nullptr || assetManager == nullptr) return nullptr;
-    jclass type = env->GetObjectClass(assetManager);
-    const jfieldID object_field = env->GetFieldID(type, "mObject", "J");
+    // Without the registration (a program that starts the VM without Minato's framework), the names are looked up
+    // here, in the caller's context.
+    JavaNames names{};
+    jclass local = nullptr;
+    if (__atomic_load_n(&java_names_ready, __ATOMIC_ACQUIRE)) {
+        names = java_names;
+    } else {
+        local = env->GetObjectClass(assetManager);
+        if (!look_up(env, local, &names)) {
+            env->DeleteLocalRef(local);
+            return nullptr;
+        }
+    }
     // A closed AssetManager has no native object any more: Android hands out NULL then.
-    const jlong object = failed(env, "AssetManager.mObject") ? 0 : env->GetLongField(assetManager, object_field);
+    const jlong object = env->GetLongField(assetManager, names.object);
     jsize system_count = 0;
-    char *const paths = object != 0 ? paths_of(env, assetManager, type, &system_count) : nullptr;
-    env->DeleteLocalRef(type);
+    char *const paths = object != 0 ? paths_of(env, assetManager, names, &system_count) : nullptr;
+    if (local != nullptr) env->DeleteLocalRef(local);
     if (paths == nullptr) return nullptr;
 
     pthread_mutex_lock(&java_managers_lock);

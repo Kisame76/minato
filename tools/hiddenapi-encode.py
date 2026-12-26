@@ -13,6 +13,16 @@ it is not part of Android's API, so an app finds no such member (platform code, 
 checked at all). With no CSV the jars stay as they are and one line says so, so that a clone without the download
 still builds.
 
+A virtual method the file does not name, but which overrides or implements a member of Android's API (one the file
+gives public-api, system-api, test-api or core-platform-api), gets the flags Android's build gives such a method
+instead (art/tools/hiddenapi/hiddenapi.cc, `hiddenapi list`, ForEachResolvableMember): the API kinds of every such
+member above it spread down to it, public-api and system-api as sdk, test-api and core-platform-api alone as blocked
+with their domain. Only those kinds spread, never a list (blocked, unsupported, max-target-*, lo-prio), and only to
+virtual methods: a constructor, a field, a static or a private method keeps --missing's flag. An interface's method
+also reaches a method of a superclass that a class implementing the interface takes over without declaring it. The
+class hierarchy comes from the jars encoded and the jars given with --classpath (read only, the boot class path the
+encoded jars build on), so that a framework class overriding a java.lang.Object method is found.
+
 Each dex file's checksum and SHA-1 are made again, its old map list becomes padding, and the jar keeps its entries,
 times and the 4-byte alignment of the stored dex files.
 
@@ -20,7 +30,8 @@ A file that is not the pinned one would put another Android release's lists into
 of this step: --pin <third_party/sources.json> checks the CSV's size and SHA-256 against the entry "hiddenapi-flags"
 first.
 
-Usage: hiddenapi-encode.py --csv <hiddenapi-flags.csv> [--pin <sources.json>] [--missing blocked|sdk] <jar>...
+Usage: hiddenapi-encode.py --csv <hiddenapi-flags.csv> [--pin <sources.json>] [--missing blocked|sdk]
+       [--classpath <jar>:<jar>...] <jar>...
 """
 import argparse
 import hashlib
@@ -36,6 +47,10 @@ LISTS = {"sdk": 0, "unsupported": 1, "blocked": 2, "max-target-o": 3, "max-targe
          "max-target-r": 6, "max-target-s": 7}
 DOMAINS = {"core-platform-api": 1 << 4, "test-api": 1 << 5}
 IGNORED = {"public-api", "system-api", "removed", "lo-prio"}
+API_KINDS = {"public-api", "system-api", "test-api", "core-platform-api"}  # the API stubs a member comes from
+SDK_KINDS = {"public-api", "system-api"}  # an override of a member from these is sdk, as Android's own are
+ACC_INTERFACE = 0x200
+NO_INDEX = 0xFFFFFFFF
 HIDDENAPI_CLASS_DATA = 0xF000
 MAP_LIST = 0x1000
 VERSIONS = (b"035", b"037", b"038", b"039")
@@ -60,23 +75,34 @@ def flags_of(names):
     return value | domains
 
 
-def read_flags(path):
-    """{member: dex flags} of a hiddenapi-flags.csv."""
+def read_csv(path):
+    """({member: dex flags}, {member: its API kinds}) of a hiddenapi-flags.csv; the second holds only the members
+    with an API kind (API_KINDS): those of Android's API stubs and those Android's build reached from them."""
     table = {}
+    kinds = {}
     with open(path, encoding="utf-8", errors="surrogateescape") as handle:
         for number, line in enumerate(handle, 1):
             line = line.rstrip("\n")
             if not line:
                 continue
             member, _, rest = line.partition(",")
+            names = rest.split(",")
             try:
-                value = flags_of(rest.split(","))
+                value = flags_of(names)
                 if member in table:
                     raise ValueError(f"{member} twice")
             except ValueError as error:
                 raise ValueError(f"{path}:{number}: {error}") from None
             table[member] = value
-    return table
+            api = frozenset(name for name in names if name in API_KINDS)
+            if api:
+                kinds[member] = api
+    return table, kinds
+
+
+def read_flags(path):
+    """{member: dex flags} of a hiddenapi-flags.csv."""
+    return read_csv(path)[0]
 
 
 def check_pin(csv, manifest):
@@ -156,8 +182,26 @@ class Dex:
             listed = "".join(self.type(t) for t in struct.unpack_from(f"<{count}H", self.data, params + 4))
         return self.string(name), f"({listed}){self.type(ret)}"
 
+    def class_def(self, class_index):
+        """(descriptor, superclass descriptor or None, interface descriptors, whether it is an interface)."""
+        descriptor_type, access, superclass, interfaces_off, _, _, _, _ = struct.unpack_from(
+            "<8I", self.data, self.class_off + 32 * class_index)
+        interfaces = []
+        if interfaces_off:
+            count = struct.unpack_from("<I", self.data, interfaces_off)[0]
+            interfaces = [self.type(t) for t in struct.unpack_from(f"<{count}H", self.data, interfaces_off + 4)]
+        return (self.type(descriptor_type), None if superclass == NO_INDEX else self.type(superclass), interfaces,
+                bool(access & ACC_INTERFACE))
+
     def members(self, class_index):
         """The `Lclass;->member` keys of a class's fields and methods in class data order, or None without class
+        data."""
+        groups = self.member_groups(class_index)
+        return None if groups is None else [key for key, _ in groups]
+
+    def member_groups(self, class_index):
+        """(key, group) of a class's fields and methods in class data order, group 0 static fields, 1 instance
+        fields, 2 direct methods (constructors, static and private ones), 3 virtual methods; None without class
         data."""
         descriptor_type, _, _, _, _, _, data_off, _ = struct.unpack_from("<8I", self.data,
                                                                          self.class_off + 32 * class_index)
@@ -181,13 +225,101 @@ class Dex:
                 else:
                     _, pos = read_uleb(self.data, pos)  # code offset
                     name, signature = self.method(index)
-                keys.append(f"{descriptor}->{name}{signature}")
+                keys.append((f"{descriptor}->{name}{signature}", group))
         return keys
 
 
-def encode_dex(data, table, missing):
-    """(the dex file with its hiddenapi class data section, {"members": n, "missing": n}); a member `table` does not
-    name gets the flag `missing`. A dex file whose flags are all zero stays as it is, as with ART's tool."""
+class Hierarchy:
+    """The classes of a boot class path as ART's hiddenapi tool links them (hiddenapi.cc, BuildClassHierarchy):
+    each class's superclass and interfaces (an interface's superclass, java.lang.Object, included), the classes that
+    extend or implement it, and the members its definitions declare, each with whether it is a virtual method. A
+    class defined twice keeps its first definition's parents and the members of both, as ART's tool does."""
+
+    def __init__(self):
+        self.parents = {}
+        self.children = {}
+        self.interface = {}
+        self.declared = {}  # class: {name and signature: whether it is a virtual method}
+        self.above = {}
+
+    def add_dex(self, data):
+        dex = Dex(data)
+        for index in range(dex.class_count):
+            descriptor, superclass, interfaces, interface = dex.class_def(index)
+            own = self.declared.setdefault(descriptor, {})
+            for key, group in dex.member_groups(index) or []:
+                own[key[len(descriptor) + 2:]] = group == 3
+            if descriptor in self.parents:
+                continue
+            self.parents[descriptor] = ([superclass] if superclass else []) + interfaces
+            self.interface[descriptor] = interface
+            for parent in self.parents[descriptor]:
+                self.children.setdefault(parent, []).append(descriptor)
+
+    def add_jar(self, path):
+        with zipfile.ZipFile(path) as jar:
+            for info in jar.infolist():
+                if info.filename.endswith(".dex"):
+                    self.add_dex(jar.read(info))
+
+    def ancestors(self, descriptor):
+        """Every class above `descriptor` through superclasses and interfaces, as far as the class path has them (a
+        class it lacks is not linked, as in ART's tool)."""
+        found = self.above.get(descriptor)
+        if found is None:
+            found = []
+            seen = {descriptor}
+            stack = list(self.parents.get(descriptor, []))
+            while stack:
+                parent = stack.pop()
+                if parent not in seen and parent in self.parents:
+                    seen.add(parent)
+                    found.append(parent)
+                    stack.extend(self.parents.get(parent, []))
+            self.above[descriptor] = found
+        return found
+
+    def inherited(self, key, kinds):
+        """The dex flags Android's build gives the member `key` when its CSV `kinds` ({member: API kinds}) do not
+        name it, or None when that is no API at all. hiddenapi.cc resolves each member of the API stubs in its class
+        and, for a virtual method, goes down into every class below, where each declaration of the same name and
+        signature takes the stub's API kind; a class below an interface that does not declare it looks up its own
+        superclasses for the one it takes over. So a virtual method of a class gets the API kinds of the same method
+        (1) in any class or interface above it, and (2) in any interface, or one above it, that a class below takes
+        this method into without declaring it itself."""
+        descriptor, _, member = key.partition("->")
+        if not self.declared.get(descriptor, {}).get(member):
+            return None  # a field, a constructor, a static or a private method: never reached from the stubs
+
+        def kinds_of(source):
+            if self.declared.get(source, {}).get(member) is False:
+                return ()  # the class above has it as a direct method: no virtual dispatch to reach this one
+            return kinds.get(f"{source}->{member}", ())
+
+        found = set()
+        for source in self.ancestors(descriptor):
+            found.update(kinds_of(source))
+        seen = {descriptor}
+        stack = [descriptor]
+        while stack:
+            for below in self.children.get(stack.pop(), []):
+                if below in seen or member in self.declared.get(below, {}):
+                    continue  # a class that declares it takes its own; the classes under it look up only to it
+                seen.add(below)
+                stack.append(below)
+                for parent in self.parents.get(below, []):
+                    if self.interface.get(parent):
+                        for source in [parent] + self.ancestors(parent):
+                            found.update(kinds_of(source))
+        if not found:
+            return None
+        return flags_of(sorted(found) + ["sdk" if found & SDK_KINDS else "blocked"])
+
+
+def encode_dex(data, table, missing, inherit=None):
+    """(the dex file with its hiddenapi class data section, {"members": n, "missing": n, "inherited": n}); a
+    member `table` does not name gets `inherit(key)` (Hierarchy.inherited) when that is not None, else the flag
+    `missing`. A dex file whose flags are all zero stays as it is, as with ART's tool."""
     if data[:4] != b"dex\n" or data[4:7] not in VERSIONS:
         raise ValueError(f"not a standard dex file (version {bytes(data[4:7])!r})")
     map_off = struct.unpack_from("<I", data, 0x34)[0]
@@ -198,7 +330,7 @@ def encode_dex(data, table, missing):
     if map_off + 4 + 12 * count != len(data):
         raise ValueError("the map list is not at the end of the dex file")
     dex = Dex(data)
-    stats = {"members": 0, "missing": 0}
+    stats = {"members": 0, "missing": 0, "inherited": 0}
     section = bytearray(4 * (dex.class_count + 1))
     nonzero = False
     for index in range(dex.class_count):
@@ -210,6 +342,10 @@ def encode_dex(data, table, missing):
         for key in keys:
             stats["members"] += 1
             found = table.get(key)
+            if found is None and inherit is not None:
+                found = inherit(key)
+                if found is not None:
+                    stats["inherited"] += 1
             if found is None:
                 stats["missing"] += 1
                 found = missing
@@ -242,9 +378,9 @@ def encode_dex(data, table, missing):
     return bytes(out), stats
 
 
-def encode_jar(path, table, missing):
+def encode_jar(path, table, missing, inherit=None):
     """The jar at `path` with every dex file encoded; the totals of encode_dex."""
-    total = {"dex": 0, "members": 0, "missing": 0}
+    total = {"dex": 0, "members": 0, "missing": 0, "inherited": 0}
     temporary = path + ".hiddenapi"
     with zipfile.ZipFile(path) as source, zipfile.ZipFile(temporary, "w") as target:
         for info in source.infolist():
@@ -255,12 +391,13 @@ def encode_jar(path, table, missing):
             fresh.extra = info.extra
             if info.filename.endswith(".dex"):
                 try:
-                    data, stats = encode_dex(data, table, missing)
+                    data, stats = encode_dex(data, table, missing, inherit)
                 except ValueError as error:
                     raise SystemExit(f"hiddenapi-encode: {path}: {info.filename}: {error}")
                 total["dex"] += 1
                 total["members"] += stats["members"]
                 total["missing"] += stats["missing"]
+                total["inherited"] += stats["inherited"]
                 if info.compress_type == zipfile.ZIP_STORED:
                     # zipalign's extra field (0xd935) pads the data to a 4-byte boundary.
                     start = target.fp.tell() + 30 + len(info.filename.encode()) + 6
@@ -276,6 +413,8 @@ def main():
     parser.add_argument("--csv", required=True)
     parser.add_argument("--pin", help="sources.json, whose entry hiddenapi-flags the CSV must match")
     parser.add_argument("--missing", choices=("blocked", "sdk"), default="blocked")
+    parser.add_argument("--classpath", default="", help="jars the encoded ones build on, read only for the class "
+                        "hierarchy, separated by ':'")
     parser.add_argument("jars", nargs="+")
     arguments = parser.parse_args()
     if not os.path.exists(arguments.csv):
@@ -284,12 +423,16 @@ def main():
         return 0
     if arguments.pin:
         check_pin(arguments.csv, arguments.pin)
-    table = read_flags(arguments.csv)
+    table, kinds = read_csv(arguments.csv)
     missing = LISTS[arguments.missing]
+    hierarchy = Hierarchy()
+    for path in [jar for jar in arguments.classpath.split(":") if jar] + arguments.jars:
+        hierarchy.add_jar(path)
     for path in arguments.jars:
-        total = encode_jar(path, table, missing)
+        total = encode_jar(path, table, missing, lambda key: hierarchy.inherited(key, kinds))
         print(f"hiddenapi-encode: {path}: {total['dex']} dex files, {total['members']} members, "
-              f"{total['missing']} not in the list ({arguments.missing})")
+              f"{total['missing']} not in the list ({arguments.missing}), {total['inherited']} overrides of API "
+              f"members with their API kind")
     return 0
 
 
