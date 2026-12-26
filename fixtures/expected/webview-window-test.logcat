@@ -1,0 +1,53 @@
+I/webview-window-test: round 1 started A/blank?to=%2Fplain%3Fn%3D1
+I/webview-window-test: round 1 finished A/blank?to=%2Fplain%3Fn%3D1
+I/webview-window-test: round 1 page stayed A/blank?to=%2Fplain%3Fn%3D1
+I/webview-window-test: round 2 started A/open?to=%2Fplain%3Fn%3D2
+I/webview-window-test: round 2 finished A/open?to=%2Fplain%3Fn%3D2
+I/webview-window-test: round 2 page open gave null, closed -, at A/open?to=%2Fplain%3Fn%3D2
+I/webview-window-test: round 3 started A/open?to=%2Fplain%3Fn%3D3
+I/webview-window-test: round 3 finished A/open?to=%2Fplain%3Fn%3D3
+I/webview-window-test: round 3 override A/plain?n=3 gesture no
+I/webview-window-test: round 3 started A/plain?n=3
+I/webview-window-test: round 3 finished A/plain?n=3
+I/webview-window-test: round 4 started A/open?to=%2Fplain%3Fn%3D4
+I/webview-window-test: round 4 finished A/open?to=%2Fplain%3Fn%3D4
+I/webview-window-test: round 4 createWindow dialog no gesture no transport yes, created
+I/webview-window-test: round 4 popup override A/plain?n=4 gesture no
+I/webview-window-test: round 4 popup started A/plain?n=4
+I/webview-window-test: round 4 popup finished A/plain?n=4
+I/webview-window-test: round 4 page open gave a window, closed false, at A/open?to=%2Fplain%3Fn%3D4
+I/webview-window-test: round 5 started A/open?to=%2Fclose
+I/webview-window-test: round 5 finished A/open?to=%2Fclose
+I/webview-window-test: round 5 createWindow dialog no gesture no transport yes, created
+I/webview-window-test: round 5 popup override A/close gesture no
+I/webview-window-test: round 5 popup started A/close
+I/webview-window-test: round 5 popup finished A/close
+I/webview-window-test: round 5 popup closeWindow popup
+I/webview-window-test: round 5 page open gave a window, closed true, at A/open?to=%2Fclose
+I/webview-window-test: round 6 started A/open?to=%2Fplain%3Fn%3D6
+I/webview-window-test: round 6 finished A/open?to=%2Fplain%3Fn%3D6
+I/webview-window-test: round 6 createWindow dialog no gesture no transport yes, refused
+I/webview-window-test: round 6 page open gave a window, closed true, at A/open?to=%2Fplain%3Fn%3D6
+I/webview-window-test: round 7 started A/blank?to=%2Fplain%3Fn%3D7
+I/webview-window-test: round 7 finished A/blank?to=%2Fplain%3Fn%3D7
+I/webview-window-test: round 7 createWindow dialog no gesture no transport yes, created
+I/webview-window-test: round 7 popup override A/plain?n=7 gesture no
+I/webview-window-test: round 7 popup started A/plain?n=7
+I/webview-window-test: round 7 popup finished A/plain?n=7
+I/webview-window-test: round 7 page stayed A/blank?to=%2Fplain%3Fn%3D7
+I/webview-window-test: round 8 started A/link?to=%2Ffile
+I/webview-window-test: round 8 finished A/link?to=%2Ffile
+I/webview-window-test: round 8 override A/file gesture no
+I/webview-window-test: round 8 download A/file agent yes disposition attachment; filename="minato.bin" type application/octet-stream length 16
+I/webview-window-test: round 8 page stayed A/link?to=%2Ffile
+I/webview-window-test: round 9 started A/link?to=%2Fodd
+I/webview-window-test: round 9 finished A/link?to=%2Fodd
+I/webview-window-test: round 9 override A/odd gesture no
+I/webview-window-test: round 9 download A/odd agent yes disposition  type application/x-minato-odd length 16
+I/webview-window-test: round 9 page stayed A/link?to=%2Fodd
+I/webview-window-test: round 10 download A/file agent yes disposition attachment; filename="minato.bin" type application/octet-stream length 16
+I/webview-window-test: round 11 started A/link?to=%2Ffile
+I/webview-window-test: round 11 finished A/link?to=%2Ffile
+I/webview-window-test: round 11 override A/file gesture no
+I/webview-window-test: round 11 page stayed A/link?to=%2Ffile
+I/webview-window-test: done

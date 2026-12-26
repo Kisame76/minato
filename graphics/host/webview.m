@@ -65,7 +65,14 @@
 //   it to the WebView (said once); at the view's end it is cancelled. A fragment of the main frame's document ends
 //   with onPageFinished, a scheme nothing takes starts its page before ERR_UNKNOWN_URL_SCHEME, and the app's
 //   evaluateJavascript runs without a user gesture, as Android's do.
-// Not here (later steps): new windows, downloads and permissions.
+// - A page's new window (window.open, a link of target _blank) opens as Android 15's WebView opens one
+//   (webview-window-test): without supportMultipleWindows in the page's own view, unless the popup blocker refuses it
+//   (no user gesture and not javaScriptCanOpenWindowsAutomatically); with it the app's onCreateWindow is asked (a
+//   NAVIGATION record "createWindow"), and the WebView the app puts in the transport takes the new view, which waits
+//   with its navigations until then. A window the app does not give one closes, so that the page reads it closed; a
+//   page that closes its window ends with onCloseWindow. A response Chromium downloads (an attachment, or a type the
+//   view cannot show) goes to the app's DownloadListener (NAVIGATION "download") and the page stays.
+// Not here (later steps): permissions, HTTP authentication and certificate errors.
 #import <Foundation/Foundation.h>
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
@@ -589,6 +596,9 @@ static void compiled_rule_list(NSString *json, void (^done)(WKContentRuleList *)
 @property(nonatomic, strong) NSMutableArray<NSURL *> *ownLoads;   // the host's main-frame loads not decided yet
 @property(nonatomic) BOOL appReload;                              // the app's reload comes
 @property(nonatomic) BOOL taken;                                  // the app took the main frame's navigation
+@property(nonatomic, weak) MinatoWebView *opener;                 // a new window's: the view whose page opened it
+@property(nonatomic, strong) NSMutableArray<NSArray *> *heldDecisions;  // a new window's navigations, until it shows
+@property(nonatomic) BOOL windowRefused;                          // the app gave the new window no WebView
 @end
 
 /// The network for the pages' requests the apps do not answer: one session for the process, without cookies of its
@@ -741,6 +751,27 @@ static NSDictionary *decoded_headers(NSDictionary *headers) {
     return out;
 }
 
+/// The new windows WebKit made, by their "createWindow" record, until the app's WebView takes one at its "make".
+static NSMutableDictionary<NSNumber *, MinatoWebView *> *parked_windows(void) {
+    static NSMutableDictionary *all;
+    if (all == nil) all = [NSMutableDictionary new];
+    return all;
+}
+
+/// The view whose WKWebView is `webView`: a new window's requests and messages come to its opener's handlers, which
+/// WebKit's configuration of the window keeps.
+static MinatoWebView *owner_of(WKWebView *webView) {
+    for (MinatoWebView *view in views().allValues) {
+        if (view.view == webView) return view;
+    }
+    for (MinatoWebView *view in parked_windows().allValues) {
+        if (view.view == webView) return view;
+    }
+    return nil;
+}
+
+static BOOL window_unanswered_said;  // the line for an app that did not answer onCreateWindow, once per process
+
 @implementation MinatoWebView
 
 - (instancetype)initWithToken:(uint64_t)token {
@@ -869,6 +900,12 @@ static WKWebsiteDataStore *data_store(id identifier) {
         [self postCookies:nil];
         return;
     }
+    MinatoWebView *window = [call[@"popup"] isKindOfClass:NSNumber.class] ? parked_windows()[call[@"popup"]] : nil;
+    if (window != nil) {
+        [parked_windows() removeObjectForKey:call[@"popup"]];
+        [self adopt:window call:call];
+        return;
+    }
     WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
     configuration.websiteDataStore = data_store(call[@"dataStore"]);
     [self observeCookies:configuration.websiteDataStore];
@@ -955,11 +992,69 @@ static WKWebsiteDataStore *data_store(id identifier) {
     });
 }
 
-/// The calls that waited for the rule list, in their order.
+/// The calls that waited for the rule list, in their order, then a new window's navigations.
 - (void)releaseHeld {
     NSArray<NSArray *> *held = self.held;
     self.held = nil;
     for (NSArray *entry in held) [self perform:entry[0] requestId:[entry[1] unsignedLongLongValue]];
+    [self releaseDecisions];
+}
+
+/// A new window's view, which the app's WebView takes (its "make" names the window): its configuration is WebKit's
+/// (the opener's scheme handlers, which pass its requests on here), its scripts, preferences and rule list its own.
+/// Its navigations, held until now, are decided once the rule list is on.
+- (void)adopt:(MinatoWebView *)window call:(NSDictionary *)call {
+    MinatoWebView *opener = window.opener;
+    self.settings = call[@"settings"];
+    self.cleartext = [[MinatoCleartext alloc] initWithPolicy:call[@"cleartext"]];
+    self.handlesHTTP = opener.handlesHTTP;
+    self.ownHostsRewritten = opener.ownHostsRewritten;
+    self.heldDecisions = window.heldDecisions;
+    window.heldDecisions = nil;
+    WKWebView *view = window.view;
+    window.view = nil;
+    view.navigationDelegate = self;
+    view.UIDelegate = self;
+    [view addObserver:self forKeyPath:@"title" options:NSKeyValueObservingOptionNew context:NULL];
+    self.view = view;
+    [self observeCookies:view.configuration.websiteDataStore];
+    [self applySettings];
+    [self show];
+    NSString *rules = [self.cleartext ruleList:!self.handlesHTTP];
+    if (rules != nil) {
+        [self attachRules:rules to:view.configuration.userContentController];
+    } else {
+        [self releaseDecisions];
+    }
+}
+
+- (void)releaseDecisions {
+    NSArray<NSArray *> *held = self.heldDecisions;
+    self.heldDecisions = nil;
+    for (NSArray *entry in held) {
+        [self webView:self.view decidePolicyForNavigationAction:entry[0] preferences:entry[1] decisionHandler:entry[2]];
+    }
+}
+
+/// The app gave the page no window (onCreateWindow false, no WebView in the transport, no answer within 10 s): its
+/// navigations are cancelled and its page closes, so that the page's window reads closed, as on Android 15.
+- (void)refuseWindow {
+    self.windowRefused = YES;
+    NSArray<NSArray *> *held = self.heldDecisions;
+    self.heldDecisions = nil;
+    for (NSArray *entry in held) {
+        void (^decision)(WKNavigationActionPolicy, WKWebpagePreferences *) = entry[2];
+        decision(WKNavigationActionPolicyCancel, entry[1]);
+    }
+    WKWebView *view = self.view;
+    self.view = nil;
+    [view evaluateJavaScript:@"window.close()"
+           completionHandler:^(id result, NSError *error) {
+               (void)result;
+               (void)error;
+               view.navigationDelegate = nil;
+               view.UIDelegate = nil;
+           }];
 }
 
 /// Android's mixed content mode of the view's settings (MIXED_CONTENT_NEVER_ALLOW, the default, without one).
@@ -971,6 +1066,8 @@ static WKWebsiteDataStore *data_store(id identifier) {
 - (void)applySettings {
     NSString *agent = self.settings[@"userAgent"];
     self.view.customUserAgent = [agent isKindOfClass:NSString.class] ? agent : nil;
+    self.view.configuration.preferences.javaScriptCanOpenWindowsAutomatically =
+        [self.settings[@"opensWindows"] boolValue];
     const BOOL wide = [self.settings[@"wideViewPort"] boolValue];
     if (wide != self.wideViewPort) {
         self.wideViewPort = wide;
@@ -1256,6 +1353,12 @@ static WKWebsiteDataStore *data_store(id identifier) {
     NSArray *waiters = self.waiting.allValues;
     [self.waiting removeAllObjects];
     for (void (^waiter)(NSData *, int, int64_t, int64_t) in waiters) waiter(nil, -1, 0, 0);
+    NSArray<NSArray *> *held = self.heldDecisions;
+    self.heldDecisions = nil;
+    for (NSArray *entry in held) {
+        void (^decision)(WKNavigationActionPolicy, WKWebpagePreferences *) = entry[2];
+        decision(WKNavigationActionPolicyCancel, entry[1]);
+    }
     self.placed = NO;
     [self show];
     [self.view stopLoading];
@@ -1714,6 +1817,10 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
                                                          preferences:(WKWebpagePreferences *)preferences
                                                      decisionHandler:(void (^)(WKNavigationActionPolicy,
                                                                                WKWebpagePreferences *))decision {
+    if (self.heldDecisions != nil) {  // a new window's, until the app's WebView takes it and its rule list is on
+        [self.heldDecisions addObject:@[ action, preferences, [decision copy] ]];
+        return;
+    }
     id javaScript = self.settings[@"javaScript"];
     preferences.allowsContentJavaScript = javaScript == nil || [javaScript boolValue];
     if (![self asks:action]) {
@@ -1950,6 +2057,11 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
 
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationResponse:(WKNavigationResponse *)response
                                                        decisionHandler:(void (^)(WKNavigationResponsePolicy))decision {
+    if ([self downloads:response]) {
+        if (response.isForMainFrame) self.taken = YES;  // its interruption starts no page and fails nothing
+        decision(WKNavigationResponsePolicyCancel);
+        return;
+    }
     if (response.isForMainFrame) [self postStarted];
     if (response.isForMainFrame && [response.response isKindOfClass:NSHTTPURLResponse.class]) {
         const NSInteger status = ((NSHTTPURLResponse *)response.response).statusCode;
@@ -1974,6 +2086,28 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
         });
     }
     decision(WKNavigationResponsePolicyAllow);
+}
+
+/// A response Chromium downloads rather than shows (Content-Disposition other than inline, or a type the view cannot
+/// show), told to the app's DownloadListener (NAVIGATION "download"), as on Android 15 (webview-window-test).
+- (BOOL)downloads:(WKNavigationResponse *)response {
+    NSURLResponse *answer = response.response;
+    NSHTTPURLResponse *http = [answer isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)answer : nil;
+    if (http != nil && (http.statusCode < 200 || http.statusCode >= 300)) return NO;
+    NSString *disposition = [http valueForHTTPHeaderField:@"Content-Disposition"];
+    NSString *type = [[disposition componentsSeparatedByString:@";"].firstObject
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    const BOOL attachment = type.length > 0 && [type rangeOfString:@"="].location == NSNotFound &&
+                            [type caseInsensitiveCompare:@"inline"] != NSOrderedSame;
+    if (!attachment && response.canShowMIMEType) return NO;
+    post(self.token, APKRT_WEBVIEW_REC_NAVIGATION, 0, @{
+        @"phase" : @"download",
+        @"url" : either(answer.URL.absoluteString, @""),
+        @"disposition" : either(disposition, @""),
+        @"mimeType" : either(answer.MIMEType, @""),
+        @"length" : @(answer.expectedContentLength)
+    });
+    return YES;
 }
 
 - (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
@@ -2181,7 +2315,11 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
 // MARK: WKScriptMessageHandler
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    (void)controller;
+    MinatoWebView *owner = owner_of(message.webView);
+    if (owner != nil && owner != self) {  // a new window's, whose scripts the opener's handlers serve
+        [owner userContentController:controller didReceiveScriptMessage:message];
+        return;
+    }
     if ([message.name isEqualToString:@"minatoTitle"] && [message.body isKindOfClass:NSString.class]) {
         [self title:message.body];
     } else if ([message.name isEqualToString:@"minatoConsole"] && [message.body isKindOfClass:NSDictionary.class]) {
@@ -2259,10 +2397,84 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
     }];
 }
 
+// MARK: New windows
+
+- (WKWebView *)webView:(WKWebView *)webView createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+           forNavigationAction:(WKNavigationAction *)action
+                windowFeatures:(WKWindowFeatures *)features {
+    (void)features;
+    const BOOL gesture = action_flag(action, @"_isUserInitiated");
+    if (webView != self.view || self.token == 0) return nil;
+    if (!gesture && ![self.settings[@"opensWindows"] boolValue]) return nil;  // the popup blocker's
+    if (![self.settings[@"multipleWindows"] boolValue]) {
+        if (action.request.URL != nil) [webView loadRequest:action.request];
+        return nil;
+    }
+    configuration.preferences = [WKPreferences new];
+    WKUserContentController *content = [WKUserContentController new];
+    [content addUserScript:[[WKUserScript alloc] initWithSource:kTitleScript
+                                                  injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                               forMainFrameOnly:YES
+                                                 inContentWorld:host_world()]];
+    [content addUserScript:[[WKUserScript alloc] initWithSource:kConsoleScript
+                                                  injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                               forMainFrameOnly:NO
+                                                 inContentWorld:WKContentWorld.pageWorld]];
+    [content addScriptMessageHandler:self contentWorld:host_world() name:@"minatoTitle"];
+    [content addScriptMessageHandler:self contentWorld:WKContentWorld.pageWorld name:@"minatoConsole"];
+    configuration.userContentController = content;
+    MinatoWebView *window = [[MinatoWebView alloc] initWithToken:0];
+    window.opener = self;
+    window.heldDecisions = [NSMutableArray new];
+    WKWebView *view = [[WKWebView alloc] initWithFrame:CGRectMake(0, 0, 1, 1) configuration:configuration];
+    view.navigationDelegate = window;
+    view.UIDelegate = window;
+#ifndef NDEBUG
+    view.inspectable = YES;
+#endif
+    window.view = view;
+    const uint64_t rid = next_record_id();
+    parked_windows()[@(rid)] = window;
+    // The answer comes once the app's WebView took the window or gave it none: a window still parked then closes.
+    [self wait:rid
+        answered:^(NSData *payload, int fd, int64_t offset, int64_t length) {
+            (void)payload;
+            (void)offset;
+            (void)length;
+            if (fd >= 0) close(fd);
+            [self.waiting removeObjectForKey:@(rid)];
+            [parked_windows()[@(rid)] refuseWindow];
+            [parked_windows() removeObjectForKey:@(rid)];
+        }
+        fallback:^{
+            if (!window_unanswered_said) {
+                window_unanswered_said = YES;
+                fprintf(stderr, "W/MinatoWebView: the app did not answer onCreateWindow within 10 s; the window "
+                                "closes\n");
+            }
+            [parked_windows()[@(rid)] refuseWindow];
+            [parked_windows() removeObjectForKey:@(rid)];
+        }];
+    post(self.token, APKRT_WEBVIEW_REC_NAVIGATION, rid,
+         @{@"phase" : @"createWindow", @"dialog" : @NO, @"gesture" : @(gesture)});
+    return view;
+}
+
+/// The page closed its window (window.close): onCloseWindow, unless it is a window the app gave no WebView.
+- (void)webViewDidClose:(WKWebView *)webView {
+    if (self.windowRefused || self.token == 0 || webView != self.view) return;
+    post(self.token, APKRT_WEBVIEW_REC_NAVIGATION, 0, @{@"phase" : @"closeWindow"});
+}
+
 // MARK: WKURLSchemeHandler
 
 /// The guest serves the request: its head, then its body in answers, then an empty answer.
 - (void)webView:(WKWebView *)webView startURLSchemeTask:(id<WKURLSchemeTask>)task {
+    MinatoWebView *owner = owner_of(webView);
+    if (owner != nil && owner != self) {  // a new window's, through its opener's handler
+        [owner webView:webView startURLSchemeTask:task];
+        return;
+    }
     [self tally:[@"resource.asked." stringByAppendingString:traced_scheme(task.request.URL)]];
     MinatoResource *resource = [MinatoResource new];
     resource.task = task;
@@ -2305,6 +2517,11 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
 }
 
 - (void)webView:(WKWebView *)webView stopURLSchemeTask:(id<WKURLSchemeTask>)task {
+    MinatoWebView *owner = owner_of(webView);
+    if (owner != nil && owner != self) {
+        [owner webView:webView stopURLSchemeTask:task];
+        return;
+    }
     for (MinatoResource *resource in self.resources.allValues) {
         if (resource.task != task) continue;
         resource.stopped = YES;

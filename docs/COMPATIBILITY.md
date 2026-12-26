@@ -187,8 +187,9 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   ready), and `onPageCommitVisible`, `getContentHeight` and a `PictureListener` answer as they do on Android; the eight
   WebView test pages behave the same on the iPhone.
   The app is asked before a link or a redirect opens (`shouldOverrideUrlLoading`), so a sign-in that ends with the
-  app's own scheme reaches it. Not there yet: pages that open a new window, downloads (`DownloadListener`), HTTP
-  sign-in and a page's request for the camera, the microphone or the location do not reach the app.
+  app's own scheme reaches it. A page that opens a new window reaches `onCreateWindow` and `onCloseWindow`, and a
+  download reaches the app's `DownloadListener`. Not there yet: HTTP sign-in and a page's request for the camera, the
+  microphone or the location do not reach the app.
 
 **Partly closed:**
 

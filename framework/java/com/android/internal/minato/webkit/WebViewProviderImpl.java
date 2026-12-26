@@ -147,6 +147,9 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
     /** Whether the app set a client: without one a navigation the page starts goes to the activity (override). */
     private boolean mHasClient;
     private WebChromeClient mChromeClient;
+    private DownloadListener mDownloadListener;
+    /** The host's new window that this WebView takes at its "make" (the WebView of an app's onCreateWindow), else 0. */
+    private long mWindow;
     private WebViewRenderProcessClient mRenderProcessClient;
     private int mBackgroundColor = Color.WHITE;
     /** The app has asked for content (a load or a script): from then on the page's area shows the background. */
@@ -320,9 +323,10 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
                     if (clientIntercepts()) {
                         schemes.put("https").put("http");
                     }
-                    send(new JSONObject().put("call", "make").put("dataStore", dataStore)
+                    JSONObject make = new JSONObject().put("call", "make").put("dataStore", dataStore)
                             .put("schemes", schemes).put("settings", mSentSettings)
-                            .put("cleartext", cleartextPolicy(mWebView.getContext())), null, 0);
+                            .put("cleartext", cleartextPolicy(mWebView.getContext()));
+                    send(mWindow != 0 ? make.put("popup", mWindow) : make, null, 0);
                     mWebView.postInvalidate();  // a pre-draw places the new view
                     boolean objects;
                     synchronized (mInterfaces) {
@@ -408,7 +412,9 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
                     .put("blockNetworkLoads", mSettings.getBlockNetworkLoads())
                     .put("textZoom", mSettings.getTextZoom())
                     .put("wideViewPort", mSettings.getUseWideViewPort())
-                    .put("mixedContent", mSettings.getMixedContentMode());
+                    .put("mixedContent", mSettings.getMixedContentMode())
+                    .put("multipleWindows", mSettings.supportMultipleWindows())
+                    .put("opensWindows", mSettings.getJavaScriptCanOpenWindowsAutomatically());
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -530,6 +536,8 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
                 case WebViewChannel.REC_NAVIGATION:
                     if (requestId != 0 && record.optString("phase").equals("override")) {
                         override(requestId, record);
+                    } else if (requestId != 0 && record.optString("phase").equals("createWindow")) {
+                        createWindow(requestId, record);
                     } else {
                         navigation(record);
                     }
@@ -791,8 +799,59 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
                 mClient.onPageFinished(mWebView, url);
                 newPicture();
                 break;
+            case "closeWindow":
+                if (mChromeClient != null) {
+                    mChromeClient.onCloseWindow(mWebView);
+                }
+                break;
+            case "download":
+                // As Android 15's (webview-window-test): the WebView's user agent, "" without a Content-Disposition.
+                if (mDownloadListener != null) {
+                    mDownloadListener.onDownloadStart(url, mSettings.getUserAgentString(),
+                            record.optString("disposition"), record.optString("mimeType"),
+                            record.optLong("length", -1));
+                }
+                break;
             default:
                 break;
+        }
+    }
+
+    /**
+     * A page's new window, which the host asks for with supportMultipleWindows (ADR-0056): the chrome client's
+     * onCreateWindow with a WebViewTransport, as Android 15's (webview-window-test). The WebView the app sets in the
+     * transport and sends takes the host's new view at its "make"; the answer goes once it did, or at once when the
+     * app gives none, and the host closes a window that no WebView took.
+     */
+    private void createWindow(long requestId, JSONObject record) {
+        WebView.WebViewTransport transport = mWebView.new WebViewTransport();
+        Message message = Message.obtain(new Handler(Looper.getMainLooper(), sent -> {
+            WebView child = ((WebView.WebViewTransport) sent.obj).getWebView();
+            answerWindow(requestId, child != null && child != mWebView
+                    && child.getWebViewProvider() instanceof WebViewProviderImpl
+                    && ((WebViewProviderImpl) child.getWebViewProvider()).takeWindow(requestId));
+            return true;
+        }), 0, transport);
+        if (mChromeClient == null || !mChromeClient.onCreateWindow(mWebView, record.optBoolean("dialog"),
+                record.optBoolean("gesture"), message)) {
+            answerWindow(requestId, false);
+        }
+    }
+
+    /** The host's new window `window` for this WebView, which has no view of its own yet: whether it took it. */
+    private boolean takeWindow(long window) {
+        if (mHost != HOST_UNKNOWN) {
+            return false;
+        }
+        mWindow = window;
+        return hostOpen();
+    }
+
+    private void answerWindow(long requestId, boolean created) {
+        try {
+            mChannel.answer(requestId, new JSONObject().put("created", created));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -1410,7 +1469,7 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
     }
 
     @Override public WebViewRenderProcessClient getWebViewRenderProcessClient() { return mRenderProcessClient; }
-    @Override public void setDownloadListener(DownloadListener listener) {}
+    @Override public void setDownloadListener(DownloadListener listener) { mDownloadListener = listener; }
     @Override public void setWebChromeClient(WebChromeClient client) { mChromeClient = client; }
     @Override public WebChromeClient getWebChromeClient() { return mChromeClient; }
     /**
