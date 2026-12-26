@@ -11,7 +11,9 @@
     command that rebuilds them instead of flaking on a library from an older tree (a stale libaaudio.so read a stack
     value as the audio session); APK_SKIP_GUEST_FRESH=1 turns it off for a tree whose sources are fresh copies;
   - release.sh runs the guard before it makes the release commit, so that a failing guard leaves no commit behind that a
-    rerun refuses ("main is not origin/main").
+    rerun refuses ("main is not origin/main");
+  - release.sh stops before xcodebuild when a pack it links is not a Release build, and runs
+    tools/release-debug-strings-check.sh on the built app before its signature and any tag.
 Runs on /usr/bin/python3 (3.9)."""
 import os
 import subprocess
@@ -132,6 +134,12 @@ release = open(os.path.join(ROOT, "tools", "release.sh")).read()
 guard_at = release.index("check-guest-fresh.py")
 commit_at = release.index('git commit -q -m "chore: release')
 check(guard_at < commit_at, "release.sh runs the guest guard before the release commit")
+packs_at = release.find(".xcframework.configuration")
+build_at = release.index("xcodebuild -project")
+check(0 <= packs_at < build_at, "release.sh checks that the packs are Release builds before xcodebuild")
+strings_at = release.find('tools/release-debug-strings-check.sh "$app"')
+check(release.index('tools/check-no-build-paths.sh "$app"') < strings_at < release.index("codesign -f") <
+      release.index('git tag -a'), "release.sh runs the Debug strings check on the app before its signature and tag")
 
 print("guest-fresh-test: " + ("all fine" if not failures else f"{len(failures)} failed"))
 sys.exit(1 if failures else 0)

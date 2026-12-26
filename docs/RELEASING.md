@@ -41,6 +41,8 @@ adds a bullet under `## Unreleased`, in the same commit, under Added, Changed or
    (`build/bionic`, `build/art`, `build/framework`, `build/framework-native`, `build/hwui`, `build/graphics/guest`)
    is missing or older than the sources it is built from. A clone has fresh sources, so the full build has to be made in
    the clone; libraries left over from another tree (a link to the main tree's `build/`) are refused.
+   It stops as well when a pack it links (`APKRuntime`, `APKConvert`, `MinatoGraphics`) is not a Release build, or
+   when the built app carries Debug-only code (`tools/release-debug-strings-check.sh`), in a dry run too.
 
    The script:
    - moves the Unreleased section under `## 1.0.0-beta.2 - <date>`;

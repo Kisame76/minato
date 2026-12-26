@@ -70,6 +70,12 @@ fi
 tools/gen.sh
 tools/build-native.sh --app --release
 tools/build-graphics-host.sh --release
+# Each pack the app links must be the Release one: a pack left from a Debug build carries the Debug-only switches.
+for pack in APKRuntime APKConvert MinatoGraphics; do
+  packed=$(cat "build/$pack.xcframework.configuration" 2>/dev/null || true)
+  [[ "$packed" == Release ]] ||
+    { echo "build/$pack.xcframework is packed from a ${packed:-unknown} build, not Release: no release" >&2; exit 1; }
+done
 rm -rf "$out"
 mkdir -p "$out"
 
@@ -93,6 +99,10 @@ app="$out/Minato.xcarchive/Products/Applications/Minato.app"
 
 # A public release carries no local build paths: the guest libraries must not embed the build root or $HOME.
 tools/check-no-build-paths.sh "$app"
+
+# None of the Debug build's check paths and switches: before the signature and any tag, in a dry run too.
+tools/release-debug-strings-check.sh "$app" ||
+  { echo "the Release build carries Debug-only code: no release" >&2; exit 1; }
 
 # The license text of everything THIRD_PARTY.md lists travels with the app: a row without a text stops the release.
 python3 tools/license-check.py "$app"
