@@ -747,9 +747,9 @@ run_app() {
       ;;
     media-retriever-test)
       # MediaMetadataRetriever over the app's own files (tools/make-tagged-samples.sh) through each kind of source,
-      # and its refusals: about 40 seconds on the emulator.
+      # and its refusals: about a minute on the emulator.
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
-      limit=90
+      limit=180
       ;;
     media-extractor-test)
       # Both files through the NDK's and Java's sources take about a minute on the emulator.

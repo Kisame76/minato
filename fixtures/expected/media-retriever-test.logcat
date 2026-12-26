@@ -125,6 +125,86 @@ I/media-retriever-test: long-cover.mp4 file Uri: same
 I/media-retriever-test: long-cover.mp4 whole fd: same
 I/media-retriever-test: long-cover.mp4 path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
 I/media-retriever-test: long-cover.mp4 data source: same
+I/media-retriever-test: tagged.mp3 fd: CD_TRACK_NUMBER = 4/9
+I/media-retriever-test: tagged.mp3 fd: ALBUM = Minato MP3 Album
+I/media-retriever-test: tagged.mp3 fd: ARTIST = Minato MP3 Artist
+I/media-retriever-test: tagged.mp3 fd: AUTHOR = Minato MP3 Lyricist
+I/media-retriever-test: tagged.mp3 fd: COMPOSER = Minato MP3 Composer
+I/media-retriever-test: tagged.mp3 fd: GENRE = Ambient
+I/media-retriever-test: tagged.mp3 fd: TITLE = Harbour 港 MP3
+I/media-retriever-test: tagged.mp3 fd: YEAR = 2023
+I/media-retriever-test: tagged.mp3 fd: DURATION = 575
+I/media-retriever-test: tagged.mp3 fd: NUM_TRACKS = 1
+I/media-retriever-test: tagged.mp3 fd: MIMETYPE = audio/mpeg
+I/media-retriever-test: tagged.mp3 fd: ALBUMARTIST = Minato MP3 Album Artist
+I/media-retriever-test: tagged.mp3 fd: DISC_NUMBER = 1/2
+I/media-retriever-test: tagged.mp3 fd: COMPILATION = 1
+I/media-retriever-test: tagged.mp3 fd: HAS_AUDIO = yes
+I/media-retriever-test: tagged.mp3 fd: BITRATE = 64000
+I/media-retriever-test: tagged.mp3 fd: SAMPLERATE = 22050
+I/media-retriever-test: tagged.mp3 fd: picture: 103 bytes, crc 9500bfee, the artwork
+I/media-retriever-test: tagged.mp3 path: same
+I/media-retriever-test: tagged.mp3 file Uri: same
+I/media-retriever-test: tagged.mp3 whole fd: same
+I/media-retriever-test: tagged.mp3 path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: tagged.mp3 data source: same
+I/media-retriever-test: tagged-v1.mp3 fd: CD_TRACK_NUMBER = 7
+I/media-retriever-test: tagged-v1.mp3 fd: ALBUM = Old Album
+I/media-retriever-test: tagged-v1.mp3 fd: ARTIST = Old Artist
+I/media-retriever-test: tagged-v1.mp3 fd: GENRE = Other
+I/media-retriever-test: tagged-v1.mp3 fd: TITLE = Old Harbour
+I/media-retriever-test: tagged-v1.mp3 fd: YEAR = 1999
+I/media-retriever-test: tagged-v1.mp3 fd: DURATION = 575
+I/media-retriever-test: tagged-v1.mp3 fd: NUM_TRACKS = 1
+I/media-retriever-test: tagged-v1.mp3 fd: MIMETYPE = audio/mpeg
+I/media-retriever-test: tagged-v1.mp3 fd: HAS_AUDIO = yes
+I/media-retriever-test: tagged-v1.mp3 fd: BITRATE = 64000
+I/media-retriever-test: tagged-v1.mp3 fd: SAMPLERATE = 22050
+I/media-retriever-test: tagged-v1.mp3 fd: picture: null
+I/media-retriever-test: tagged-v1.mp3 path: same
+I/media-retriever-test: tagged-v1.mp3 file Uri: same
+I/media-retriever-test: tagged-v1.mp3 whole fd: same
+I/media-retriever-test: tagged-v1.mp3 path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: tagged-v1.mp3 data source: same
+I/media-retriever-test: tagged.flac fd: CD_TRACK_NUMBER = 5
+I/media-retriever-test: tagged.flac fd: ALBUM = Minato FLAC Album
+I/media-retriever-test: tagged.flac fd: ARTIST = Minato FLAC Artist
+I/media-retriever-test: tagged.flac fd: AUTHOR = Minato FLAC Author
+I/media-retriever-test: tagged.flac fd: COMPOSER = Minato FLAC Composer
+I/media-retriever-test: tagged.flac fd: DATE = 2024-05-06
+I/media-retriever-test: tagged.flac fd: GENRE = Field Recording
+I/media-retriever-test: tagged.flac fd: TITLE = FLAC Harbour
+I/media-retriever-test: tagged.flac fd: YEAR = 2024
+I/media-retriever-test: tagged.flac fd: DURATION = 500
+I/media-retriever-test: tagged.flac fd: NUM_TRACKS = 1
+I/media-retriever-test: tagged.flac fd: WRITER = Minato FLAC Lyricist
+I/media-retriever-test: tagged.flac fd: MIMETYPE = audio/flac
+I/media-retriever-test: tagged.flac fd: ALBUMARTIST = Minato FLAC Album Artist
+I/media-retriever-test: tagged.flac fd: DISC_NUMBER = 2
+I/media-retriever-test: tagged.flac fd: COMPILATION = 1
+I/media-retriever-test: tagged.flac fd: HAS_AUDIO = yes
+I/media-retriever-test: tagged.flac fd: BITRATE = 157056
+I/media-retriever-test: tagged.flac fd: SAMPLERATE = 44100
+I/media-retriever-test: tagged.flac fd: BITS_PER_SAMPLE = 16
+I/media-retriever-test: tagged.flac fd: picture: 103 bytes, crc 9500bfee, the artwork
+I/media-retriever-test: tagged.flac path: same
+I/media-retriever-test: tagged.flac file Uri: same
+I/media-retriever-test: tagged.flac whole fd: same
+I/media-retriever-test: tagged.flac path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: tagged.flac data source: same
+I/media-retriever-test: titled.wav fd: DURATION = 250
+I/media-retriever-test: titled.wav fd: NUM_TRACKS = 1
+I/media-retriever-test: titled.wav fd: MIMETYPE = audio/x-wav
+I/media-retriever-test: titled.wav fd: HAS_AUDIO = yes
+I/media-retriever-test: titled.wav fd: BITRATE = 130432
+I/media-retriever-test: titled.wav fd: SAMPLERATE = 8000
+I/media-retriever-test: titled.wav fd: BITS_PER_SAMPLE = 16
+I/media-retriever-test: titled.wav fd: picture: null
+I/media-retriever-test: titled.wav path: same
+I/media-retriever-test: titled.wav file Uri: same
+I/media-retriever-test: titled.wav whole fd: same
+I/media-retriever-test: titled.wav path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: titled.wav data source: same
 I/media-retriever-test: no source: title null, picture null
 I/media-retriever-test: missing path: setDataSource: java.lang.IllegalArgumentException: /data/user/0/io.github.kisame76.minato.test.mediaretriever/cache/missing.mp4 does not exist
 I/media-retriever-test: not media: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0x80000000

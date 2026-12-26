@@ -6,6 +6,7 @@ import android.content.res.AssetFileDescriptor;
 import android.media.MediaDataSource;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
@@ -25,9 +26,11 @@ import java.util.zip.CRC32;
  * media-retriever-test: android.media.MediaMetadataRetriever on Minato's own files (tools/make-tagged-samples.sh says
  * how each is made: tagged.mp4 with iTunes and 3GPP tags, cover art, two locations and a turned video; tagged.3gp with
  * 3GPP tags; plain.mp4 with no tag; tagged.ogg, Ogg Opus with comments and a picture; long-cover.mp4, whose cover names
- * more bytes than the file has). On a thread that Application.attachBaseContext starts, each file is read from the
- * APK's asset as a file descriptor with an offset and a length, and every key that answers is logged with the
- * embedded picture's length and CRC-32; then the same file from a copy by its path, by a file Uri, by a whole-file
+ * more bytes than the file has; tagged.mp3 with an ID3v2.3 tag and a cover, tagged-v1.mp3 with an ID3v1.1 tag,
+ * tagged.flac with comments and a picture that is no front cover, titled.wav with a LIST INFO title). On a thread
+ * that Application.attachBaseContext starts, each file is read from the APK's asset as a file descriptor with an offset
+ * and a length (tagged.flac, which the APK holds compressed, from a copy), and every key that answers is logged with
+ * the embedded picture's length and CRC-32; then the same file from a copy by its path, by a file Uri, by a whole-file
  * descriptor, by setDataSource(String, Map) and from its bytes through a MediaDataSource, each logged as "same" when
  * its answers are the fd's. Then the refusals: no source yet, a missing path, a file that is not media, tagged.mp4 cut
  * after its first 4096 bytes and before its last 400, a null path, an http address nobody serves, a data source that
@@ -36,7 +39,8 @@ import java.util.zip.CRC32;
  */
 public class MediaRetrieverApplication extends Application {
     private static final String TAG = "media-retriever-test";
-    private static final String[] FILES = {"tagged.mp4", "tagged.3gp", "plain.mp4", "tagged.ogg", "long-cover.mp4"};
+    private static final String[] FILES = {"tagged.mp4", "tagged.3gp", "plain.mp4", "tagged.ogg",
+            "long-cover.mp4", "tagged.mp3", "tagged-v1.mp3", "tagged.flac", "titled.wav"};
     private static int sLines;
 
     /** A source handed to a new retriever. */
@@ -73,7 +77,9 @@ public class MediaRetrieverApplication extends Application {
             out.write(bytes);
         }
         List<String> first;
-        try (AssetFileDescriptor asset = base.getAssets().openFd(name)) {
+        try (AssetFileDescriptor asset = name.endsWith(".flac") ? new AssetFileDescriptor(
+                ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY), 0, bytes.length)
+                : base.getAssets().openFd(name)) {
             first = answers(r -> r.setDataSource(asset.getFileDescriptor(), asset.getStartOffset(),
                     asset.getLength()), keys, artwork);
         }
