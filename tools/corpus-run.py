@@ -54,7 +54,9 @@ REPO = os.environ.get("MINATO_REPO") or os.path.dirname(TOOLS)
 PROFILE = os.path.join(TOOLS, "corpus.sb")
 HOME = os.path.expanduser("~")
 CONFIGURATION = "1290x2796@3,en-US"  # the iPhone 15 Pro Max's display, as the Java checks start their sessions
-LIFECYCLE = "start,tap:645:1398,swipe:300:1398:1000:1398:200,background,foreground"
+# ActivityInfo's screenOrientation values that force landscape (landscape, sensorLandscape, reverseLandscape,
+# userLandscape), as the App's SessionOrientation reads them: the session starts with the display turned.
+LANDSCAPE = {0, 6, 8, 11}
 FIRST_POST = "apk-run: the first post of window"
 # ActivityMetricsLogger's line for a launch, which our ActivityThread logs at the window's first draw.
 DISPLAYED = re.compile(r"^I/ActivityTaskManager: Displayed (\S+) for user \d+: (\S+)$")
@@ -200,6 +202,63 @@ def native_activity(apk):
             values.get("android.app.func_name") or "ANativeActivity_onCreate")
 
 
+def lifecycle(width, height):
+    """The run's steps on a window of `width` x `height` pixels: a tap at its middle and a swipe along its middle
+    row, from 300/1290 to 1000/1290 of its width, then a background and foreground round. apk-run takes the places
+    in the window's pixels, so a landscape window needs its own."""
+    middle = f"{width // 2}:{height // 2}"
+    row = f"{round(width * 300 / 1290)}:{height // 2}:{round(width * 1000 / 1290)}:{height // 2}"
+    return f"start,tap:{middle},swipe:{row}:200,background,foreground"
+
+
+def launcher_orientation(apk):
+    """The launcher activity's android:screenOrientation, as the importer's AndroidManifest finds the launcher: the
+    first enabled activity or activity-alias with a MAIN and LAUNCHER intent filter, for an alias its target
+    activity's; None when it sets none."""
+    manifests = [node for node in manifest_tree(apk)["children"] if node["tag"] == "manifest"]
+    applications = [node for node in (manifests[0]["children"] if manifests else []) if node["tag"] == "application"]
+    if not applications:
+        return None
+    package, components = manifests[0]["attributes"].get("package", ""), applications[0]["children"]
+
+    def qualify(name):
+        """`.Foo` and `Foo` are relative to the package; a name with a dot inside is absolute."""
+        return package + name if name.startswith(".") else name if "." in name else f"{package}.{name}"
+
+    def launcher(component):
+        filters = [child for child in component["children"] if child["tag"] == "intent-filter"]
+        return any(any(c["tag"] == "action" and c["attributes"].get("name") == "android.intent.action.MAIN"
+                       for c in f["children"]) and
+                   any(c["tag"] == "category" and c["attributes"].get("name") == "android.intent.category.LAUNCHER"
+                       for c in f["children"]) for f in filters)
+
+    for component in components:
+        if component["tag"] not in ("activity", "activity-alias") or not launcher(component):
+            continue
+        if component["attributes"].get("enabled", "true").lower() in ("false", "0x0", "(type 0x12)0x0"):
+            continue
+        element = component
+        if component["tag"] == "activity-alias":
+            target = qualify(component["attributes"].get("targetActivity", ""))
+            element = next((c for c in components if c["tag"] == "activity" and
+                            qualify(c["attributes"].get("name", "")) == target), component)
+        value = re.sub(r"^\(type 0x[0-9a-f]+\)", "", element["attributes"].get("screenOrientation", ""))
+        try:
+            return int(value, 0)
+        except ValueError:
+            return None
+    return None
+
+
+def lifecycle_of(apk):
+    """The steps for the window an APK's session starts with: the iPhone's display, turned when the launcher
+    activity forces landscape."""
+    width, height = (int(n) for n in CONFIGURATION.split("@")[0].split("x"))
+    if launcher_orientation(apk) in LANDSCAPE:
+        width, height = max(width, height), min(width, height)
+    return lifecycle(width, height)
+
+
 def java_code(apk):
     """Whether the APK has Java code, as APKAnalyzer's javaCode decides it: a classes.dex, classes2.dex, ... at its
     top, and a manifest that does not turn its code off (android:hasCode, true by default)."""
@@ -240,7 +299,7 @@ def start_native_activity(app_process_run, apk, package, apk_convert, apk_run, b
                                (f"/sdcard/Android/obb/{package}", "external-obb")):
         command += ["--mount", f"{guest}={os.path.join(run, host_folder)}"]
     command += ["--mount", f"/system={os.path.join(build, 'bionic', 'system')}",
-                "--configuration", CONFIGURATION, "--lifecycle", LIFECYCLE,
+                "--configuration", CONFIGURATION, "--lifecycle", lifecycle_of(apk),
                 "--libraries", f"/system/lib64={system_lib64}", "--libraries", f"{app}/lib/arm64={app_lib64}",
                 "--cwd", "/", "--app-environment", "--env", f"LD_LIBRARY_PATH={app}/lib/arm64",
                 "--argv0", "/system/bin/activity-host", host,
@@ -370,7 +429,7 @@ def run_one(entry, out, seconds, native, build, graphics, gapscan=False, java_pa
                     apk_convert, apk_run, os.path.join(work, "run"),
                     os.path.join(build, "framework-native", "app_process64"),
                     os.path.join(build, "framework", "framework.jar"), apk, record["package"], None, mounts=mounts,
-                    configuration=CONFIGURATION, lifecycle=LIFECYCLE,
+                    configuration=CONFIGURATION, lifecycle=lifecycle_of(apk),
                     environment=["MINATO_GAPSCAN=1"] if gapscan else ())
         except SystemExit as error:
             log += f"\n{error}"
