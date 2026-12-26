@@ -403,6 +403,8 @@ add_executable(proc-access-test suite/proc-access-test.c)
 add_executable(proc-size-test suite/proc-size-test.c)
 # proc-status-test: /proc/self/status's keys and values, and the anonymous inode's block size.
 add_executable(proc-status-test suite/proc-status-test.c)
+# proc-statm-test: /proc/self/statm's numbers against status, and the resident pages growing.
+add_executable(proc-statm-test suite/proc-statm-test.c)
 # thread-proc-test: one thread's comm, stat and status under /proc/self/task, and a new thread's comm.
 add_executable(thread-proc-test suite/thread-proc-test.c)
 # proc-dumpable-test: PR_GET_DUMPABLE and PR_SET_DUMPABLE, and who owns the process's /proc entries either way.

@@ -532,6 +532,23 @@ std::string status(const std::optional<std::pair<std::int32_t, ThreadView>> &one
     return text;
 }
 
+// --- /proc/self/statm ----------------------------------------------------------------------------------
+
+/// Linux 6.6's proc_pid_statm, in the guest's pages: the size, the resident pages, those of them that are files', the
+/// code, 0 (lib), data and stack, 0 (dt); from the counts status gives in kB (VmSize, RssAnon and RssFile, VmExe).
+std::string statm() {
+    task_vm_info_data_t vm{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    ::task_info(::mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vm), &count);
+    const std::uint64_t page = page_size();
+    const auto program = program_ranges();
+    const std::uint64_t size = vm.virtual_size / page, file = vm.external / page, resident = vm.internal / page + file;
+    // task_statm: the code from its first page to the end of its last, and the rest of the size as data and stack.
+    const std::uint64_t text =
+        program.end_code > program.start_code ? (page_up(program.end_code) - page_down(program.start_code)) / page : 0;
+    return std::format("{} {} {} {} 0 {} 0\n", size, resident, file, text, size > text ? size - text : 0);
+}
+
 // --- /proc/self/cmdline --------------------------------------------------------------------------------
 
 /// What Linux 6.6's get_mm_cmdline reads from the argument block as it is now: [arg_start, arg_end); or, when
@@ -1204,8 +1221,8 @@ std::optional<std::pair<std::string, std::vector<ListedEntry>>> served_folder(st
         name = "/proc/" + pid;
         for (const std::string_view each :
              {"task", "fd", "map_files", "fdinfo", "environ", "auxv", "status", "personality", "comm", "syscall",
-              "cmdline", "stat", "maps", "mem", "cwd", "root", "exe", "mountstats", "smaps", "pagemap", "stack",
-              "io"}) {
+              "cmdline", "stat", "statm", "maps", "mem", "cwd", "root", "exe", "mountstats", "smaps", "pagemap",
+              "stack", "io"}) {
             const auto served = stat_entry(name + "/" + std::string(each), false);
             if (!served || served->type == StatEntry::Type::absent) continue;
             const auto type = served->type == StatEntry::Type::directory ? dt_dir
@@ -1540,6 +1557,7 @@ std::optional<long> open(std::string_view path, int linux_flags) {
         if (*entry == "smaps") contents = smaps();
         if (*entry == "cmdline") contents = cmdline();
         if (*entry == "status") contents = status();
+        if (*entry == "statm") contents = statm();
     }
     if (!contents) return std::nullopt;
     return open_written(*contents, std::move(name), linux_flags, 0);
@@ -1674,7 +1692,8 @@ std::optional<StatEntry> stat_entry(std::string_view path, bool follow) {
         if (path == std::format("/proc/{}", ::getpid())) return directory(9);
         return StatEntry{};  // another /proc path the runtime does not serve
     }
-    if (*entry == "stat" || *entry == "maps" || *entry == "smaps" || *entry == "cmdline" || *entry == "status") {
+    if (*entry == "stat" || *entry == "maps" || *entry == "smaps" || *entry == "cmdline" || *entry == "status" ||
+        *entry == "statm") {
         return owns(Type::regular, 0444, 1);
     }
     if (*entry == "task") {

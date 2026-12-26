@@ -1,0 +1,11 @@
+fields: 7
+lib and dt: 0 0
+size >= resident >= shared: yes
+resident, text and data above 0: yes
+size as VmSize: yes
+resident as VmRSS: yes
+shared as RssFile: yes
+64 MiB touched, 48 MiB more resident: yes
+stat: regular file, mode 0444
+listed in /proc/self: yes
+done
