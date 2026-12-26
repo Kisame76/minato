@@ -200,8 +200,9 @@ apk_bionic_library(libnetd_client UNITS apk_netd_client NEEDED libc)
 set(android_sources "${CMAKE_CURRENT_SOURCE_DIR}/../android")
 set(android_generated "${APK_BIONIC_GENERATED}/android")
 file(MAKE_DIRECTORY "${android_generated}")
-foreach(header IN ITEMS asset_manager choreographer configuration data_space hardware_buffer input keycodes looper
-    native_activity native_window native_window_jni rect sensor sharedmem sharedmem_jni surface_texture window)
+foreach(header IN ITEMS asset_manager choreographer configuration data_space font hardware_buffer input keycodes
+    looper native_activity native_window native_window_jni rect sensor sharedmem sharedmem_jni surface_texture
+    system_fonts window)
   file(COPY "${ndk_sysroot_include}/android/${header}.h" DESTINATION "${CMAKE_BINARY_DIR}/ndk_android/include/android")
 endforeach()
 foreach(header IN ITEMS jni zconf zlib)
@@ -263,6 +264,7 @@ add_custom_command(OUTPUT "${android_map}" "${android_stubs}"
   COMMAND ${stubgen} libandroid ${stubgen_tools} --map "${android_map}" --stubs "${android_stubs}"
   DEPENDS "${android_sources}/stubgen.py" "${ndk_stubs}/libandroid.so" VERBATIM)
 apk_bionic_unit(apk_android SOURCES "${android_sources}/looper.cpp" "${android_sources}/configuration.cpp"
+  "${android_sources}/system_fonts.c"
   "${android_sources}/asset_manager.cpp" "${android_sources}/native_activity.cpp" "${android_sources}/input_queue.cpp"
   "${android_sources}/input.cpp" "${android_sources}/choreographer.cpp" "${android_sources}/window_forwards.cpp"
   "${android_sources}/hardware_buffer_forwards.cpp" "${android_sources}/hardware_buffer_jni.cpp"

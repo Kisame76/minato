@@ -1,0 +1,56 @@
+ASystemFontIterator_open: an iterator
+fonts: some
+every font's file: a regular file under /system/fonts/ or /product/fonts/: yes
+every weight within 1 to 1000: yes
+every locale NULL or one tag: yes
+every axis tag four printable characters: yes
+the fonts of the files the guest ships, in order:
+  Roboto-Regular.ttf: weight 100, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=100
+  Roboto-Regular.ttf: weight 200, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=200
+  Roboto-Regular.ttf: weight 300, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=300
+  Roboto-Regular.ttf: weight 400, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=400
+  Roboto-Regular.ttf: weight 500, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=500
+  Roboto-Regular.ttf: weight 600, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=600
+  Roboto-Regular.ttf: weight 700, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=700
+  Roboto-Regular.ttf: weight 800, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=800
+  Roboto-Regular.ttf: weight 900, upright, index 0, locale NULL, axes ital=0 wdth=100 wght=900
+  Roboto-Regular.ttf: weight 100, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=100
+  Roboto-Regular.ttf: weight 200, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=200
+  Roboto-Regular.ttf: weight 300, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=300
+  Roboto-Regular.ttf: weight 400, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=400
+  Roboto-Regular.ttf: weight 500, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=500
+  Roboto-Regular.ttf: weight 600, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=600
+  Roboto-Regular.ttf: weight 700, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=700
+  Roboto-Regular.ttf: weight 800, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=800
+  Roboto-Regular.ttf: weight 900, italic, index 0, locale NULL, axes ital=1 wdth=100 wght=900
+  Roboto-Regular.ttf: weight 100, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=100
+  Roboto-Regular.ttf: weight 200, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=200
+  Roboto-Regular.ttf: weight 300, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=300
+  Roboto-Regular.ttf: weight 400, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=400
+  Roboto-Regular.ttf: weight 500, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=500
+  Roboto-Regular.ttf: weight 600, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=600
+  Roboto-Regular.ttf: weight 700, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=700
+  Roboto-Regular.ttf: weight 800, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=800
+  Roboto-Regular.ttf: weight 900, upright, index 0, locale NULL, axes ital=0 wdth=75 wght=900
+  Roboto-Regular.ttf: weight 100, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=100
+  Roboto-Regular.ttf: weight 200, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=200
+  Roboto-Regular.ttf: weight 300, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=300
+  Roboto-Regular.ttf: weight 400, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=400
+  Roboto-Regular.ttf: weight 500, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=500
+  Roboto-Regular.ttf: weight 600, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=600
+  Roboto-Regular.ttf: weight 700, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=700
+  Roboto-Regular.ttf: weight 800, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=800
+  Roboto-Regular.ttf: weight 900, italic, index 0, locale NULL, axes ital=1 wdth=75 wght=900
+  DroidSansMono.ttf: weight 400, upright, index 0, locale NULL, axes none
+  NotoNaskhArabic-Regular.ttf: weight 400, upright, index 0, locale und-Arab, axes none
+  NotoSansHebrew-Regular.ttf: weight 400, upright, index 0, locale und-Hebr, axes none
+  NotoSansThai-Regular.ttf: weight 400, upright, index 0, locale und-Thai, axes none
+  NotoSansDevanagari-VF.ttf: weight 400, upright, index 0, locale und-Deva, axes wght=400
+  NotoSansDevanagari-VF.ttf: weight 500, upright, index 0, locale und-Deva, axes wght=500
+  NotoSansDevanagari-VF.ttf: weight 600, upright, index 0, locale und-Deva, axes wght=600
+  NotoSansDevanagari-VF.ttf: weight 700, upright, index 0, locale und-Deva, axes wght=700
+  NotoColorEmoji.ttf: weight 400, upright, index 0, locale und-Zsye, axes none
+next after the end: NULL
+a second iterator: as many fonts
+ASystemFontIterator_close and AFont_close of NULL: returned
+done

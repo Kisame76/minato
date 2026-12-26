@@ -59,6 +59,9 @@ LIBRARIES = {
             "ANativeWindow_fromSurface", "ANativeWindow_toSurface",
             # shared memory on memfd_create, as libcutils' memfd path makes it (sharedmem.cpp)
             "ASharedMemory_*",
+            # the system fonts of /system/etc/fonts.xml, as Android 15 answers without minikin's set (system_fonts.c);
+            # AFontMatcher stays unwritten
+            "ASystemFontIterator_*", "AFont_*",
             # forwarded to libnativewindow (hardware_buffer_forwards.cpp, ADR-0058 a)), and a Java HardwareBuffer's
             # buffer through libandroid_runtime (hardware_buffer_jni.cpp)
             "AHardwareBuffer_fromHardwareBuffer", "AHardwareBuffer_toHardwareBuffer",
@@ -202,9 +205,6 @@ KINDS = {
 VALUES = {
     # Resource matching: no match, never better
     "AConfiguration_isBetterThan": "0", "AConfiguration_match": "0",
-    # Fonts: no font exists
-    "AFont_getAxisCount": "0", "AFont_getAxisTag": "0", "AFont_getCollectionIndex": "0", "AFont_getWeight": "0",
-    "AFont_isItalic": "0",
     # Hardware buffers in parcels, which need Binder: INVALID_OPERATION (ADR-0058 a) writes the rest)
     "AHardwareBuffer_readFromParcel": "-ENOSYS", "AHardwareBuffer_writeToParcel": "-ENOSYS",  # STATUS_INVALID_OPERATION
     # Windows in parcels: INVALID_OPERATION

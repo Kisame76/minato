@@ -414,6 +414,9 @@ add_executable(proc-fd-test suite/proc-fd-test.c)
 # sensors-test: libandroid's sensor manager and an event queue without sensors.
 add_executable(sensors-test suite/sensors-test.c)
 target_link_libraries(sensors-test PRIVATE android)
+# system-fonts-test: libandroid's system font iterator and its fonts in a program without Java.
+add_executable(system-fonts-test suite/system-fonts-test.c)
+target_link_libraries(system-fonts-test PRIVATE android)
 # looper-test and configuration-test: ALooper and AConfiguration of libandroid.so (ADR-0028, decision 9).
 # The configuration's newest getters came with API 34.
 add_executable(looper-test suite/looper-test.c)

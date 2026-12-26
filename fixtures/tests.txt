@@ -212,6 +212,9 @@ proc-dumpable-test system
 proc-fd-test system
 # libandroid's sensor manager and an event queue without sensors (the Unity test APK probe: Unity's start).
 sensors-test system
+# libandroid's system font iterator and its fonts: those of /system/etc/fonts.xml, as Android 15 lists them without
+# Java; of the fonts, those of the files the guest ships.
+system-fonts-test system
 # The property area the runtime gives every program (ADR-0039 decisions 4 and 9): its values are ours, and the
 # emulator's differ (its AVD's heap, a userdebug build).
 property-test system runtime-only
