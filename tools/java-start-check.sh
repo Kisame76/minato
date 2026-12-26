@@ -64,8 +64,9 @@
 # sees "file:"), webview-splash-test and webview-redirect-test (redirects from the app's own loopback server over
 # http: on iOS that cleartext goes through App Transport Security) and webview-cookie-sites-test (third-party cookies
 # between two sites of that server) and webview-commit-test (a splash taken away at each of WebViewClient's points)
-# and webview-reveal-test (a WebView faded in, shown late or in a parent with a layer; its window shows transparent
-# pixels where Android's shows the page). webview-cleartext-test (ADR-0079) runs on the iPhone only, against the
+# and webview-override-test (the app asked before a navigation) and webview-reveal-test (a WebView faded in, shown
+# late or in a parent with a layer; its window shows transparent pixels where Android's shows the page).
+# webview-cleartext-test (ADR-0079) runs on the iPhone only, against the
 # expected lines of webview-app-check's named limits: the device's WebKit must report each refused load as the Mac's
 # does (round 2's image, stylesheet, script and fetch). The iPhone needs Wi-Fi for the test's LAN address.
 # views-test (ADR-0043's test 1: views, a TextView and a Button drawn in software) runs on the iPhone only, whose screen
@@ -232,6 +233,7 @@ APPS=("app-start-test io.github.kisame76.minato.test.appstart" "context-test io.
       "webview-redirect-test io.github.kisame76.minato.test.webviewredirect"
       "webview-cookie-sites-test io.github.kisame76.minato.test.webviewcookiesites"
       "webview-commit-test io.github.kisame76.minato.test.webviewcommit"
+      "webview-override-test io.github.kisame76.minato.test.webviewoverride"
       "webview-reveal-test io.github.kisame76.minato.test.webviewreveal"
       "documents-tree-test io.github.kisame76.minato.test.documentstree"
       "storage-space-test io.github.kisame76.minato.test.storagespace"
@@ -4099,6 +4101,7 @@ run_one webview-splash-test io.github.kisame76.minato.test.webviewsplash
 run_one webview-redirect-test io.github.kisame76.minato.test.webviewredirect
 run_one webview-cookie-sites-test io.github.kisame76.minato.test.webviewcookiesites
 run_one webview-commit-test io.github.kisame76.minato.test.webviewcommit
+run_one webview-override-test io.github.kisame76.minato.test.webviewoverride
 if wanted webview-reveal-test; then
   # The page shows through the window's transparent pixels, where Android's window has the page's own.
   sed 's/ shows page$/ shows transparent/' fixtures/expected/webview-reveal-test.logcat \

@@ -7,7 +7,8 @@
 # webview-prompt-bridge-test (an asset page that calls the app through prompt()) and webview-splash-test (a splash,
 # then a WebView) and webview-redirect-test (redirects a page meets on the network, from the app's own loopback
 # server) and webview-cookie-sites-test (third-party cookies between two sites of that server) and
-# webview-commit-test (a splash taken away at each of WebViewClient's points apps use) and webview-reveal-test (a
+# webview-commit-test (a splash taken away at each of WebViewClient's points apps use) and webview-override-test
+# (when the WebView asks the app before a navigation, shouldOverrideUrlLoading) and webview-reveal-test (a
 # WebView faded in, shown late or in a parent with a hardware layer) and webview-cleartext-test with its twin
 # webview-cleartext-test-27 (Android's cleartext policy and mixed content modes, ADR-0079). The WebView trace
 # is on (MINATO_WEBVIEW_TRACE=1), as a check's guest log has it; its lines are not compared. The run's home folder is the check's own (CFFIXED_USER_HOME), removed before and after.
@@ -31,7 +32,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $# -eq 0 ]]; then
   set -- webview-localhost-test webview-prompt-bridge-test webview-splash-test webview-redirect-test \
-    webview-cookie-sites-test webview-commit-test webview-reveal-test webview-cleartext-test webview-cleartext-test-27
+    webview-cookie-sites-test webview-commit-test webview-override-test webview-reveal-test webview-cleartext-test \
+    webview-cleartext-test-27
 fi
 
 # Every app process registers hwui's natives and loads the fonts of bionic's /system (ADR-0043 test 2): shared
@@ -62,6 +64,7 @@ for run in "${runs[@]}"; do
     webview-redirect-test) package=io.github.kisame76.minato.test.webviewredirect ;;
     webview-cookie-sites-test) package=io.github.kisame76.minato.test.webviewcookiesites ;;
     webview-commit-test) package=io.github.kisame76.minato.test.webviewcommit ;;
+    webview-override-test) package=io.github.kisame76.minato.test.webviewoverride ;;
     webview-reveal-test) package=io.github.kisame76.minato.test.webviewreveal ;;
     webview-cleartext-test | webview-cleartext-test-27) package=io.github.kisame76.minato.test.webviewcleartext ;;
     *) echo "webview-app-check: unknown app $app" >&2; exit 2 ;;

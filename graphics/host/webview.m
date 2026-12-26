@@ -55,7 +55,17 @@
 //   list is attached; a list WebKit does not compile gives way to one that blocks all cleartext, and without either
 //   the view loads nothing. Named difference: WebKit blocks an https page's active mixed content in every mixed
 //   content mode.
-// Not here (later steps): shouldOverrideUrlLoading, the JavaScript bridge, new windows, downloads and permissions.
+// - Navigations the page, the user or a redirect starts ask the app first (shouldOverrideUrlLoading, ADR-0056 decision
+//   5), where Android 15's WebView asks (webview-override-test): a GET of the main frame, or of a subframe of a scheme
+//   other than http, https and about, never the host's own loads (the app's loads, back and forward, the error page)
+//   or the app's reload unless they redirect, nor a fragment of the frame's own document. A NAVIGATION record
+//   "override" carries the URL, the frame, whether it is a redirect and whether the user started it (WebKit's private
+//   flags); WebKit's decision waits for the answer, and the app's true cancels the navigation, which starts no page
+//   (a redirect of the main frame the guest ends with onPageFinished). An app that does not answer within 10 s leaves
+//   it to the WebView (said once); at the view's end it is cancelled. A fragment of the main frame's document ends
+//   with onPageFinished, a scheme nothing takes starts its page before ERR_UNKNOWN_URL_SCHEME, and the app's
+//   evaluateJavascript runs without a user gesture, as Android's do.
+// Not here (later steps): new windows, downloads and permissions.
 #import <Foundation/Foundation.h>
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
@@ -480,6 +490,33 @@ static BOOL same_load(NSURL *url, NSURL *base) {
     return url.query == expected.query || [url.query isEqualToString:expected.query];
 }
 
+/// Whether `url` is a fragment of the document at `current`: the same URL but for the fragment.
+static BOOL same_document(NSURL *url, NSURL *current) {
+    if (current == nil) return NO;
+    NSURLComponents *a = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    NSURLComponents *b = [NSURLComponents componentsWithURL:current resolvingAgainstBaseURL:NO];
+    a.fragment = nil;
+    b.fragment = nil;
+    return a.URL != nil && [a.URL isEqual:b.URL];
+}
+
+/// The scheme of `url` as the app sees it: minato-asset is its file, fallback B's minato-http(s) its http(s).
+static NSString *app_scheme(NSURL *url) {
+    NSString *scheme = url.scheme.lowercaseString;
+    if ([scheme isEqualToString:@"minato-asset"]) return @"file";
+    return [scheme hasPrefix:@"minato-"] ? [scheme substringFromIndex:@"minato-".length] : scheme;
+}
+
+/// One of WKNavigationAction's private flags (WKNavigationActionPrivate.h: _isRedirect, _isUserInitiated), asked for
+/// only where WebKit answers it. Private API: if a WebKit drops one, a redirect is asked about as a navigation of its
+/// own (a redirect of the app's load too, as it matches none of the host's loads) and no navigation has a gesture.
+static BOOL action_flag(WKNavigationAction *action, NSString *name) {
+    const SEL flag = NSSelectorFromString(name);
+    return [action respondsToSelector:flag] && ((BOOL (*)(id, SEL))objc_msgSend)(action, flag);
+}
+
+static BOOL unanswered_said;  // the line for an app that did not answer shouldOverrideUrlLoading, once per process
+
 /// The compiled content rule list for `json`, once per process for each list (WebKit's store keeps it by the JSON's
 /// hash), on the main queue; nil when WebKit does not compile it.
 static void compiled_rule_list(NSString *json, void (^done)(WKContentRuleList *)) {
@@ -549,6 +586,9 @@ static void compiled_rule_list(NSString *json, void (^done)(WKContentRuleList *)
 @property(nonatomic) BOOL dataLoad;                               // the next main-frame navigation is a data load
 @property(nonatomic, strong) NSURL *dataURL;                      // its base URL
 @property(nonatomic, strong) NSURL *errorURL;                     // the error page's base URL, the failed one
+@property(nonatomic, strong) NSMutableArray<NSURL *> *ownLoads;   // the host's main-frame loads not decided yet
+@property(nonatomic) BOOL appReload;                              // the app's reload comes
+@property(nonatomic) BOOL taken;                                  // the app took the main frame's navigation
 @end
 
 /// The network for the pages' requests the apps do not answer: one session for the process, without cookies of its
@@ -711,6 +751,7 @@ static NSDictionary *decoded_headers(NSDictionary *headers) {
         _target = -1;
         _waiting = [NSMutableDictionary new];
         _resources = [NSMutableDictionary new];
+        _ownLoads = [NSMutableArray new];
     }
     return self;
 }
@@ -1035,6 +1076,7 @@ static WKWebsiteDataStore *data_store(id identifier) {
     } else if ([name isEqualToString:@"loadDataWithBaseURL"]) {
         [self loadData:call];
     } else if ([name isEqualToString:@"reload"]) {
+        self.appReload = YES;
         [view reload];
     } else if ([name isEqualToString:@"stopLoading"]) {
         [view stopLoading];
@@ -1122,6 +1164,7 @@ static WKWebsiteDataStore *data_store(id identifier) {
 /// Loads `item`, the coming commit's entry.
 - (void)open:(MinatoWebItem *)item {
     self.pending = item;
+    [self own:item.request != nil ? item.request.URL : item.baseURL];
     if (item.error) {
         [self.view loadRequest:item.request];  // fails again, and its error page commits at the entry
     } else if (item.request != nil) {
@@ -1155,9 +1198,18 @@ static WKWebsiteDataStore *data_store(id identifier) {
         answer(nil);
         return;
     }
-    [self.view evaluateJavaScript:script completionHandler:^(id value, NSError *error) {
+    void (^done)(id, NSError *) = ^(id value, NSError *error) {
         answer(error != nil ? nil : value);
-    }];
+    };
+    // Android's evaluateJavascript runs without a user gesture (webview-override-test); WebKit's public call runs with
+    // one, its private _evaluateJavaScriptWithoutUserGesture:completionHandler: (WKWebViewPrivate.h) without, asked
+    // for only where WebKit has it.
+    const SEL quiet = NSSelectorFromString(@"_evaluateJavaScriptWithoutUserGesture:completionHandler:");
+    if ([self.view respondsToSelector:quiet]) {
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(self.view, quiet, script, done);
+    } else {
+        [self.view evaluateJavaScript:script completionHandler:done];
+    }
 }
 
 /// The guest's ANSWER to a record that waits.
@@ -1655,17 +1707,128 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
 
 // MARK: WKNavigationDelegate
 
+/// A navigation: the app is asked first where Android asks it (shouldOverrideUrlLoading, -asks:), and the decision
+/// waits for its answer, without blocking the main thread; then, unless the app took the navigation, the rest decides
+/// as before (-decide:).
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
                                                          preferences:(WKWebpagePreferences *)preferences
                                                      decisionHandler:(void (^)(WKNavigationActionPolicy,
                                                                                WKWebpagePreferences *))decision {
     id javaScript = self.settings[@"javaScript"];
     preferences.allowsContentJavaScript = javaScript == nil || [javaScript boolValue];
+    if (![self asks:action]) {
+        [self decide:action in:webView preferences:preferences decision:decision];
+        return;
+    }
+    __weak MinatoWebView *weakSelf = self;
+    [self ask:action answered:^(BOOL taken) {
+        MinatoWebView *view = weakSelf;
+        if (taken || view == nil || view.view != webView) {
+            if (taken && action.targetFrame.isMainFrame) view.taken = YES;
+            decision(WKNavigationActionPolicyCancel, preferences);
+            return;
+        }
+        [view decide:action in:webView preferences:preferences decision:decision];
+    }];
+}
+
+/// Notes a main-frame load the host makes itself (the app's loads, back and forward, the error page, fallback B's
+/// rewrite), which the app is not asked about.
+- (void)own:(NSURL *)url {
+    if (url == nil) return;
+    if (self.ownLoads.count >= 8) [self.ownLoads removeObjectAtIndex:0];
+    [self.ownLoads addObject:url];
+}
+
+/// Whether `action` is one of the host's own main-frame loads: taken off the list, with each older one, which WebKit
+/// then never decided (a load another replaced).
+- (BOOL)ownLoad:(WKNavigationAction *)action {
+    if (action.navigationType == WKNavigationTypeLinkActivated ||
+        action.navigationType == WKNavigationTypeFormSubmitted) {
+        return NO;
+    }
+    for (NSUInteger i = 0; i < self.ownLoads.count; i++) {
+        if (same_load(action.request.URL, self.ownLoads[i])) {
+            [self.ownLoads removeObjectsInRange:NSMakeRange(0, i + 1)];
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/// Whether the app is asked about `action`, as Android 15's WebView asks (webview-override-test on the AVD): a GET that
+/// the page, the user or a redirect started, of the main frame, or of a subframe of a scheme other than http, https
+/// and about. Not the host's own loads, the app's reload or a back or forward, unless they redirect; not a new
+/// window's (WebKit asks with no target frame); and not a fragment of the frame's own document, which Android's
+/// WebView navigates within the document without asking, where WebKit asks.
+- (BOOL)asks:(WKNavigationAction *)action {
+    WKFrameInfo *frame = action.targetFrame;
+    NSURL *url = action.request.URL;
+    if (frame == nil || url == nil) return NO;
+    const BOOL main = frame.isMainFrame;
+    const BOOL own = main && [self ownLoad:action];
+    const WKNavigationType type = action.navigationType;
+    const BOOL appReload = main && type == WKNavigationTypeReload && self.appReload;
+    if (main) self.appReload = NO;
+    NSString *method = action.request.HTTPMethod.uppercaseString;
+    if (method.length > 0 && ![method isEqualToString:@"GET"]) return NO;
+    if (!action_flag(action, @"_isRedirect") && (own || appReload || type == WKNavigationTypeBackForward)) {
+        return NO;
+    }
+    // Back and forward load the entry again from its first URL, whose redirects Android's history load never makes.
+    if (main && self.target >= 0) return NO;
+    NSString *scheme = app_scheme(url);
+    if (!main && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] ||
+                  [scheme isEqualToString:@"about"])) {
+        return NO;
+    }
+    return !(type != WKNavigationTypeReload && type != WKNavigationTypeBackForward && url.fragment != nil &&
+             (same_document(url, frame.request.URL) || (main && same_document(url, self.view.URL))));
+}
+
+/// The NAVIGATION record "override", which waits for the guest's answer {"override"}: `answered` with whether the
+/// app took the navigation; taken at the view's end, and left to the WebView after 10 s, said once per process.
+- (void)ask:(WKNavigationAction *)action answered:(void (^)(BOOL))answered {
+    const uint64_t rid = next_record_id();
+    [self wait:rid
+        answered:^(NSData *payload, int fd, int64_t offset, int64_t length) {
+            (void)offset;
+            (void)length;
+            if (fd >= 0) close(fd);
+            [self.waiting removeObjectForKey:@(rid)];
+            NSDictionary *answer = payload != nil ? [NSJSONSerialization JSONObjectWithData:payload options:0 error:nil]
+                                                  : nil;
+            answered(payload == nil || ([answer isKindOfClass:NSDictionary.class] && [answer[@"override"] boolValue]));
+        }
+        fallback:^{
+            if (!unanswered_said) {
+                unanswered_said = YES;
+                fprintf(stderr, "W/MinatoWebView: the app did not answer shouldOverrideUrlLoading within 10 s; the "
+                                "navigation goes on\n");
+            }
+            answered(NO);
+        }];
+    post(self.token, APKRT_WEBVIEW_REC_NAVIGATION, rid, @{
+        @"phase" : @"override",
+        @"url" : either(action.request.URL.absoluteString, @""),
+        @"mainFrame" : @(action.targetFrame.isMainFrame),
+        @"redirect" : @(action_flag(action, @"_isRedirect")),
+        @"gesture" : @(action_flag(action, @"_isUserInitiated"))
+    });
+}
+
+/// A navigation the app left to the WebView or was not asked about: fallback B's rewrite, the cleartext policy, the
+/// trace, in this order.
+- (void)decide:(WKNavigationAction *)action
+             in:(WKWebView *)webView
+    preferences:(WKWebpagePreferences *)preferences
+       decision:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decision {
     NSURL *own = self.ownHostsRewritten && action.targetFrame.isMainFrame ? own_host_url(action.request.URL) : nil;
     if (own != nil && own != action.request.URL) {  // fallback B: a link of the page to the app's own host
         NSMutableURLRequest *request = [action.request mutableCopy];
         request.URL = own;
         decision(WKNavigationActionPolicyCancel, preferences);
+        [self own:own];
         [webView loadRequest:request];
         return;
     }
@@ -1816,6 +1979,7 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
 - (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
     (void)navigation;
     self.committing = YES;
+    self.taken = NO;
     self.heldTitle = nil;
     self.startPosted = NO;
     if (self.errorPage) return;
@@ -1841,6 +2005,15 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
         coming.url = webView.URL.absoluteString;  // getUrl answers the redirect's end, getOriginalUrl the request's
         coming.viewURL = nil;
     }
+}
+
+/// WebKit's private same-document callback (WKNavigationDelegatePrivate.h, asked for only where WebKit has it): a
+/// fragment of the main frame's document (type 0, an anchor navigation) ends with onPageFinished at its URL and no
+/// onPageStarted, as Android 15's does (webview-override-test); the History API's are not measured and not told.
+- (void)_webView:(WKWebView *)webView navigation:(WKNavigation *)navigation didSameDocumentNavigation:(NSInteger)type {
+    (void)navigation;
+    if (type != 0 || self.errorPage || webView.URL == nil) return;
+    [self navigation:@"finished" url:webView.URL.absoluteString];
 }
 
 - (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
@@ -1950,7 +2123,22 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
 
 /// A main-frame load that failed: its error, onPageFinished, then Chromium's error page at its URL.
 - (void)failed:(NSError *)error url:(NSString *)url {
-    [self postStarted];
+    // WebKit's "frame load interrupted by policy change" (WebKitErrorDomain 102): a load that became a download, or a
+    // redirect the app took (shouldOverrideUrlLoading), which Android 15 starts no page for.
+    const BOOL interrupted = [error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102;
+    int code;
+    NSString *description;
+    chromium_error(error, &code, &description);
+    NSString *failed = either(url, @"");
+    if (code == -10 && (!self.startPosted || !self.committing) && !self.errorPage) {
+        // A scheme nothing takes: Android 15 starts its page at that URL first (webview-override-test), where WebKit
+        // started no load for it or one with the page that asked for it as its URL.
+        self.startPosted = YES;
+        [self navigation:@"started" url:failed];
+    } else if (!interrupted || !self.taken) {
+        [self postStarted];
+    }
+    if (interrupted) self.taken = NO;
     [self navigationTrace:[NSString stringWithFormat:@"failed domain=%@ code=%ld",
                                                      [error.domain isEqualToString:NSURLErrorDomain] ? @"url"
                                                      : [error.domain isEqualToString:@"WebKitErrorDomain"] ? @"webkit"
@@ -1958,17 +2146,12 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
                                                      (long)error.code]];
     [self tallyTrace:@"failed"];
     if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return;
-    // WebKit's "frame load interrupted by policy change" (WebKitErrorDomain 102): a load that became a download.
-    if ([error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102) return;
+    if (interrupted) return;
     if (self.errorPage) {
         self.errorPage = NO;
         return;
     }
     self.committing = NO;
-    int code;
-    NSString *description;
-    chromium_error(error, &code, &description);
-    NSString *failed = either(url, @"");
     post(self.token, APKRT_WEBVIEW_REC_ERROR, 0,
          @{@"mainFrame" : @YES, @"code" : @(code), @"description" : description, @"url" : failed});
     [self navigation:@"finished" url:failed];
@@ -1980,6 +2163,7 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
     self.pending = entry;
     self.errorPage = YES;
     self.errorURL = [NSURL URLWithString:failed];
+    [self own:self.errorURL];
     [self.view loadHTMLString:kErrorPage baseURL:self.errorURL];
 }
 

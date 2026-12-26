@@ -691,8 +691,9 @@ enum apkrt_webview_record_type {
     APKRT_WEBVIEW_REC_PLACED,       // the view's frame changed (the answer to PLACE)
     APKRT_WEBVIEW_REC_DESTROYED,    // the host took the view away
     APKRT_WEBVIEW_REC_NAVIGATION,   // a navigation event; its payload carries the phase -- onPageStarted,
-                                    // onPageFinished, doUpdateVisitedHistory, or shouldOverrideUrlLoading, which
-                                    // waits for an ANSWER
+                                    // onPageFinished, doUpdateVisitedHistory, or "override" (shouldOverrideUrlLoading:
+                                    // {"url", "mainFrame", "redirect", "gesture"}), which waits for an ANSWER
+                                    // {"override": true to cancel the navigation}
     APKRT_WEBVIEW_REC_JS_RESULT,    // the answer to a CALL (evaluateJavascript), by request_id
     APKRT_WEBVIEW_REC_JS_BRIDGE,    // an addJavascriptInterface call into the guest; waits for an ANSWER: the call
                                     // {"object", "method", "args"}, answered {"value"} or {"error"} (ADR-0056 c3)

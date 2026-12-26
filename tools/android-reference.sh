@@ -1355,6 +1355,12 @@ run_app() {
     webview-cookie-sites-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.SitesActivity
       ;;
+    # webview-override-test (ADR-0056): when a WebView asks its app before a navigation (shouldOverrideUrlLoading),
+    # with pages the app serves itself over http on 127.0.0.1, and a WebView without a client. It ends with "done".
+    webview-override-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.OverrideActivity
+      limit=120
+      ;;
     # webview-cleartext-test (ADR-0079): Android's cleartext policy and mixed content modes in a WebView, with a server
     # the app runs itself (127.0.0.1 permitted; localhost and the device's own network address refused).
     # webview-cleartext-test-27 is its twin of target SDK 27, which permits cleartext without a flag. Each logs under

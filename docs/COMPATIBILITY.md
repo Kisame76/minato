@@ -186,9 +186,9 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   `file:`. A page also shows under a window's theme background (a splash that the app takes away once the page is
   ready), and `onPageCommitVisible`, `getContentHeight` and a `PictureListener` answer as they do on Android; the eight
   WebView test pages behave the same on the iPhone.
-  Not there yet: the app is not asked before a link opens (`shouldOverrideUrlLoading`), so a link with the app's own
-  scheme, as many sign-ins end with, does not reach it; pages that open a new window, downloads (`DownloadListener`),
-  HTTP sign-in and a page's request for the camera, the microphone or the location do not reach the app either.
+  The app is asked before a link or a redirect opens (`shouldOverrideUrlLoading`), so a sign-in that ends with the
+  app's own scheme reaches it. Not there yet: pages that open a new window, downloads (`DownloadListener`), HTTP
+  sign-in and a page's request for the camera, the microphone or the location do not reach the app.
 
 **Partly closed:**
 

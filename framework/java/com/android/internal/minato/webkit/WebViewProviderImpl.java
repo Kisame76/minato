@@ -1,6 +1,8 @@
 package com.android.internal.minato.webkit;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -142,6 +144,8 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
     private final WebView.PrivateAccess mPrivate;
     private final WebSettings mSettings;
     private volatile WebViewClient mClient = new WebViewClient(); // read by the resource threads too
+    /** Whether the app set a client: without one a navigation the page starts goes to the activity (override). */
+    private boolean mHasClient;
     private WebChromeClient mChromeClient;
     private WebViewRenderProcessClient mRenderProcessClient;
     private int mBackgroundColor = Color.WHITE;
@@ -524,7 +528,11 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
         public void onRecord(int type, long requestId, JSONObject record) {
             switch (type) {
                 case WebViewChannel.REC_NAVIGATION:
-                    navigation(record);
+                    if (requestId != 0 && record.optString("phase").equals("override")) {
+                        override(requestId, record);
+                    } else {
+                        navigation(record);
+                    }
                     break;
                 case WebViewChannel.REC_PROGRESS:
                     mProgress = record.optInt("progress", 100);
@@ -786,6 +794,84 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
             default:
                 break;
         }
+    }
+
+    /**
+     * The host asks before a navigation that the page, a redirect or the user started (ADR-0056 decision 5), where
+     * Android 15's WebView asks (webview-override-test on the AVD): never for the app's own loads, reloads, back and
+     * forward unless they redirect, for a POST or for a subframe of http, https or about. The client's
+     * shouldOverrideUrlLoading answers, whose request form calls the String form unless the app overrides it, as on
+     * Android; without a client the WebView's activity is asked to start the link (browsingIntent). The answer
+     * {"override": true} cancels the navigation.
+     */
+    private void override(long requestId, JSONObject record) {
+        String url = url(record, "url");
+        Request request = new Request(url, record.optBoolean("mainFrame"), record.optBoolean("redirect"),
+                record.optBoolean("gesture"));
+        boolean override = mHasClient ? mClient.shouldOverrideUrlLoading(mWebView, request)
+                : browsingIntent(url != null ? url : "", request.hasGesture(), request.isRedirect());
+        if (TRACE) {
+            trace("override " + traced(url) + (record.optBoolean("mainFrame") ? " main" : " sub")
+                    + (override ? " taken" : " left"));
+        }
+        try {
+            mChannel.answer(requestId, new JSONObject().put("override", override));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        // A redirect of the main frame that the app took ends with onPageFinished at its URL, without onPageStarted,
+        // as Android 15's does (webview-override-test).
+        if (override && request.isRedirect() && request.isForMainFrame()) mClient.onPageFinished(mWebView, url);
+    }
+
+    /**
+     * A WebView without a client, as Android 15's (webview-override-test logs its intents): a navigation without a
+     * gesture that is no redirect is refused, about: stays in the WebView, and any other URL becomes an intent
+     * (Intent.parseUri with URI_INTENT_SCHEME), made safe (BROWSABLE, no component, the selector too) and naming the
+     * app (Browser.EXTRA_APPLICATION_ID), which the WebView's activity starts. Whether the WebView leaves the URL: true
+     * once the start went out, false where nothing takes it and the WebView loads it.
+     */
+    private boolean browsingIntent(String url, boolean gesture, boolean redirect) {
+        if (!gesture && !redirect) {
+            Log.w(TAG, "Denied starting an intent without a user gesture");
+            return true;
+        }
+        if (url.startsWith("about:")) {
+            return false;
+        }
+        Intent intent;
+        try {
+            intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+        } catch (Exception e) {
+            Log.w(TAG, "Bad URI for an intent");
+            return false;
+        }
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        intent.setComponent(null);
+        Intent selector = intent.getSelector();
+        if (selector != null) {
+            selector.addCategory(Intent.CATEGORY_BROWSABLE);
+            selector.setComponent(null);
+        }
+        Context context = mWebView.getContext();
+        intent.putExtra("com.android.browser.application_id", context.getPackageName());
+        Context activity = context;
+        while (activity instanceof ContextWrapper && !(activity instanceof android.app.Activity)) {
+            activity = ((ContextWrapper) activity).getBaseContext();
+        }
+        if (!(activity instanceof android.app.Activity)) {
+            Log.w(TAG, "Cannot call startActivity on non-activity context.");
+            return false;
+        }
+        try {
+            activity.startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            Log.w(TAG, "No application can handle the link");
+        } catch (SecurityException e) {
+            Log.w(TAG, "SecurityException when starting an intent for the link");
+        }
+        return false;
     }
 
     private void error(JSONObject record) {
@@ -1057,10 +1143,15 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
         @Override protected WebBackForwardList clone() { return new History(mItems, mIndex); }
     }
 
-    /** The request of an error record: a GET without a gesture, as the host reports a failed load. */
+    /**
+     * A request: of an error record, a GET without a gesture, as the host reports a failed load; of a navigation the
+     * host asks about, a GET whose headers are null, as Android 15's shouldOverrideUrlLoading has it.
+     */
     private static final class Request implements WebResourceRequest {
         private final Uri mUrl;
         private final boolean mMainFrame;
+        private final boolean mRedirect;
+        private final boolean mGesture;
         private final String mMethod;
         private final Map<String, String> mHeaders;
 
@@ -1068,17 +1159,28 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
             this(url, mainFrame, "GET", Collections.emptyMap());
         }
 
+        Request(String url, boolean mainFrame, boolean redirect, boolean gesture) {
+            this(url, mainFrame, redirect, gesture, "GET", null);
+        }
+
         Request(String url, boolean mainFrame, String method, Map<String, String> headers) {
+            this(url, mainFrame, false, false, method, headers);
+        }
+
+        Request(String url, boolean mainFrame, boolean redirect, boolean gesture, String method,
+                Map<String, String> headers) {
             mUrl = url != null ? Uri.parse(url) : Uri.EMPTY;
             mMainFrame = mainFrame;
+            mRedirect = redirect;
+            mGesture = gesture;
             mMethod = method;
             mHeaders = headers;
         }
 
         @Override public Uri getUrl() { return mUrl; }
         @Override public boolean isForMainFrame() { return mMainFrame; }
-        @Override public boolean isRedirect() { return false; }
-        @Override public boolean hasGesture() { return false; }
+        @Override public boolean isRedirect() { return mRedirect; }
+        @Override public boolean hasGesture() { return mGesture; }
         @Override public String getMethod() { return mMethod; }
         @Override public Map<String, String> getRequestHeaders() { return mHeaders; }
     }
@@ -1293,7 +1395,12 @@ final class WebViewProviderImpl implements WebViewProvider, WebViewProvider.View
         response.sendToTarget();
     }
 
-    @Override public void setWebViewClient(WebViewClient client) { mClient = client; }
+    @Override
+    public void setWebViewClient(WebViewClient client) {
+        mHasClient = client != null;
+        mClient = client != null ? client : new WebViewClient();
+    }
+
     @Override public WebViewClient getWebViewClient() { return mClient; }
     @Override public WebViewRenderProcess getWebViewRenderProcess() { return null; }
 

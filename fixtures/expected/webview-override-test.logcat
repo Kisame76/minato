@@ -1,0 +1,101 @@
+I/webview-override-test: round 1 started A/go?to=%2Fplain%3Fn%3D1
+I/webview-override-test: round 1 finished A/go?to=%2Fplain%3Fn%3D1
+I/webview-override-test: round 1 override A/plain?n=1 main yes redirect no gesture no GET headers null
+I/webview-override-test: round 1 started A/plain?n=1
+I/webview-override-test: round 1 finished A/plain?n=1
+I/webview-override-test: round 2 started A/plain?n=1
+I/webview-override-test: round 2 finished A/plain?n=1
+I/webview-override-test: round 3 override A/plain?n=3 main yes redirect yes gesture no GET headers null
+I/webview-override-test: round 3 started A/plain?n=3
+I/webview-override-test: round 3 finished A/plain?n=3
+I/webview-override-test: round 4 started A/plain?n=1
+I/webview-override-test: round 4 finished A/plain?n=1
+I/webview-override-test: round 5 started A/plain?n=3
+I/webview-override-test: round 5 finished A/plain?n=3
+I/webview-override-test: round 6 started A/click?to=%2Fredirect%3Fto%3D%252Fplain%253Fn%253D6
+I/webview-override-test: round 6 finished A/click?to=%2Fredirect%3Fto%3D%252Fplain%253Fn%253D6
+I/webview-override-test: round 6 override A/redirect?to=%2Fplain%3Fn%3D6 main yes redirect no gesture no GET headers null
+I/webview-override-test: round 6 override A/plain?n=6 main yes redirect yes gesture no GET headers null
+I/webview-override-test: round 6 started A/plain?n=6
+I/webview-override-test: round 6 finished A/plain?n=6
+I/webview-override-test: round 7 started A/form?method=post
+I/webview-override-test: round 7 finished A/form?method=post
+I/webview-override-test: round 7 started A/plain
+I/webview-override-test: round 7 finished A/plain
+I/webview-override-test: round 8 started A/form?method=get
+I/webview-override-test: round 8 finished A/form?method=get
+I/webview-override-test: round 8 override A/plain?n=get main yes redirect no gesture no GET headers null
+I/webview-override-test: round 8 started A/plain?n=get
+I/webview-override-test: round 8 finished A/plain?n=get
+I/webview-override-test: round 9 started A/go?to=myapp%3A%2F%2Fcallback%3Fcode%3D9
+I/webview-override-test: round 9 finished A/go?to=myapp%3A%2F%2Fcallback%3Fcode%3D9
+I/webview-override-test: round 9 override myapp://callback?code=9 main yes redirect no gesture no GET headers null, taken
+I/webview-override-test: round 9 page stayed A/go?to=myapp%3A%2F%2Fcallback%3Fcode%3D9
+I/webview-override-test: round 10 override myapp://callback?code=10 main yes redirect yes gesture no GET headers null, taken
+I/webview-override-test: round 10 finished myapp://callback?code=10
+I/webview-override-test: round 11 started A/go?to=myapp%3A%2F%2Fcallback%3Fcode%3D11
+I/webview-override-test: round 11 finished A/go?to=myapp%3A%2F%2Fcallback%3Fcode%3D11
+I/webview-override-test: round 11 override myapp://callback?code=11 main yes redirect no gesture no GET headers null
+I/webview-override-test: round 11 started myapp://callback?code=11
+I/webview-override-test: round 11 error -10 net::ERR_UNKNOWN_URL_SCHEME main myapp://callback?code=11
+I/webview-override-test: round 11 finished myapp://callback?code=11
+I/webview-override-test: round 12 started A/frames
+I/webview-override-test: round 12 override myapp://frame main no redirect no gesture no GET headers null, taken
+I/webview-override-test: round 12 override data:text/html,sub main no redirect no gesture no GET headers null
+I/webview-override-test: round 12 finished A/frames
+I/webview-override-test: round 12 page frames
+I/webview-override-test: round 13 started A/reload
+I/webview-override-test: round 13 finished A/reload
+I/webview-override-test: round 13 override A/reload main yes redirect no gesture no GET headers null
+I/webview-override-test: round 13 started A/reload
+I/webview-override-test: round 13 finished A/reload
+I/webview-override-test: round 13 page reloaded
+I/webview-override-test: round 14 override A/plain?n=14 main yes redirect no gesture no GET headers null
+I/webview-override-test: round 14 started A/plain?n=14
+I/webview-override-test: round 14 finished A/plain?n=14
+I/webview-override-test: round 15 started A/hash
+I/webview-override-test: round 15 finished A/hash
+I/webview-override-test: round 15 finished A/hash#part
+I/webview-override-test: round 15 finished A/hash#part2
+I/webview-override-test: round 15 page hash #part2
+I/webview-override-test: round 16 started A/data
+I/webview-override-test: round 16 finished A/data
+I/webview-override-test: round 16 override A/plain?n=16 main yes redirect no gesture no GET headers null
+I/webview-override-test: round 16 started A/plain?n=16
+I/webview-override-test: round 16 finished A/plain?n=16
+I/webview-override-test: round 17 started data:text/html;base64,...
+I/webview-override-test: round 17 finished data:text/html;base64,...
+I/webview-override-test: round 17 override A/plain?n=17 main yes redirect no gesture no GET headers null
+I/webview-override-test: round 17 started A/plain?n=17
+I/webview-override-test: round 17 finished A/plain?n=17
+I/webview-override-test: round 18 started A/go?to=%2Fplain%3Fn%3D18
+I/webview-override-test: round 18 finished A/go?to=%2Fplain%3Fn%3D18
+I/webview-override-test: round 18 override A/plain?n=18 main yes redirect no gesture no GET headers null, loads A/plain?n=18
+I/webview-override-test: round 18 started A/plain?n=18
+I/webview-override-test: round 18 finished A/plain?n=18
+I/webview-override-test: round 19 started A/go?to=%2Fplain%3Fn%3D19
+I/webview-override-test: round 19 finished A/go?to=%2Fplain%3Fn%3D19
+I/webview-override-test: round 19 override A/plain?n=19 main yes redirect no gesture no GET headers null, loads A/plain?n=instead
+I/webview-override-test: round 19 started A/plain?n=instead
+I/webview-override-test: round 19 finished A/plain?n=instead
+I/webview-override-test: round 20 started A/go?to=%2Fredirect%3Fto%3D%252Fredirect%253Fto%253Dmyapp%25253A%25252F%25252Fcallback%25253Fcode%25253D20
+I/webview-override-test: round 20 finished A/go?to=%2Fredirect%3Fto%3D%252Fredirect%253Fto%253Dmyapp%25253A%25252F%25252Fcallback%25253Fcode%25253D20
+I/webview-override-test: round 20 override A/redirect?to=%2Fredirect%3Fto%3Dmyapp%253A%252F%252Fcallback%253Fcode%253D20 main yes redirect no gesture no GET headers null
+I/webview-override-test: round 20 override A/redirect?to=myapp%3A%2F%2Fcallback%3Fcode%3D20 main yes redirect yes gesture no GET headers null
+I/webview-override-test: round 20 override myapp://callback?code=20 main yes redirect yes gesture no GET headers null, taken
+I/webview-override-test: round 20 finished myapp://callback?code=20
+I/webview-override-test: round 20 page stayed A/go?to=%2Fredirect%3Fto%3D%252Fredirect%253Fto%253Dmyapp%25253A%25252F%25252Fcallback%25253Fcode%25253D20
+I/webview-override-test: round 21 started A/go?to=%2Fplain%3Fn%3D21
+I/webview-override-test: round 21 finished A/go?to=%2Fplain%3Fn%3D21
+I/webview-override-test: round 21 override(String) A/plain?n=21
+I/webview-override-test: round 21 started A/plain?n=21
+I/webview-override-test: round 21 finished A/plain?n=21
+I/webview-override-test: round 22 started A/go?to=myapp%3A%2F%2Fcallback%3Fcode%3D22
+I/webview-override-test: round 22 finished A/go?to=myapp%3A%2F%2Fcallback%3Fcode%3D22
+I/webview-override-test: round 22 override(String) myapp://callback?code=22, taken
+I/webview-override-test: round 22 page stayed A/go?to=myapp%3A%2F%2Fcallback%3Fcode%3D22
+I/webview-override-test: round 23 page stayed A/go?to=%2Fplain%3Fn%3D23
+I/webview-override-test: round 24 startActivity android.intent.action.VIEW A/plain?n=24 categories {android.intent.category.BROWSABLE} component null selector no flags 0x0 app this
+I/webview-override-test: round 25 startActivity android.intent.action.VIEW myapp://callback?code=25 categories {android.intent.category.BROWSABLE} component null selector no flags 0x0 app this
+I/webview-override-test: round 25 startActivity ActivityNotFoundException
+I/webview-override-test: done
