@@ -279,6 +279,8 @@ In plain terms, as a user meets it:
 - Hidden APIs: Android 15 hides some members of its own classes from an app (reflection and JNI find no such member).
   The lists are in `framework.jar` and the boot jars, and Minato's ART reads them and reports what an app reaches, but
   it does not deny anything yet, so an app can still reach members that Android 15 would hide from it.
+- OBB images: Minato cannot mount an OBB's FAT image, so an app that asks `StorageManager.mountObb` for it hears that
+  it could not be mounted. An app that reads its OBB as a file, as most do, works.
 - OpenGL ES 3.2 is not available, so apps that require it do not start. Some Vulkan features that MoltenVK lacks are
   missing too.
 - Vulkan apps see `VK_KHR_portability_subset` with MoltenVK's answers, so an engine that checks it (Flutter's Impeller

@@ -493,14 +493,21 @@ static bool read_file(const char* path, const char* folder, struct Fonts* out) {
     char chunk[16384];
     size_t got;
     bool memory = true;
-    while (memory && (got = fread(chunk, 1, sizeof chunk, file)) != 0) {
-        memory = bytes.length + got <= kMaxFile && text_add(&bytes, chunk, got);
+    bool too_big = false;  // over kMaxFile: skipped as a file that cannot be read, not as memory that ran out
+    while (memory && !too_big && (got = fread(chunk, 1, sizeof chunk, file)) != 0) {
+        if (bytes.length + got > kMaxFile) {
+            too_big = true;
+        } else {
+            memory = text_add(&bytes, chunk, got);
+        }
     }
     const bool failed = ferror(file) != 0;
     fclose(file);
-    if (memory && !failed && bytes.bytes != NULL) memory = read_fonts(bytes.bytes, bytes.length, folder, out);
+    if (memory && !too_big && !failed && bytes.bytes != NULL) {
+        memory = read_fonts(bytes.bytes, bytes.length, folder, out);
+    }
     free(bytes.bytes);
-    return memory || bytes.length > kMaxFile;
+    return memory;
 }
 
 ASystemFontIterator* ASystemFontIterator_open(void) {
