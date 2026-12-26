@@ -14,6 +14,9 @@
 #   --only <config>      only this configuration of its API's series, after the API's discarded pair, e.g.
 #                        gles-120-light (ADR-0066 step 4)
 #   --seconds <n>        a shorter draw time than 52 s, for the Simulator (its graphics are not judged)
+#   --java-path          the APK variant on the Java path (app_process), as ADR-0069's flip starts it; each run's
+#                        console names its host ("bench host: app_process" or "activity-host"); the results go to a
+#                        folder of their own, build/benchmark[-simulator]...-javapath
 #   --build-check        checks the build setting instead: a Release build without it holds neither
 #                        MinatoBench.framework, the APKs nor the mode; one with it holds all three and
 #                        their license texts (tools/license-check.py); both carry the Game Mode keys
@@ -24,7 +27,7 @@
 # Debug run packs the Debug builds again.
 # Usage: tools/benchmark.sh [--simulator] [--device <name or identifier>] [--scene godot] [--api <api>]
 #                           [--more <configuration> ...] [--only <configuration>] [--seconds <n>]
-#                           [--cap <n> [--unlock 60|120]]
+#                           [--cap <n> [--unlock 60|120]] [--java-path]
 # --cap gives ADR-0037's scene an engine cap, the targetFrameRate its engine sets (-1 or 1 to 1000), and --unlock the
 # FPS unlock over it (ADR-0066 step 4): a by-hand measure that run.csv does not record, so its results go to a folder
 # of their own, build/benchmark-cap<n>[-unlock<m>].
@@ -193,6 +196,8 @@ WANTED_DEVICE=""
 SECONDS_ARGS=()
 CAP_ARGS=()
 CAP_NAME=""
+JAVA_ARGS=()
+JAVA_NAME=""
 PLAN_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -205,6 +210,7 @@ while [[ $# -gt 0 ]]; do
     --seconds) SECONDS_ARGS=(-benchmarkSeconds "$2"); shift 2 ;;
     --cap) CAP_ARGS+=(-benchmarkCap "$2"); CAP_NAME="-cap$2$CAP_NAME"; shift 2 ;;
     --unlock) CAP_ARGS+=(-benchmarkUnlock "$2"); CAP_NAME="$CAP_NAME-unlock$2"; shift 2 ;;
+    --java-path) JAVA_ARGS=(-benchmarkJavaPath); JAVA_NAME=-javapath; shift ;;
     *) echo "Unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -212,7 +218,7 @@ done
 [[ "$SIMULATOR" == 1 ]] || python3 tools/require-device.py "$WANTED_DEVICE" || exit 1
 RESULTS=build/benchmark
 [[ "$SIMULATOR" == 0 ]] || RESULTS=build/benchmark-simulator
-RESULTS=$RESULTS$CAP_NAME
+RESULTS=$RESULTS$CAP_NAME$JAVA_NAME
 mkdir -p "$RESULTS"
 
 swift build --package-path importer/APKKit --scratch-path build/swift-app -j 6 --product bench-plan >/dev/null
@@ -253,13 +259,13 @@ launch() {
   if [[ "$SIMULATOR" == 1 ]]; then
     xcrun simctl launch --console --terminate-running-process "$DEVICE_ID" "$BUNDLE_ID" \
       -runBenchmark "$run" ${SECONDS_ARGS[@]+"${SECONDS_ARGS[@]}"} ${CAP_ARGS[@]+"${CAP_ARGS[@]}"} \
-      >"$RESULTS/$run.console" 2>&1 || true
+      ${JAVA_ARGS[@]+"${JAVA_ARGS[@]}"} >"$RESULTS/$run.console" 2>&1 || true
     return
   fi
   # "--" ends devicectl's options. Without --start-stopped no debugger attaches.
   xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing --console --timeout 900 \
     "$BUNDLE_ID" -- -runBenchmark "$run" ${SECONDS_ARGS[@]+"${SECONDS_ARGS[@]}"} ${CAP_ARGS[@]+"${CAP_ARGS[@]}"} \
-    >"$RESULTS/$run.console" 2>&1 || true
+    ${JAVA_ARGS[@]+"${JAVA_ARGS[@]}"} >"$RESULTS/$run.console" 2>&1 || true
 }
 
 # Copies the app's tmp/benchmark/<run> to $RESULTS/<run>. Only into the app's own data container,

@@ -9,10 +9,14 @@
 # Test-only switches that no app build may carry, Debug or Release (ANGLE's MINATO_ANGLE_DROP_DISCARDS, which only the
 # Mac's graphics tests use, and the framework's Mac-harness switches MINATO_GAPSCAN and MINATO_TEST_GRANTS, which only a
 # Debug build's guest environment file or the Mac harness sets), must be in neither.
+# The benchmark build's launch arguments that change what an APK run does (-benchmarkJavaPath, which starts it on the
+# Java path, and -benchmarkGuestEnvironment, which adds to its guest environment) must not be in it either: their code
+# is compiled only with APK_EMBED_BENCHMARK=YES (BENCHMARK).
 # With a Debug build as a second argument it checks the other direction too: each marker must be in the
 # Debug build, so a marker that no build carries (renamed code, or a short literal the compiler keeps inside the
-# instructions) shows up instead of passing unseen.
-# Usage: tools/release-debug-strings-check.sh <Release Minato.app> [<Debug Minato.app>]
+# instructions) shows up instead of passing unseen. A benchmark build (tools/benchmark.sh's) as a third argument does
+# the same for the benchmark markers.
+# Usage: tools/release-debug-strings-check.sh <Release Minato.app> [<Debug Minato.app> [<benchmark Minato.app>]]
 set -uo pipefail
 
 # Literals of 16 bytes and more (Swift keeps shorter ones inside the code, where strings cannot see them) and the type
@@ -33,6 +37,8 @@ MARKERS=(MINATO_CHECK_REQUESTS MINATO_CHECK_CONSOLE "minato-check-event " "minat
 # has no way to set them (its guest environment is the bars and MINATO_START_INTENT, GameSession). MINATO_GAPSCAN is
 # shorter than 16 bytes, which Swift keeps inside the code: tools/test-grants-check.sh pins both names in the sources.
 TEST_ONLY_MARKERS=(MINATO_ANGLE_DROP_DISCARDS MINATO_GAPSCAN MINATO_TEST_GRANTS)
+# Literals of the benchmark build only (app/Benchmark/BenchmarkMode.swift, under #if BENCHMARK).
+BENCHMARK_MARKERS=(-benchmarkJavaPath -benchmarkGuestEnvironment)
 
 # Every Mach-O file of app $1: its executable and the frameworks' and dylibs' binaries.
 binaries() {
@@ -42,11 +48,14 @@ binaries() {
     done
 }
 
-# The markers found in app $1 (MARKERS, or TEST_ONLY_MARKERS with a second argument), one "<marker> <file in the app>"
-# per hit.
+# The markers found in app $1 (MARKERS, or TEST_ONLY_MARKERS with a second argument test-only, BENCHMARK_MARKERS with
+# benchmark), one "<marker> <file in the app>" per hit.
 hits() {
   local app=$1 file text marker markers=("${MARKERS[@]}")
-  [[ $# -lt 2 ]] || markers=("${TEST_ONLY_MARKERS[@]}")
+  case ${2:-} in
+    test-only) markers=("${TEST_ONLY_MARKERS[@]}") ;;
+    benchmark) markers=("${BENCHMARK_MARKERS[@]}") ;;
+  esac
   while IFS= read -r file; do
     text=$( { strings -a "$file"; nm -U "$file" 2>/dev/null; } )
     for marker in "${markers[@]}"; do
@@ -55,7 +64,8 @@ hits() {
   done < <(binaries "$app")
 }
 
-[[ $# -ge 1 && -d "$1" ]] || { echo "usage: $0 <Release Minato.app> [<Debug Minato.app>]" >&2; exit 2; }
+[[ $# -ge 1 && -d "$1" ]] ||
+  { echo "usage: $0 <Release Minato.app> [<Debug Minato.app> [<benchmark Minato.app>]]" >&2; exit 2; }
 failed=0
 release=$(hits "$1")
 if [[ -n "$release" ]]; then
@@ -65,6 +75,14 @@ if [[ -n "$release" ]]; then
 else
   echo "ok    the Release build carries none of the ${#MARKERS[@]} Debug-only markers ($(binaries "$1" | wc -l |
     tr -d ' ') binaries read)"
+fi
+release=$(hits "$1" benchmark)
+if [[ -n "$release" ]]; then
+  echo "FAIL  benchmark-only code in the Release build:"
+  sed 's/^/      /' <<< "$release"
+  failed=1
+else
+  echo "ok    the Release build carries none of the ${#BENCHMARK_MARKERS[@]} benchmark-only markers"
 fi
 if [[ $# -ge 2 ]]; then
   [[ -d "$2" ]] || { echo "no Debug app at $2" >&2; exit 2; }
@@ -76,6 +94,18 @@ if [[ $# -ge 2 ]]; then
     missing=1
   done
   [[ $missing == 1 ]] && failed=1 || echo "ok    the Debug build carries all ${#MARKERS[@]} markers"
+fi
+if [[ $# -ge 3 ]]; then
+  [[ -d "$3" ]] || { echo "no benchmark app at $3" >&2; exit 2; }
+  benchmark=$(hits "$3" benchmark | cut -f 1 | sort -u)
+  missing=0
+  for marker in "${BENCHMARK_MARKERS[@]}"; do
+    grep -q -x -F -- "$marker" <<< "$benchmark" && continue
+    echo "FAIL  the benchmark build lacks the marker \"$marker\": the check would not see it in a Release build either"
+    missing=1
+  done
+  [[ $missing == 1 ]] && failed=1 ||
+    echo "ok    the benchmark build carries all ${#BENCHMARK_MARKERS[@]} benchmark markers"
 fi
 for app in "$@"; do
   test_only=$(hits "$app" test-only)

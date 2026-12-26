@@ -1,5 +1,6 @@
 #if BENCHMARK
 import APKBench
+import APKKit
 import APKLibrary
 import APKSession
 import CryptoKit
@@ -11,7 +12,8 @@ import SwiftUI
 /// variant and writes the run's CSVs to tmp/benchmark/<run>/, where tools/benchmark.sh fetches them.
 /// -benchmarkSeconds <n> shortens the draw time for the Simulator. Each -benchmarkGuestEnvironment <KEY=VALUE>
 /// adds an entry to the APK variant's guest environment, such as libvulkan's MINATO_VULKAN_BGRA8_FIRST=1
-/// (ADR-0030 V5).
+/// (ADR-0030 V5). -benchmarkJavaPath starts the APK variant on the Java path (app_process), as the Debug app's
+/// request "java-path" does (ADR-0069's flip, measured before it is made); the other variants ignore it.
 enum BenchmarkMode {
     static let run: BenchRun? = BenchLaunch.run(in: ProcessInfo.processInfo.arguments)
 
@@ -28,6 +30,8 @@ enum BenchmarkMode {
         return arguments.indices.dropLast().filter { arguments[$0] == "-benchmarkGuestEnvironment" }
             .map { arguments[$0 + 1] }
     }()
+
+    static let javaPath: Bool = ProcessInfo.processInfo.arguments.contains("-benchmarkJavaPath")
 }
 
 /// What a run needs of game mode's session (GameSession.runBenchmark): the frame clock's ticks, the window's layer
@@ -148,8 +152,14 @@ final class BenchmarkRunner {
         var session: GameSession?
         var twin: GodotTwin?
         if run.variant == .apk {
+            // Before the import, which compiles the code of an app on the Java path (ADR-0069), and the session.
+            APKReport.nativeActivityOnJavaPath = BenchmarkMode.javaPath
             do {
-                session = GameSession(entry: try await prepareAPK())
+                let entry = try await prepareAPK()
+                // On stderr, which the process's end does not lose (it skips exit's flush, see end).
+                let host = entry.report?.startsOnJavaPath == true ? "app_process" : "activity-host"
+                FileHandle.standardError.write(Data("bench host: \(host)\n".utf8))
+                session = GameSession(entry: entry)
             } catch {
                 return end("the APK could not be prepared: \(error)")
             }
