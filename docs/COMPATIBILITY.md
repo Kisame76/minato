@@ -50,7 +50,7 @@ close, as compiled code:
 - notifications in iOS's Notification Center, with banners for important ones while the app is in front and taps that
   open the app's screen;
 - alarms and scheduled jobs while the app's process lives;
-- document and photo pickers, sharing, and links that open in a Safari view;
+- document pickers, sharing, and links that open in a Safari view;
 - `AudioTrack`, `SoundPool` (WAV, Ogg Vorbis, MP3, AAC and FLAC), `MediaPlayer`, `MediaExtractor` (MP4, Ogg Opus, Ogg
   Vorbis, MP3, FLAC and WAV), `MediaMetadataRetriever` (these files' tags, cover and length) and `MediaCodec` (H.264 and
   HEVC video; AAC, MP3, FLAC and Opus audio, Opus with up to 8 channels), audio effects and the Visualizer;
@@ -140,7 +140,7 @@ Only what the project has evidence for is stated as working; "untested" means th
 ## The gaps, counted
 
 The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
-**17 closed, 6 of them except for a limit that is named, and 5 partly closed.**
+**17 closed, 7 of them except for a limit that is named, and 5 partly closed.**
 
 **Closed:**
 
@@ -153,13 +153,13 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
 - Speed of Java code: the fast interpreter is the default and an app is compiled once after its first close.
 - Missing NDK libraries: every name that the API 35 NDK exports in the libraries Minato builds exists, some as
   stubs that answer nothing; the check compares the names with the NDK's own.
-- Files, pickers and shared media.
 - Intents to iOS: links, mail, messages, calls, maps and shares.
 - Play Asset Delivery at run time.
 - Time zone data for ICU.
 
 **Closed except for a limit that is named below:**
 
+- Files, pickers and shared media: the iPhone's photo picker is not connected yet.
 - Google Play services absent: an app that looks for Google Play services or the Play Store gets the answers an
   Android phone without them gives, and a test compares them with Android 15. Minato never names a store as the
   installer. What an app's own libraries do with those answers is the app's behavior.
@@ -276,6 +276,10 @@ In plain terms, as a user meets it:
   length and sample rate of WAV files, whose titles it does not give, as on Android. `getFrameAtTime` gives null and
   `getFrameAtIndex` refuses; of a HEIF or AVIF image, `getThumbnailImageAtIndex` gives null and `getImageAtIndex` and
   `getPrimaryImage` refuse. AAC (ADTS) and WebM files and http sources are refused.
+- Choosing photos: an app that asks for Android's photo picker (`ACTION_PICK_IMAGES`, AndroidX's `PickVisualMedia`)
+  gets the answer of a picker that was closed without a choice, as the iPhone's photo picker is not connected yet. An
+  app that asks for a file can be given pictures from the Files app. An app's own `CloudMediaProvider` starts with the
+  app, but nothing asks it for photos.
 - PDFs: `PdfRenderer` opens, measures and draws pages, but text search, selection, links and form fields in a PDF
   are not there yet; an app gets the answers of a page without text, links or a form.
 - The microphone, the camera and location are new and not yet checked on the iPhone.
