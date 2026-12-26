@@ -78,7 +78,9 @@
 # media-codec-test and media-window-test (ADR-0060 e2c) run on the iPhone only too, against Android 15's lines, and
 # media-bench-test, Minato's measurement at 1080p and 4K (its lines shown, Home twice). device-features-test and its
 # twin -denied run on the iPhone (in the Simulator with DEVICE_FEATURES=yes): its microphone, camera and location
-# (run_device_features); CAMERA2=yes adds the twin -camera2.
+# (run_device_features); CAMERA2=yes adds the twin -camera2. After them, on the iPhone only, the apps that start with
+# their grants (run_granted): MediaRecorder's three, and the camera's camera2-controls-test, camera2-ndk-test-granted,
+# camera2-sessions-test, camera-preview-test and camerax-test (skipped without the CameraX libraries).
 # Usage: tools/java-start-check.sh [--device] [simulator or iPhone name or identifier]
 # Optional environment:
 #   APP        a built Minato.app (Debug) to install in place of tools/sim.sh's or, with --device, tools/deploy.sh's
@@ -346,11 +348,23 @@ if [[ "$ON_DEVICE" == yes || "${DEVICE_FEATURES:-}" == yes ]]; then
   [[ "${CAMERA2:-}" != yes ]] ||
     APPS+=("device-features-test-camera2 io.github.kisame76.minato.test.devicefeaturescamera2")
 fi
-# MediaRecorder with the iPhone's own microphone and camera (run_recorder).
+# MediaRecorder with the iPhone's own microphone and camera (run_granted).
 [[ "$ON_DEVICE" == no ]] ||
   APPS+=("media-recorder-test-granted io.github.kisame76.minato.test.mediarecordergranted"
          "media-recorder-video-test io.github.kisame76.minato.test.mediarecordervideo"
          "media-recorder-camera-test io.github.kisame76.minato.test.mediarecordercamera")
+# The camera's apps on the iPhone's own camera (run_granted); camerax-test when the CameraX libraries are there.
+if [[ "$ON_DEVICE" == yes ]]; then
+  APPS+=("camera2-controls-test io.github.kisame76.minato.test.camera2controls"
+         "camera2-ndk-test-granted io.github.kisame76.minato.test.camera2ndkgranted"
+         "camera2-sessions-test io.github.kisame76.minato.test.camera2sessions"
+         "camera-preview-test io.github.kisame76.minato.test.camerapreview")
+  if /usr/bin/python3 tools/fetch-camerax-libraries.py >/dev/null 2>&1; then
+    APPS+=("camerax-test io.github.kisame76.minato.test.camerax")
+  else
+    echo "skipped: camerax-test: no CameraX libraries (tools/fetch-camerax-libraries.py --fetch, on request)"
+  fi
+fi
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-window-test io.github.kisame76.minato.test.mediawindow")
 # ADR-0043's test 1 on the iPhone only: its views' bounds are the iPhone 15 Pro Max's screen's, as the AVD's are.
 [[ "$ON_DEVICE" == no ]] || APPS+=("views-test io.github.kisame76.minato.test.views")
@@ -496,6 +510,7 @@ for app in "${APPS[@]}"; do
     packs-test) tools/build-packs-test.sh >/dev/null ;;
     workmanager-test) tools/build-workmanager-test.sh >/dev/null ;;
     pad-test) tools/build-pad-test.sh >/dev/null ;;
+    camerax-test) tools/build-camerax-test.sh >/dev/null ;;
     splits-test|isolated-splits-test) tools/build-splits-test.sh "${app%% *}" >/dev/null ;;
     split-walk-test) tools/build-java-test-app.sh split-walk-test >/dev/null && tools/build-split-walk.sh >/dev/null ;;
     vk-ahb-test|window-formats-test|gles-procs-test|present-limit-*) tools/build-fixtures.sh >/dev/null ;;
@@ -4081,22 +4096,33 @@ fi
 [[ "$ON_DEVICE" == no ]] || run_one media-muxer-test io.github.kisame76.minato.test.mediamuxer
 [[ "$ON_DEVICE" == no ]] || ! wanted media-bench-test || run_media_bench
 run_device_features
-# MediaRecorder on the iPhone, with its own microphone and camera: each app starts with the grants of $3, the host's
-# record of the app, as the AVD's pm grant gives them. The record counts only while iOS gives them to Minato:
-# device-features-test asks iOS for both. The back camera must see something, since the app looks at the picture.
-run_recorder() {
-  wanted "$1" || return 0
-  echo "note  $1 needs iOS's yes to Minato for the microphone and the camera (device-features-test asks)"
-  mkdir -p "$WORK/$1-data"
-  echo "$3" > "$WORK/$1-data/permissions.json"
-  devicectl_copy to --source "$WORK/$1-data" --destination "$SUPPORT_REL/data/$2"
-  run_one "$1" "$2"
+# App $1 (package $2) on the iPhone, started with the grants of the groups after them, microphone and camera: the host's
+# record of the app has them, as the AVD's pm grant gives them. The record counts only while iOS gives them to Minato:
+# device-features-test asks iOS for both.
+run_granted() {
+  local app=$1 package=$2 group records=""
+  shift 2
+  wanted "$app" || return 0
+  echo "note  $app needs iOS's yes to Minato for: $* (device-features-test asks)"
+  for group in "$@"; do records+="${records:+,}\"$group\":{\"outcome\":1,\"denials\":0}"; done
+  mkdir -p "$WORK/$app-data"
+  echo "{$records}" > "$WORK/$app-data/permissions.json"
+  devicectl_copy to --source "$WORK/$app-data" --destination "$SUPPORT_REL/data/$package"
+  run_one "$app" "$package"
 }
 if [[ "$ON_DEVICE" == yes ]]; then
-  microphone='"microphone":{"outcome":1,"denials":0}' camera='"camera":{"outcome":1,"denials":0}'
-  run_recorder media-recorder-test-granted io.github.kisame76.minato.test.mediarecordergranted "{$microphone}"
-  run_recorder media-recorder-video-test io.github.kisame76.minato.test.mediarecordervideo "{$microphone}"
-  run_recorder media-recorder-camera-test io.github.kisame76.minato.test.mediarecordercamera "{$microphone,$camera}"
+  run_granted media-recorder-test-granted io.github.kisame76.minato.test.mediarecordergranted microphone
+  run_granted media-recorder-video-test io.github.kisame76.minato.test.mediarecordervideo microphone
+  # The back camera must see something, since the app looks at the picture.
+  run_granted media-recorder-camera-test io.github.kisame76.minato.test.mediarecordercamera microphone camera
+  # The torch as such is in no log: a line can say that it is on while the light stays dark.
+  ! wanted camera2-controls-test || echo "note  watch the iPhone's light: camera2-controls-test lights it twice"
+  run_granted camera2-controls-test io.github.kisame76.minato.test.camera2controls camera
+  run_granted camera2-ndk-test-granted io.github.kisame76.minato.test.camera2ndkgranted camera
+  run_granted camera2-sessions-test io.github.kisame76.minato.test.camera2sessions camera
+  ! wanted camera-preview-test || echo "note  watch the iPhone's light: camera-preview-test lights it once"
+  run_granted camera-preview-test io.github.kisame76.minato.test.camerapreview camera
+  if listed camerax-test; then run_granted camerax-test io.github.kisame76.minato.test.camerax camera; fi
 fi
 [[ "$ON_DEVICE" == no ]] || run_one media-window-test io.github.kisame76.minato.test.mediawindow
 # The keyboard post round, only with ONLY=keyboard-post-test: keyboard-post-test's ordinary views keep changing, one of
