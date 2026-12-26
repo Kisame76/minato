@@ -27,6 +27,7 @@
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -297,8 +298,15 @@ static void stop_repeating(void *context, uint64_t handle) {
 static const uint8_t bars[8][3] = {{235, 128, 128}, {210, 16, 146}, {170, 166, 16}, {145, 54, 34},
                                    {106, 202, 222}, {81, 90, 240},  {41, 240, 110}, {16, 128, 128}};
 
-/* The frame's picture into an NV12 image of the stream's size: bars, and a white block at 16 x frame. */
-static CVPixelBufferRef pattern(uint32_t width, uint32_t height, uint64_t frame) {
+/* The column or row of the unzoomed picture, `size` long, that `at` shows at `zoom`, about its middle. */
+static uint32_t unzoomed(uint32_t at, uint32_t size, float zoom) {
+    const double middle = size / 2.0;
+    return (uint32_t)((at + 0.5 - middle) / fmax((double)zoom, 1) + middle);
+}
+
+/* The frame's picture into an NV12 image of the stream's size: bars, and a white block at 16 x frame; at a zoom its
+   middle. */
+static CVPixelBufferRef pattern(uint32_t width, uint32_t height, uint64_t frame, float zoom) {
     NSDictionary *attributes = @{(id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
     CVPixelBufferRef image = NULL;
     if (CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -311,32 +319,44 @@ static CVPixelBufferRef pattern(uint32_t width, uint32_t height, uint64_t frame)
     const size_t luma_row = CVPixelBufferGetBytesPerRowOfPlane(image, 0);
     const size_t chroma_row = CVPixelBufferGetBytesPerRowOfPlane(image, 1);
     const uint32_t block = height / 8, left = (uint32_t)((frame * 16) % (width > block ? width - block : 1));
-    for (uint32_t y = 0; y < height; y++) {
-        for (uint32_t x = 0; x < width; x++) {
+    for (uint32_t row = 0; row < height; row++) {
+        const uint32_t y = unzoomed(row, height, zoom);
+        for (uint32_t column = 0; column < width; column++) {
+            const uint32_t x = unzoomed(column, width, zoom);
             const BOOL in_block = x >= left && x < left + block && y >= block && y < 2 * block;
-            luma[y * luma_row + x] = in_block ? 235 : bars[x * 8 / width][0];
+            luma[row * luma_row + column] = in_block ? 235 : bars[x * 8 / width][0];
         }
     }
-    for (uint32_t y = 0; y < (height + 1) / 2; y++) {
-        for (uint32_t x = 0; x < (width + 1) / 2; x++) {
-            const BOOL in_block = 2 * x >= left && 2 * x < left + block && 2 * y >= block && 2 * y < 2 * block;
-            const uint8_t *color = bars[2 * x * 8 / width];
-            chroma[y * chroma_row + 2 * x] = in_block ? 128 : color[1];
-            chroma[y * chroma_row + 2 * x + 1] = in_block ? 128 : color[2];
+    for (uint32_t row = 0; row < (height + 1) / 2; row++) {
+        const uint32_t y = unzoomed(2 * row, height, zoom);
+        for (uint32_t column = 0; column < (width + 1) / 2; column++) {
+            const uint32_t x = unzoomed(2 * column, width, zoom);
+            const BOOL in_block = x >= left && x < left + block && y >= block && y < 2 * block;
+            const uint8_t *color = bars[x * 8 / width];
+            chroma[row * chroma_row + 2 * column] = in_block ? 128 : color[1];
+            chroma[row * chroma_row + 2 * column + 1] = in_block ? 128 : color[2];
         }
     }
     CVPixelBufferUnlockBaseAddress(image, 0);
     return image;
 }
 
-/* A JPEG of the frame's picture at the stream's size, the quality asked (1 to 100) and camera2's JPEG_ORIENTATION
-   (0, 90, 180 or 270) as its EXIF orientation. */
-static NSData *jpeg_of(uint32_t width, uint32_t height, uint64_t frame, uint8_t quality, int32_t orientation) {
+/* A JPEG of the frame's picture at the stream's size, at the zoom and the quality (1 to 100) asked, with camera2's
+   JPEG_ORIENTATION (0, 90, 180 or 270) as its EXIF orientation and EXIF's Flash: 9 for one that fired, 16 for one that
+   was off, 32 without a flash unit. */
+static NSData *jpeg_of(uint32_t width, uint32_t height, uint64_t frame, const struct apkrt_camera_controls *controls,
+                       int flash) {
+    const uint8_t quality = controls->jpeg_quality;
+    const int32_t orientation = controls->jpeg_orientation;
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef context =
         CGBitmapContextCreate(NULL, width, height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
     CGColorSpaceRelease(space);
     if (context == NULL) return nil;
+    const CGFloat zoom = fmax((CGFloat)controls->zoom_ratio, 1);
+    CGContextTranslateCTM(context, (CGFloat)width / 2, (CGFloat)height / 2);
+    CGContextScaleCTM(context, zoom, zoom);
+    CGContextTranslateCTM(context, -(CGFloat)width / 2, -(CGFloat)height / 2);
     const CGFloat rgb[8][3] = {{1, 1, 1}, {1, 1, 0}, {0, 1, 1}, {0, 1, 0}, {1, 0, 1}, {1, 0, 0}, {0, 0, 1}, {0, 0, 0}};
     for (int n = 0; n < 8; n++) {
         CGContextSetRGBFillColor(context, rgb[n][0], rgb[n][1], rgb[n][2], 1);
@@ -357,6 +377,7 @@ static NSData *jpeg_of(uint32_t width, uint32_t height, uint64_t frame, uint8_t 
         NSDictionary *options = @{
             (id)kCGImageDestinationLossyCompressionQuality : @(quality / 100.0),
             (id)kCGImagePropertyOrientation : @(exif),
+            (id)kCGImagePropertyExifDictionary : @{(id)kCGImagePropertyExifFlash : @(flash)},
         };
         CGImageDestinationAddImage(destination, picture, (__bridge CFDictionaryRef)options);
         if (!CGImageDestinationFinalize(destination)) bytes = nil;
@@ -408,22 +429,29 @@ static BOOL capture(MinatoModelCamera *camera, const struct apkrt_camera_control
         camera->exposing--;
         frame->frame.states |= APKRT_CAMERA_STATE_EXPOSING;
     }
-    // A flash unit is charged, and lit for a frame whose request has the torch on (FLASH_MODE_TORCH), which camera2
-    // reports as FLASH_STATE_FIRED.
+    // A flash unit is charged, and lit for a frame whose request has the torch on (FLASH_MODE_TORCH) and for a photo
+    // with the flash (AE_MODE_ON_ALWAYS_FLASH, or FLASH_MODE_SINGLE with AE_MODE_ON), as camera_avf.m takes them;
+    // camera2 reports both as FLASH_STATE_FIRED.
+    int flash = 32;
     if (models[camera->index].flash) {
-        const BOOL torch = controls->flash_mode == 2;
-        frame->frame.states |= torch ? APKRT_CAMERA_STATE_FLASH_FIRED : APKRT_CAMERA_STATE_FLASH_READY;
+        BOOL photo = NO;
+        for (uint32_t n = 0; n < camera->stream_count; n++) {
+            photo = photo || ((targets & (1u << n)) != 0 && camera->streams[n].format == APKRT_CAMERA_FORMAT_JPEG);
+        }
+        const BOOL fired = photo && (controls->ae_mode == 3 || (controls->ae_mode == 1 && controls->flash_mode == 1));
+        const BOOL lit = fired || controls->flash_mode == 2;
+        frame->frame.states |= lit ? APKRT_CAMERA_STATE_FLASH_FIRED : APKRT_CAMERA_STATE_FLASH_READY;
+        flash = fired ? 9 : 16;
     }
     frame->frame.focus_distance = autofocus ? 1.0f : 0.0f;
     for (uint32_t n = 0; n < camera->stream_count; n++) {
         if ((targets & (1u << n)) == 0) continue;
         const struct apkrt_camera_stream *stream = &camera->streams[n];
         if (stream->format == APKRT_CAMERA_FORMAT_JPEG) {
-            frame->jpeg = jpeg_of(stream->width, stream->height, camera->frames, controls->jpeg_quality,
-                                  controls->jpeg_orientation);
+            frame->jpeg = jpeg_of(stream->width, stream->height, camera->frames, controls, flash);
             if (frame->jpeg == nil) continue;  // the stream's buffer fails
         } else {
-            frame->images[n] = pattern(stream->width, stream->height, camera->frames);
+            frame->images[n] = pattern(stream->width, stream->height, camera->frames, controls->zoom_ratio);
             if (frame->images[n] == NULL) continue;
             frame->frame.tokens[n] = ++camera->next_token;
         }

@@ -81,8 +81,9 @@
 # media-bench-test, Minato's measurement at 1080p and 4K (its lines shown, Home twice). device-features-test and its
 # twin -denied run on the iPhone (in the Simulator with DEVICE_FEATURES=yes): its microphone, camera and location
 # (run_device_features); CAMERA2=yes adds the twin -camera2. After them, on the iPhone only, the apps that start with
-# their grants (run_granted): MediaRecorder's three, and the camera's camera2-controls-test, camera2-ndk-test-granted,
-# camera2-sessions-test, camera-preview-test and camerax-test (skipped without the CameraX libraries).
+# their grants (run_granted): MediaRecorder's three, and the camera's camera-view-test, camera2-controls-test,
+# camera2-ndk-test-granted, camera2-sessions-test, camera-preview-test, camera-flash-zoom-test and camerax-test (skipped
+# without the CameraX libraries).
 # Usage: tools/java-start-check.sh [--device] [simulator or iPhone name or identifier]
 # Optional environment:
 #   APP        a built Minato.app (Debug) to install in place of tools/sim.sh's or, with --device, tools/deploy.sh's
@@ -359,10 +360,12 @@ fi
          "media-recorder-camera-test io.github.kisame76.minato.test.mediarecordercamera")
 # The camera's apps on the iPhone's own camera (run_granted); camerax-test when the CameraX libraries are there.
 if [[ "$ON_DEVICE" == yes ]]; then
-  APPS+=("camera2-controls-test io.github.kisame76.minato.test.camera2controls"
+  APPS+=("camera-view-test io.github.kisame76.minato.test.cameraview"
+         "camera2-controls-test io.github.kisame76.minato.test.camera2controls"
          "camera2-ndk-test-granted io.github.kisame76.minato.test.camera2ndkgranted"
          "camera2-sessions-test io.github.kisame76.minato.test.camera2sessions"
-         "camera-preview-test io.github.kisame76.minato.test.camerapreview")
+         "camera-preview-test io.github.kisame76.minato.test.camerapreview"
+         "camera-flash-zoom-test io.github.kisame76.minato.test.cameraflashzoom")
   if /usr/bin/python3 tools/fetch-camerax-libraries.py >/dev/null 2>&1; then
     APPS+=("camerax-test io.github.kisame76.minato.test.camerax")
   else
@@ -4143,6 +4146,13 @@ if [[ "$ON_DEVICE" == yes ]]; then
   run_granted media-recorder-video-test io.github.kisame76.minato.test.mediarecordervideo microphone
   # The back camera must see something, since the app looks at the picture.
   run_granted media-recorder-camera-test io.github.kisame76.minato.test.mediarecordercamera microphone camera
+  # Whether a preview is upright and fills its view is in no log of an iPhone: somebody looks at the screen.
+  if wanted camera-view-test; then
+    echo "note  camera-view-test: hold the iPhone upright and look: eight previews of 2 s each, back camera, then front"
+    echo "note  camera-view-test: each upright and not stretched, and it fills the same field at the upper left"
+    echo "note  camera-view-test: the front camera's are as in a mirror; the name of each is below"
+  fi
+  run_granted camera-view-test io.github.kisame76.minato.test.cameraview camera
   # The torch as such is in no log: a line can say that it is on while the light stays dark.
   ! wanted camera2-controls-test || echo "note  watch the iPhone's light: camera2-controls-test lights it twice"
   run_granted camera2-controls-test io.github.kisame76.minato.test.camera2controls camera
@@ -4150,6 +4160,13 @@ if [[ "$ON_DEVICE" == yes ]]; then
   run_granted camera2-sessions-test io.github.kisame76.minato.test.camera2sessions camera
   ! wanted camera-preview-test || echo "note  watch the iPhone's light: camera-preview-test lights it once"
   run_granted camera-preview-test io.github.kisame76.minato.test.camerapreview camera
+  # What the flash and the zoom do to the pictures: its log has yes or no, its -device lines the numbers.
+  if wanted camera-flash-zoom-test; then
+    echo "note  camera-flash-zoom-test: keep the iPhone still, its back camera at something with detail 1 to 2 m away"
+    echo "note  watch the iPhone's light: camera-flash-zoom-test flashes for two photos, one for each camera API"
+    echo "note  camera-flash-zoom-test: its two EXIF flash lines need an odd number for on (9 or 25); 32 says nothing"
+  fi
+  run_granted camera-flash-zoom-test io.github.kisame76.minato.test.cameraflashzoom camera
   if listed camerax-test; then run_granted camerax-test io.github.kisame76.minato.test.camerax camera; fi
 fi
 [[ "$ON_DEVICE" == no ]] || run_one media-window-test io.github.kisame76.minato.test.mediawindow

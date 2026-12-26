@@ -5,7 +5,8 @@
 # libandroid_runtime.so (incremental), framework.jar and the app every time, so it never tests an old binary; then
 # camera-picture-test against Android 15's log (fixtures/expected/camera-picture-test.logcat, from
 # tools/android-reference.sh --app camera-picture-test): autoFocus, cancelAutoFocus and takePicture's callbacks and
-# JPEG, which every Android 15 camera gives alike.
+# JPEG, which every Android 15 camera gives alike. Then camera-flash-zoom-test the same way: what the zoom and a
+# photo's flash do to the frames and the photos, through this API and through camera2.
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/camera-picture-check.sh
 set -euo pipefail
@@ -22,12 +23,16 @@ cmake --preset macos -B "$NATIVE" >/dev/null
 cmake --build "$NATIVE" --target apk-run apk-convert graphics-run >/dev/null
 tools/build-framework-native.sh >/dev/null
 tools/build-framework.sh >/dev/null
-tools/build-java-test-app.sh camera-picture-test >/dev/null
-app=camera-picture-test
-MINATO_GRANT_CAMERA=granted MINATO_ANGLE="$ANGLE" python3 framework/tests/java_app_run.py "$app" \
-  io.github.kisame76.minato.test.camerapicture \
-  io.github.kisame76.minato.test.camerapicture.PictureApplication build/art build/bionic/lib \
-  build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
-  "$NATIVE/importer/converter/apk-convert" "$NATIVE/graphics/tests/graphics-run" "build/$app-check" \
-  build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
-  "build/$app/$app.apk" fixtures/expected/$app.logcat
+status=0
+for each in camera-picture-test:camerapicture.PictureApplication \
+    camera-flash-zoom-test:cameraflashzoom.FlashZoomApplication; do
+  app=${each%:*} class=io.github.kisame76.minato.test.${each#*:}
+  tools/build-java-test-app.sh "$app" >/dev/null
+  MINATO_GRANT_CAMERA=granted MINATO_ANGLE="$ANGLE" python3 framework/tests/java_app_run.py "$app" \
+    "${class%.*}" "$class" build/art build/bionic/lib \
+    build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
+    "$NATIVE/importer/converter/apk-convert" "$NATIVE/graphics/tests/graphics-run" "build/$app-check" \
+    build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
+    "build/$app/$app.apk" "fixtures/expected/$app.logcat" || status=1
+done
+exit $status

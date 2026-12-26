@@ -260,6 +260,9 @@ In plain terms, as a user meets it:
 - Unity games built with IL2CPP: a game that imports can still crash right after it starts, for one when its copy
   protection needs a second process.
 - The camera in a purely native app: one without Java code runs without a Java runtime and sees no camera.
+- Bursts of Camera2 requests that differ from each other, for example in zoom or exposure compensation: a change is
+  expected to show one or two frames before the frame of the request that asks for it, as iOS applies a setting when
+  it is sent, not with a frame (expected from how it works, not measured).
 - Camera2's deferred and shared surfaces, which are refused. Camera extensions, high speed video, HDR and RAW are
   reported as not supported.
 - Recording a format other than H.264 and AAC in MPEG-4 or 3GPP with `MediaRecorder`.

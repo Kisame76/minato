@@ -1,0 +1,15 @@
+I/camera-flash-zoom-test: camera2: a back camera with a flash unit and zoom 1 to 2 true
+I/camera-flash-zoom-test: camera2 frame at zoom 1: its middle has detail true
+I/camera-flash-zoom-test: camera2 frame at zoom 2: shows the middle of the one at zoom 1, not all of it true
+I/camera-flash-zoom-test: camera2 photo at zoom 1: its middle has detail true
+I/camera-flash-zoom-test: camera2 photo at zoom 2: shows the middle of the one at zoom 1, not all of it true
+I/camera-flash-zoom-test: camera2 photo with the flash off: came true, EXIF says fired false
+I/camera-flash-zoom-test: camera2 photo with the flash on: came true, EXIF says not fired false
+I/camera-flash-zoom-test: Camera: a back camera with a flash unit and zoom 1 to 2 true
+I/camera-flash-zoom-test: Camera frame at zoom 1: its middle has detail true
+I/camera-flash-zoom-test: Camera frame at zoom 2: shows the middle of the one at zoom 1, not all of it true
+I/camera-flash-zoom-test: Camera photo at zoom 1: its middle has detail true
+I/camera-flash-zoom-test: Camera photo at zoom 2: shows the middle of the one at zoom 1, not all of it true
+I/camera-flash-zoom-test: Camera photo with the flash off: came true, EXIF says fired false
+I/camera-flash-zoom-test: Camera photo with the flash on: came true, EXIF says not fired false
+I/camera-flash-zoom-test: done
