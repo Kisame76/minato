@@ -206,9 +206,10 @@ struct CompileModeView: View {
         }
         .padding(32)
         .onAppear { session.start() }
-        // The restart did not work (ADR-0032, decision 2): Minato opens the library at its next launch.
+        // The restart did not work (ADR-0032, decision 2): Minato opens the library at its next launch. Ends
+        // without destructors, as game mode's other ends do (apkrt.h, the end handler).
         .alert("Open Minato again.", isPresented: .constant(session.restartFailed)) {
-            Button("OK") { exit(0) }
+            Button("OK") { _exit(0) }
         }
     }
 }

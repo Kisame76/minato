@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks when tools/deploy.sh hands the signing certificate over, without a device or a build: a copy of
-# the script runs in a scratch tree whose build scripts, find-device.py, require-device.py, xcodebuild, xcrun and
-# hand-over-certificate.sh are fakes. Only the Debug build answers the hand-over
+# the script runs in a scratch tree whose build scripts, find-device.py, require-device.py, xcodebuild, xcrun,
+# hand-over-certificate.sh, provisioning-updates.sh and check-bundle.sh are fakes: the profile is valid, so the
+# build does not talk to Apple, and the bundle is whole. Only the Debug build answers the hand-over
 # (app/Sources/Signing/CertificateHandover.swift), so a Release install must not start it, which would
 # wait out devicectl's 120 s for an answer that never comes; a Debug install still starts it.
 # Usage: tools/deploy-check.sh
@@ -16,7 +17,8 @@ make_tree() {
   local tree=$1 script
   mkdir -p "$tree/tools" "$tree/fake"
   cp tools/deploy.sh "$tree/tools/"
-  for script in gen.sh build-native.sh build-graphics-host.sh; do
+  # provisioning-updates.sh prints nothing for a profile that is not about to run out.
+  for script in gen.sh build-native.sh build-graphics-host.sh provisioning-updates.sh check-bundle.sh; do
     printf '#!/bin/sh\nexit 0\n' >"$tree/tools/$script"
   done
   printf '#!/bin/sh\necho "$*" >>"%s/hand-over.log"\n' "$tree" >"$tree/tools/hand-over-certificate.sh"
