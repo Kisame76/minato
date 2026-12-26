@@ -315,7 +315,8 @@ python3 tools/managergen/managergen.py --library-api "$SOURCES/libcore/api/curre
   --placeholder android.os.SharedMemory \
   --placeholder android.os.MemoryFile \
   --placeholder android.view.displayhash.DisplayHashResultCallback \
-  --class android.media.MediaRouter --class android.telephony.SubscriptionManager \
+  --class android.media.MediaRouter --class android.media.MediaRouter2 \
+  --class android.telephony.SubscriptionManager \
   --class android.telecom.TelecomManager --class android.telephony.CarrierConfigManager \
   --class android.media.midi.MidiManager --class android.media.projection.MediaProjectionManager \
   --class android.telephony.SubscriptionInfo --class android.telecom.PhoneAccount \

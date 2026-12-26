@@ -1,0 +1,29 @@
+I/media-router2-test: instance: true, the same again true, for the application context true
+I/media-router2-test: system API instance for another app: java.lang.SecurityException: Must hold MEDIA_CONTENT_CONTROL or MEDIA_ROUTING_CONTROL permissions.
+I/media-router2-test: instance for another app: java.lang.SecurityException: Must hold MEDIA_CONTENT_CONTROL or MEDIA_ROUTING_CONTROL permissions.
+I/media-router2-test: route updates after registering: 1, controller updates 1
+I/media-router2-test: routes: 1
+I/media-router2-test: route: type 2, system true, features [android.media.route.feature.LIVE_AUDIO, android.media.route.feature.LOCAL_PLAYBACK], connection 2, volume handling 1, suitability 0
+I/media-router2-test: system controller: released false, the same again true, control hints null, transfer initiated by self false
+I/media-router2-test: system session: id the controller's true, selected 1, selectable 0, deselectable 0, transferable 0, volume handling 0, transfer reason 0, control hints null
+I/media-router2-test: system controller routes: selected 1, selectable 0, deselectable 0, transferable 0
+I/media-router2-test: system route: type 2, system true, features [android.media.route.feature.LIVE_AUDIO, android.media.route.feature.LOCAL_PLAYBACK], connection 2, volume handling 1, suitability 0, among the routes true, the session's true
+I/media-router2-test: system route against the audio manager: a built-in speaker true, type built-in speaker true, volume max equal true, volume equal true
+I/media-router2-test: system controller's volume: handling 0, max 0, volume 0, the session's 0 and 0
+I/media-router2-test: system route against the legacy router: name equal true, volume max equal true
+I/media-router2-test: system controller's volume set to the same: stream volume unchanged true
+I/media-router2-test: after a volume step: the routes' volume is the audio manager's true, the system controller's route's true
+I/media-router2-test: controllers: 1, the first the system controller true, by id true, unknown id null
+I/media-router2-test: transfer to a route nobody offers: failure for the route asked true
+I/media-router2-test: stop: no answer in 2 s
+I/media-router2-test: system controller released: false, the system controller again false
+I/media-router2-test: route listing preference before: null
+I/media-router2-test: route listing preference set: true
+I/media-router2-test: route listing preference cleared: null
+I/media-router2-test: scan: token true
+I/media-router2-test: scan canceled again: java.lang.IllegalArgumentException: The token does not match any active scan request
+I/media-router2-test: screen-off scan: java.lang.SecurityException: Screen off scan requires MEDIA_ROUTING_CONTROL
+I/media-router2-test: route callback unregistered again: returned
+I/media-router2-test: a route callback after the last one went: route updates 1, controller updates 1, routes 1
+I/media-router2-test: a route callback the main thread puts in the last one's place: route updates 2, routes 1
+I/media-router2-test: done

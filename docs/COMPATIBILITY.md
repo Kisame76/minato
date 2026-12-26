@@ -212,7 +212,8 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   surface) or what an app draws into that surface to MPEG-4 or 3GPP files, with pause, level, limits, slow motion and
   time lapse; other formats are not in.
   `MediaMuxer` (and the NDK's `AMediaMuxer`) writes H.264, HEVC and AAC tracks into MPEG-4 and 3GPP files; WebM, Ogg
-  and HEIF files, other track types and appending to a file are not in.
+  and HEIF files, other track types and appending to a file are not in. Casting to other devices is not offered: in
+  `MediaRouter` and `MediaRouter2` the phone's own output is the only route.
 - Runtimes that need a JIT: the import names the engine and refuses an app whose engine library cannot run, and
   Get Info says when an engine needs a JIT, which iOS does not allow (Mono without AOT images, CoreCLR, a LuaJIT the
   switch cannot reach, emulators' recompilers). Minato switches Mono to its interpreter when the app starts it, so a

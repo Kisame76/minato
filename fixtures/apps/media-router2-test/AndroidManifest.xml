@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test of MediaRouter2 on a phone with no route provider (media-router2-test): what androidx.mediarouter's
+     MediaRoute2Provider and Media3's suitable output checker ask of it, the system route and its volume beside the
+     audio manager's and the legacy router's, transfers, scans and the privileged instance an app without the
+     permission asks for. The launcher activity is the framework's own android.app.Activity, so that `am start`
+     starts the process on Android; the probes run on a thread the application's onCreate starts. No permissions. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.mediarouter2" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35"/>
+  <application android:label="media-router2-test"
+      android:name="io.github.kisame76.minato.test.mediarouter2.RouterApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

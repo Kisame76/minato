@@ -1,16 +1,28 @@
 // The written part of MediaRouter (services batch B), the legacy router: one system route, "Phone", that is the default
 // and the selected route of every type, as the emulator (apk-runner-35) has it [verified: services-b-test]; no other
 // route appears, since Minato has no cast, Bluetooth audio or display routes to offer. An app's own routes (user
-// routes) are not kept.
+// routes) are not kept. The route plays locally on the music stream, so its volume is AudioManager's, as AOSP's
+// reads it from the audio service; MediaRouter2's system route is the same route.
 import android.content.Context;
 
 class MediaRouter {
     private static final RouteCategory sSystemCategory = new RouteCategory("System", ROUTE_TYPE_LIVE_AUDIO
             | ROUTE_TYPE_LIVE_VIDEO, false);
     private static final RouteInfo sDefaultRoute = new RouteInfo(sSystemCategory);
+    /** The app's context, never an activity's, which it would keep: the route's volume is its AudioManager's. */
+    private static volatile Context sContext;
+
+    /** @hide The system route's name, as Android's English resources give it; MediaRouter2's route has it too. */
+    static final String SYSTEM_ROUTE_NAME = "Phone";
 
     /** @hide As the tag's, which SystemServiceRegistry calls. */
     public MediaRouter(Context context) {
+        Context application = context.getApplicationContext();
+        sContext = application != null ? application : context;
+    }
+
+    private static AudioManager audio() {
+        return sContext.getSystemService(AudioManager.class);
     }
 
     // The flags and the type the route button and its dialogs name; AOSP's values.
@@ -68,7 +80,41 @@ class MediaRouter {
         }
 
         public CharSequence getName() {
-            return "Phone";
+            return SYSTEM_ROUTE_NAME;
+        }
+
+        public CharSequence getName(Context context) {
+            return getName();
+        }
+
+        public int getPlaybackType() {
+            return PLAYBACK_TYPE_LOCAL;
+        }
+
+        public int getPlaybackStream() {
+            return AudioManager.STREAM_MUSIC;
+        }
+
+        public int getVolumeHandling() {
+            return PLAYBACK_VOLUME_VARIABLE;
+        }
+
+        public int getVolume() {
+            return audio().getStreamVolume(getPlaybackStream());
+        }
+
+        public int getVolumeMax() {
+            return audio().getStreamMaxVolume(getPlaybackStream());
+        }
+
+        public void requestSetVolume(int volume) {
+            audio().setStreamVolume(getPlaybackStream(), volume, 0);
+        }
+
+        /** As AOSP's: the volume moved by the direction, kept within the stream's range. */
+        public void requestUpdateVolume(int direction) {
+            int volume = Math.max(0, Math.min(getVolume() + direction, getVolumeMax()));
+            audio().setStreamVolume(getPlaybackStream(), volume, 0);
         }
 
         public RouteCategory getCategory() {

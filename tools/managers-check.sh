@@ -54,7 +54,8 @@ python3 tools/managergen/managergen.py --library-api "$LIBCORE" --library-api "$
   --api "$CORE" --api "$LOCATION" --all-of "$CONNECTIVITY" --all-of "$CONNECTIVITY_T" --all-of "$WIFI" \
   --api "$BLUETOOTH" --api "$NFC" --api "$PERMISSION" \
   --class android.media.AudioManager --class android.telephony.TelephonyManager \
-  --class android.media.MediaRouter --class android.telephony.SubscriptionManager \
+  --class android.media.MediaRouter --class android.media.MediaRouter2 \
+  --class android.telephony.SubscriptionManager \
   --class android.telecom.TelecomManager --class android.telephony.CarrierConfigManager \
   --class android.media.midi.MidiManager --class android.media.projection.MediaProjectionManager \
   --class android.telephony.SubscriptionInfo --class android.telecom.PhoneAccount \
@@ -141,6 +142,8 @@ python3 tools/managergen/managergen.py --library-api "$LIBCORE" --library-api "$
   --hand framework/managers --out "$OUT/gen" --references-out "$OUT/stubs"
 # framework.jar's own types that a hand file calls beyond the API: no stub stands in for them.
 rm -f "$OUT/stubs/android/media/Spatializer.java"
+rm -f "$OUT/stubs/android/media/MediaRoute2Info.java" "$OUT/stubs/android/media/RoutingSessionInfo.java" \
+  "$OUT/stubs/android/media/RouteDiscoveryPreference.java"
 
 # The boot jars' java.base exports only the JDK's packages; framework.jar's classes see the rest, as on Android.
 "$JDK/bin/jar" tf build/art/java/all-classes.jar | sed -n 's|/[^/]*\.class$||p' | sort -u \
