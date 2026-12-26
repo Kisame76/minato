@@ -63,7 +63,9 @@
 # http: on iOS that cleartext goes through App Transport Security) and webview-cookie-sites-test (third-party cookies
 # between two sites of that server) and webview-commit-test (a splash taken away at each of WebViewClient's points)
 # and webview-reveal-test (a WebView faded in, shown late or in a parent with a layer; its window shows transparent
-# pixels where Android's shows the page).
+# pixels where Android's shows the page). webview-cleartext-test (ADR-0079) runs on the iPhone only, against the
+# expected lines of webview-app-check's named limits: the device's WebKit must report each refused load as the Mac's
+# does (round 2's image, stylesheet, script and fetch). The iPhone needs Wi-Fi for the test's LAN address.
 # views-test (ADR-0043's test 1: views, a TextView and a Button drawn in software) runs on the iPhone only, whose screen
 # its views' bounds are (the Simulator's is another): this check plays no touches, so the app clicks its Button with
 # performClick 5 s after its label's change, and its device line says so (the Mac's tools/views-check.sh and the AVD
@@ -324,6 +326,8 @@ GODOT_TEST=${GODOT_TEST-yes}
 APPS+=("present-limit-gles io.github.kisame76.minato.test.presentlimit.gles")
 [[ "$ON_DEVICE" == no ]] || APPS+=("present-limit-vulkan io.github.kisame76.minato.test.presentlimit.vulkan")
 [[ "$ON_DEVICE" == no ]] || APPS+=("engine-start-test io.github.kisame76.minato.test.enginestart")
+# Android's cleartext policy on the iPhone's WebKit (the Mac's tools/webview-app-check.sh runs it in its WebKit).
+[[ "$ON_DEVICE" == no ]] || APPS+=("webview-cleartext-test io.github.kisame76.minato.test.webviewcleartext")
 APPS+=("program-binary-test io.github.kisame76.minato.test.programbinary")
 APPS+=("hardware-bitmap-test io.github.kisame76.minato.test.hardwarebitmap")
 APPS+=("graphics-classes-test io.github.kisame76.minato.test.graphicsclasses")
@@ -4050,6 +4054,30 @@ if wanted webview-reveal-test; then
   sed 's/ shows page$/ shows transparent/' fixtures/expected/webview-reveal-test.logcat \
     > "$WORK/webview-reveal-test-expected.logcat"
   run_one webview-reveal-test io.github.kisame76.minato.test.webviewreveal "$WORK/webview-reveal-test-expected.logcat"
+fi
+# ADR-0079 on the iPhone's WebKit: Android 15's lines with webview-app-check's named limits (WebKit loads no http://
+# script, stylesheet, fetch or iframe of an https page, rounds 4 and 7). Round 2's refusal reports come from WebKit's
+# rule-action report; the note names which of the four the device's WebKit gave.
+if [[ "$ON_DEVICE" == yes ]] && wanted webview-cleartext-test; then
+  android='script load 1, style load, fetch got data, iframe ran'
+  webkit='script error, style error, fetch TypeError, iframe none'
+  sed -E \
+    -e "/: round [47] title \"mixed\", /s/, $android\$/, $webkit/" \
+    -e '/: round 7 events /s/error sub LAN\/(data|script\.js|style\.css) -1 net::ERR_CLEARTEXT_NOT_PERMITTED, //g' \
+    -e '/: served /s/(IP|LAN)\/(frame|script\.js|style\.css), //g' -e '/: served /s/LAN\/data, //' \
+    fixtures/expected/webview-cleartext-test.logcat > "$WORK/webview-cleartext-test-expected.logcat"
+  run_one webview-cleartext-test io.github.kisame76.minato.test.webviewcleartext \
+    "$WORK/webview-cleartext-test-expected.logcat"
+  round2=$(grep -E "^I/webview-cleartext-test: round 2 events " "$WORK/webview-cleartext-test-1.log" || true)
+  reported="" missing=""
+  for pair in img.png:img style.css:css script.js:script data:fetch; do
+    if [[ "$round2" == *"error sub LOCAL/${pair%%:*} "* ]]; then
+      reported+=" ${pair#*:}"
+    else
+      missing+=" ${pair#*:}"
+    fi
+  done
+  echo "note  webview-cleartext-test round 2's rule-action reports:${reported:- none}${missing:+; missing:$missing}"
 fi
 # ADR-0043's test 1: views, a TextView and a Button drawn in software. This check plays no touches, so the Button's
 # click comes from the app's performClick, 5 s after its label's change, which its device line names; the Mac's
