@@ -56,6 +56,35 @@ std::atomic<std::uint32_t> clones_counted{0}, clones_in_handler{0}, clones_exec_
 std::atomic<std::uint64_t> last_counted_clone{0};
 std::atomic<bool> stop_reason_logged_session{false};
 std::atomic<bool> stop_reason_line_written{false};
+// The refused anonymous reservations of reservation_watched_bytes or more (note_anonymous_reservation): all of them,
+// those a later kept one cleared, those still counted, and when the last one counted was (CLOCK_MONOTONIC, ns); how
+// many refusal lines were written.
+std::atomic<std::uint32_t> reservations_refused{0}, reservations_cleared{0}, reservations_counted{0};
+std::atomic<std::uint64_t> last_counted_reservation{0};
+std::atomic<std::uint32_t> reservation_lines{0};
+// Which counted event came last, a refused clone's or a refused reservation's: a number from one counter for each,
+// since the clock's microseconds can give two events in a row the same time.
+std::atomic<std::uint64_t> stop_events{0}, last_clone_event{0}, last_reservation_event{0};
+// Whether MINATO_LOADER_LOG is set (a real session), read once in normal context: 0 not read yet, 1 set, 2 not.
+std::atomic<int> loader_log_state{0};
+
+/// Raises `slot` to `value` unless it holds a later one already: a store delayed on another thread cannot move it
+/// back. Only atomics.
+void store_later(std::atomic<std::uint64_t> &slot, std::uint64_t value) {
+    std::uint64_t seen = slot.load(std::memory_order_relaxed);
+    while (seen < value && !slot.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
+    }
+}
+
+/// Whether this is a real session (MINATO_LOADER_LOG set), read once; normal context only.
+bool loader_log() {
+    int state = loader_log_state.load(std::memory_order_relaxed);
+    if (state == 0) {
+        state = ::getenv("MINATO_LOADER_LOG") != nullptr ? 1 : 2;
+        loader_log_state.store(state, std::memory_order_relaxed);
+    }
+    return state == 1;
+}
 
 /// The decimal of `value` into buffer[at..capacity): only stores, for a signal handler.
 void put_decimal(char *buffer, std::size_t capacity, std::size_t &at, std::uint64_t value) {
@@ -72,10 +101,22 @@ void put_text(char *buffer, std::size_t capacity, std::size_t &at, const char *t
     while (*text != '\0' && at < capacity) buffer[at++] = *text++;
 }
 
-/// Whether the end with `status`, a death by a signal when `signaled`, carries the stop reason second-process
-/// (process_exit.h), and logs the decision once in a real session when any process clone was refused. Only atomics,
-/// the clock and write(): the caller may be a signal handler.
-bool second_process_reason(int status, bool signaled) {
+/// "the last counted <ms> ms before the end", or "none counted" when nothing of its kind counts at the end.
+void put_last_counted(char *buffer, std::size_t capacity, std::size_t &at, bool counts, std::uint64_t since_ns) {
+    if (!counts) {
+        put_text(buffer, capacity, at, "none counted");
+        return;
+    }
+    put_text(buffer, capacity, at, "the last counted ");
+    put_decimal(buffer, capacity, at, since_ns / 1'000'000);
+    put_text(buffer, capacity, at, " ms before the end");
+}
+
+/// The stop reason the end with `status`, a death by a signal when `signaled`, carries (process_exit.h):
+/// "second-process", "address-space" (the later of the two when both apply) or nullptr; logs the decision once in a
+/// real session when any process clone or watched reservation was refused. Only atomics, the clock and write(): the
+/// caller may be a signal handler.
+const char *stop_reason(int status, bool signaled) {
     // Acquire: a counted refusal's time is stored before its count is released (note_refused_process_clone).
     const std::uint32_t counted = clones_counted.load(std::memory_order_acquire);
     const std::uint32_t in_handler = clones_in_handler.load(std::memory_order_relaxed);
@@ -84,14 +125,29 @@ bool second_process_reason(int status, bool signaled) {
     const std::uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
     const std::uint64_t last = last_counted_clone.load(std::memory_order_relaxed);
     const std::uint64_t since = now > last ? now - last : 0;
-    const bool reason = stop_reason_applies(signaled, counted, last, now);
-    if (counted + in_handler + exec_path + unsure != 0 && stop_reason_logged_session.load() &&
+    const bool clone_applies = stop_reason_applies(signaled, counted, last, now);
+    // Acquire: as for the clones (note_anonymous_reservation).
+    const std::uint32_t reserved = reservations_counted.load(std::memory_order_acquire);
+    const std::uint32_t refused = reservations_refused.load(std::memory_order_relaxed);
+    const std::uint32_t cleared = reservations_cleared.load(std::memory_order_relaxed);
+    const std::uint64_t last_reserved = last_counted_reservation.load(std::memory_order_relaxed);
+    const std::uint64_t since_reserved = now > last_reserved ? now - last_reserved : 0;
+    const bool reservation_applies = stop_reason_applies(signaled, reserved, last_reserved, now);
+    const bool clone_later = last_clone_event.load(std::memory_order_relaxed) >
+                             last_reservation_event.load(std::memory_order_relaxed);
+    const char *reason = nullptr;
+    if (clone_applies && (!reservation_applies || clone_later)) {
+        reason = "second-process";
+    } else if (reservation_applies) {
+        reason = "address-space";
+    }
+    if (counted + in_handler + exec_path + unsure + refused != 0 && stop_reason_logged_session.load() &&
         !stop_reason_line_written.exchange(true)) {
-        char line[320];
+        char line[448];
         std::size_t at = 0;
         constexpr std::size_t capacity = sizeof line - 1;
         put_text(line, capacity, at, "I/apkrt   : stop reason ");
-        put_text(line, capacity, at, reason ? "second-process" : "none");
+        put_text(line, capacity, at, reason != nullptr ? reason : "none");
         put_text(line, capacity, at, ": process clones refused ");
         put_decimal(line, capacity, at, counted);
         put_text(line, capacity, at, " counted, ");
@@ -101,13 +157,13 @@ bool second_process_reason(int status, bool signaled) {
         put_text(line, capacity, at, " on an exec path, ");
         put_decimal(line, capacity, at, unsure);
         put_text(line, capacity, at, " unsure; ");
-        if (counted == 0) {
-            put_text(line, capacity, at, "none counted");
-        } else {
-            put_text(line, capacity, at, "the last counted ");
-            put_decimal(line, capacity, at, since / 1'000'000);
-            put_text(line, capacity, at, " ms before the end");
-        }
+        put_last_counted(line, capacity, at, counted != 0, since);
+        put_text(line, capacity, at, "; reservations of 1 GiB or more refused ");
+        put_decimal(line, capacity, at, refused);
+        put_text(line, capacity, at, ", ");
+        put_decimal(line, capacity, at, cleared);
+        put_text(line, capacity, at, " cleared by a later kept one; ");
+        put_last_counted(line, capacity, at, reserved != 0, since_reserved);
         put_text(line, capacity, at, "; status ");
         put_decimal(line, capacity, at, static_cast<std::uint64_t>(status));
         line[at++] = '\n';
@@ -119,7 +175,7 @@ bool second_process_reason(int status, bool signaled) {
 /// Writes `status` and a newline to the report descriptor, once; only with write(), because the
 /// caller may be a signal handler.
 void report_status(int status, bool signaled) {
-    const bool reason = second_process_reason(status, signaled);
+    const char *const reason = stop_reason(status, signaled);
     const int descriptor = report_descriptor.exchange(-1);
     if (descriptor < 0) return;
     char digits[4];
@@ -141,9 +197,14 @@ void report_status(int status, bool signaled) {
     }
     // The stop reason (process_exit.h), the file's last line, so that a reader of the number and the record as before
     // keeps working.
-    if (reason) {
-        constexpr char line[] = "reason: second-process\n";
-        static_cast<void>(::write(descriptor, line, sizeof line - 1));
+    if (reason != nullptr) {
+        char line[40];
+        std::size_t at = 0;
+        constexpr std::size_t capacity = sizeof line - 1;
+        put_text(line, capacity, at, "reason: ");
+        put_text(line, capacity, at, reason);
+        line[at++] = '\n';
+        static_cast<void>(::write(descriptor, line, at));
     }
 }
 
@@ -339,12 +400,46 @@ void note_refused_process_clone(ProcessClone kind) {
     switch (kind) {
         case ProcessClone::counted:
             last_counted_clone.store(clock_gettime_nsec_np(CLOCK_MONOTONIC), std::memory_order_relaxed);
+            store_later(last_clone_event, stop_events.fetch_add(1, std::memory_order_relaxed) + 1);
             clones_counted.fetch_add(1, std::memory_order_release);  // the time above is seen with the count
             break;
         case ProcessClone::in_handler: clones_in_handler.fetch_add(1, std::memory_order_relaxed); break;
         case ProcessClone::exec_path: clones_exec_path.fetch_add(1, std::memory_order_relaxed); break;
         case ProcessClone::unsure: clones_unsure.fetch_add(1, std::memory_order_relaxed); break;
     }
+}
+
+void note_anonymous_reservation(std::uint64_t length, bool refused) {
+    if (length < reservation_watched_bytes) return;
+    if (!refused) {
+        const std::uint32_t cleared = reservations_counted.exchange(0, std::memory_order_relaxed);
+        if (cleared != 0) reservations_cleared.fetch_add(cleared, std::memory_order_relaxed);
+        return;
+    }
+    const bool session = loader_log();
+    if (session) stop_reason_logged_session.store(true);
+    reservations_refused.fetch_add(1, std::memory_order_relaxed);  // before the count: the log's gate reads it
+    store_later(last_counted_reservation, clock_gettime_nsec_np(CLOCK_MONOTONIC));
+    store_later(last_reservation_event, stop_events.fetch_add(1, std::memory_order_relaxed) + 1);
+    reservations_counted.fetch_add(1, std::memory_order_release);  // the time and event above are seen with the count
+    // The refusal's line, in a real session only: a fixture compares its stderr with Android's, which has none.
+    if (!session) return;
+    constexpr std::uint32_t lines_kept = 8;
+    const std::uint32_t written = reservation_lines.fetch_add(1, std::memory_order_relaxed);
+    if (written > lines_kept) return;
+    char line[96];
+    std::size_t at = 0;
+    constexpr std::size_t capacity = sizeof line - 1;
+    put_text(line, capacity, at, "W/apkrt: address space refused: ");
+    if (written == lines_kept) {
+        put_text(line, capacity, at, "more not logged");
+    } else {
+        put_text(line, capacity, at, "anonymous reservation of ");
+        put_decimal(line, capacity, at, length >> 20);
+        put_text(line, capacity, at, " MiB (ENOMEM)");
+    }
+    line[at++] = '\n';
+    static_cast<void>(::write(STDERR_FILENO, line, at));
 }
 
 bool stop_reason_applies(bool signaled, std::uint32_t counted, std::uint64_t last_counted_ns, std::uint64_t now_ns) {
@@ -358,6 +453,15 @@ void forget_refused_process_clones() {
     clones_exec_path.store(0);
     clones_unsure.store(0);
     last_counted_clone.store(0);
+    reservations_refused.store(0);
+    reservations_cleared.store(0);
+    reservations_counted.store(0);
+    last_counted_reservation.store(0);
+    reservation_lines.store(0);
+    stop_events.store(0);
+    last_clone_event.store(0);
+    last_reservation_event.store(0);
+    loader_log_state.store(0);
     stop_reason_logged_session.store(false);
     stop_reason_line_written.store(false);
 }

@@ -183,10 +183,11 @@ foreach(mode null x18 exception chained abort twice recover crash gx18)
   target_compile_definitions(fault-site-test-${mode} PRIVATE FAULT_SITE_MODE="${mode}")
   target_link_libraries(fault-site-test-${mode} PRIVATE fault-site dl)
 endforeach()
-# stop-reason-test: a fork, then the end, once per mode (the stop reason, fixtures/tests.txt).
+# stop-reason-test: a fork or a large reservation, then the end, once per mode (the stop reason, fixtures/tests.txt).
 add_library(stop-reason-svc SHARED suite/stop-reason-svc.c)
 foreach(mode fork-crash svc-fork-crash handler-fork exec-probe fork-exit two-signals handler-left-fork
-    chain-fork)
+    chain-fork reserve-abort reserve-exit file-reserve-abort fork-then-reserve reserve-then-fork
+    reserve-fallback-abort)
   add_executable(stop-reason-test-${mode} suite/stop-reason-test.c)
   target_compile_definitions(stop-reason-test-${mode} PRIVATE STOP_REASON_MODE="${mode}")
 endforeach()

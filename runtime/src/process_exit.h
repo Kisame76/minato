@@ -101,7 +101,24 @@ constexpr std::uint64_t stop_reason_window_ns = 10'000'000'000;
 /// arithmetic, for a signal handler and for tests.
 bool stop_reason_applies(bool signaled, std::uint32_t counted, std::uint64_t last_counted_ns, std::uint64_t now_ns);
 
-/// Forgets the noted refusals, for tests.
+/// The smallest anonymous reservation of address space the stop reason address-space looks at: Dart's VM reserves
+/// about 8 GiB at start, Hermes 3 GiB, and an install without the increased-memory-limit entitlement has 7.84 GiB in
+/// all on iOS.
+constexpr std::uint64_t reservation_watched_bytes = std::uint64_t{1} << 30;
+
+/// The stop reason address-space (the status file's reason line, version 6): notes an anonymous mmap of `length`
+/// bytes (sys_memory.cpp), `refused` when the host answered ENOMEM, else kept. Below reservation_watched_bytes it does
+/// nothing. A refusal counts from now on and, in a real session (MINATO_LOADER_LOG), leaves one line, "W/apkrt: address
+/// space refused: anonymous reservation of <N> MiB (ENOMEM)" (eight in a process, then "W/apkrt: address space
+/// refused: more not logged"); a kept one clears every refusal before it, as the engine then found its memory. When
+/// the program then dies by a signal at most stop_reason_window_ns after the last refusal still counted, and that
+/// refusal came after the last counted refused process clone, report_status writes "reason: address-space\n" instead
+/// of second-process; the end's log
+/// line (note_refused_process_clone) adds "; reservations of 1 GiB or more refused <A>, <K> cleared by a later kept
+/// one; the last counted <R> ms before the end". Safe from any thread.
+void note_anonymous_reservation(std::uint64_t length, bool refused);
+
+/// Forgets the noted refusals, process clones and reservations, for tests.
 void forget_refused_process_clones();
 
 /// For an app's log, the guest's callers of exit_group with a `status` other than 0, which no Android log names, so

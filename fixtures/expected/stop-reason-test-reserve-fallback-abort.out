@@ -1,0 +1,2 @@
+reserve-fallback-abort: a reservation of 1 PiB refused with ENOMEM
+reserve-fallback-abort: a reservation of 1 GiB kept

@@ -99,6 +99,15 @@ stop-reason-test-fork-exit system status=255
 stop-reason-test-two-signals system status=139
 stop-reason-test-handler-left-fork system status=139
 stop-reason-test-chain-fork system status=139
+# An app that reserves more address space than it gets (Dart's and Hermes' heaps on an iPhone without the
+# increased-memory-limit entitlement): an anonymous reservation of 1 GiB or more refused with ENOMEM, then an end by a
+# signal, unless a later reservation of 1 GiB or more was kept; the later of the two kinds wins.
+stop-reason-test-reserve-abort system status=134
+stop-reason-test-reserve-exit system status=1
+stop-reason-test-file-reserve-abort system status=134
+stop-reason-test-fork-then-reserve system status=139
+stop-reason-test-reserve-then-fork system status=139
+stop-reason-test-reserve-fallback-abort system status=134
 # Data inside .text of NDK libraries (literal pools, jump tables, real code that looks like data): with a .symtab and
 # stripped, with the dynamic relocations plain, packed (APS2) and as RELR; a Unity test APK's library was refused at
 # import for it.

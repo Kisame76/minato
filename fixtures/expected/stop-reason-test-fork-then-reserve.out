@@ -1,0 +1,2 @@
+fork-then-reserve: a reservation of 1 PiB refused with ENOMEM
+fork-then-reserve: forked, now a store through NULL

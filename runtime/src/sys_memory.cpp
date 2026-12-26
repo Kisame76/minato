@@ -5,6 +5,7 @@
 #include "islands.h"
 #include "memfd.h"
 #include "proc.h"
+#include "process_exit.h"
 #include "syscalls.h"
 #include "threads.h"
 #include "vfs.h"
@@ -401,7 +402,13 @@ long sys_mmap(std::uint64_t address, std::uint64_t length, int protection, int f
     }
     void *const wanted = reinterpret_cast<void *>(static_cast<std::uintptr_t>(address));
     void *const result = ::mmap(wanted, length, protection, host_flags, host_fd, static_cast<off_t>(offset));
-    if (result == MAP_FAILED) return -to_linux_errno(errno);
+    if (result == MAP_FAILED) {
+        const int error = errno;
+        // A large reservation iOS has no room for (Dart's and Hermes' heaps without the increased-memory-limit
+        // entitlement), for the stop reason address-space (process_exit.h).
+        if ((flags & linux_map::anonymous) && error == ENOMEM) process::note_anonymous_reservation(length, true);
+        return -to_linux_errno(error);
+    }
     if (read_only_at_most) {
         ::vm_protect(::mach_task_self(), reinterpret_cast<vm_address_t>(result), static_cast<vm_size_t>(length), TRUE,
                      VM_PROT_READ);
@@ -412,6 +419,7 @@ long sys_mmap(std::uint64_t address, std::uint64_t length, int protection, int f
         ::munmap(result, length);
         return -linux_errno::eexist;
     }
+    if (flags & linux_map::anonymous) process::note_anonymous_reservation(length, false);  // clears earlier refusals
     // /proc/self/maps: what lay there loses its name, and a file's mapping takes the file's (proc.h).
     const auto begin = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(result));
     const auto end = begin + ((length + vm_page_size - 1) & ~std::uint64_t{vm_page_size - 1});

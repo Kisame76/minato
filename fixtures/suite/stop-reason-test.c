@@ -1,7 +1,7 @@
-// The stop reason: an app that needs a second process of its own forks, and ends by a signal when it gets none. Eight
-// modes, one program each (STOP_REASON_MODE), which print the same and end with the same status on Android, where every
-// fork gets its child, and on Minato, where none does (EAGAIN); only Minato's status file says why it ended
-// (fixtures/expected/<test>.reason, read through apk-run --report):
+// The stop reason: an app that needs a second process of its own forks, and ends by a signal when it gets none; or it
+// reserves more address space than it gets. Fourteen modes, one program each (STOP_REASON_MODE), which print the same
+// and end with the same status on Android, where every fork gets its child, and on Minato, where none does (EAGAIN);
+// only Minato's status file says why it ended (fixtures/expected/<test>.reason, read through apk-run --report):
 //   fork-crash    fork(), then a store through NULL: a copy of the process refused, then a crash: second-process
 //   svc-fork-crash  the same copy asked by an svc of its own in libstop-reason-svc.so, with junk in x29 and x30
 //                 around it, then a store through NULL: second-process
@@ -21,13 +21,26 @@
 //   chain-fork    a SIGSEGV handler on an alternate stack (SA_ONSTACK) that unblocks its signal and blocks it again, as
 //                 a signal chain does before it hands the signal to the app's crash reporter, which forks, then the
 //                 default action: in a handler on its alternate stack whatever the mask was meanwhile, so none
+// The address-space modes reserve 1 PiB of anonymous memory, which no arm64 process can map (Android's, macOS's and
+// iOS's address spaces are smaller): ENOMEM everywhere, as an iPhone without the increased-memory-limit entitlement
+// answers Dart's 8 GiB:
+//   reserve-abort  the refused reservation, then abort(): address-space
+//   reserve-exit   the refused reservation, then exit(1): an exit, so none
+//   file-reserve-abort  a shared mapping of 1 PiB of a memfd, refused, then abort(): not anonymous, so none
+//   fork-then-reserve  fork(), then the refused reservation, then a store through NULL: the later one, address-space
+//   reserve-then-fork  the refused reservation, then fork(), then a store through NULL: the later one, second-process
+//   reserve-fallback-abort  the refused reservation, then one of 1 GiB that is kept, then abort(): the engine found
+//                 its memory, so none
 // A child, on Android, ends at once with _exit(0), and the parent waits for it, so that nothing it does shows.
+#include <errno.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -55,6 +68,17 @@ static void crash(void) {
     fflush(stdout);
     *(volatile int *)0 = 1;
 }
+
+/// An anonymous reservation of `size` bytes, PROT_NONE and MAP_NORESERVE as Dart's and Hermes' heaps; prints whether
+/// it was refused with ENOMEM.
+static void reserve(const char *mode, size_t size, const char *name) {
+    void *const reserved = mmap(NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    const int refused = reserved == MAP_FAILED && errno == ENOMEM;
+    printf("%s: a reservation of %s %s\n", mode, name, refused ? "refused with ENOMEM" : reserved == MAP_FAILED ?
+           "refused otherwise" : "kept");
+}
+
+static const size_t too_much = (size_t)1 << 50;
 
 static void say(const char *line) {
     const ssize_t written = write(STDOUT_FILENO, line, strlen(line));
@@ -207,6 +231,28 @@ int main(void) {
         action.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_ONSTACK;
         sigaction(SIGSEGV, &action, NULL);
         printf("chain-fork: a store through NULL\n");
+        crash();
+    }
+    if (strcmp(mode, "reserve-abort") == 0 || strcmp(mode, "reserve-exit") == 0 ||
+        strcmp(mode, "reserve-fallback-abort") == 0) {
+        reserve(mode, too_much, "1 PiB");
+        if (strcmp(mode, "reserve-fallback-abort") == 0) reserve(mode, (size_t)1 << 30, "1 GiB");
+        fflush(stdout);
+        if (strcmp(mode, "reserve-exit") == 0) exit(1);
+        abort();
+    } else if (strcmp(mode, "file-reserve-abort") == 0) {
+        const int file = (int)syscall(__NR_memfd_create, "stop-reason", 0);
+        void *const mapped = file < 0 ? MAP_FAILED : mmap(NULL, too_much, PROT_READ, MAP_SHARED, file, 0);
+        printf("%s: a memfd %s, a mapping of 1 PiB of it %s\n", mode, file < 0 ? "refused" : "made",
+               mapped == MAP_FAILED ? "refused" : "kept");
+        fflush(stdout);
+        abort();
+    } else if (strcmp(mode, "fork-then-reserve") == 0 || strcmp(mode, "reserve-then-fork") == 0) {
+        const int fork_first = strcmp(mode, "fork-then-reserve") == 0;
+        if (fork_first) fork_and_reap();
+        reserve(mode, too_much, "1 PiB");
+        if (!fork_first) fork_and_reap();
+        printf("%s: forked, now a store through NULL\n", mode);
         crash();
     }
     printf("unknown mode %s\n", mode);
