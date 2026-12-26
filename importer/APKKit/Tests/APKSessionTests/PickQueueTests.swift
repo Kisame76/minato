@@ -24,11 +24,17 @@ struct PickQueueTests {
         #expect(queue.ended(id: 1, picked: nil) == [.answer(id: 1, picked: nil), .present(id: 2, Self.request)])
     }
 
-    @Test func thePhotosWithoutAViewAndABadTextAreCancelledAtOnce() {
+    /// Step c: the photo picker's request is shown as the documents are.
+    @Test func aPhotoRequestIsShown() {
         var queue = PickQueue()
-        for (id, text) in [(3, "5\t1\t20\timage/*\t"), (4, "nonsense")] as [(UInt64, String)] {
-            #expect(queue.requested(id: id, text: text) == [.answer(id: id, picked: nil)])
-        }
+        let photos = "5\t1\t20\timage/*\t"
+        #expect(queue.requested(id: 3, text: photos) == [.present(id: 3, PickRequest(text: photos)!)])
+        #expect(queue.ended(id: 3, picked: 2) == [.answer(id: 3, picked: 2)])
+    }
+
+    @Test func aBadTextIsCancelledAtOnce() {
+        var queue = PickQueue()
+        #expect(queue.requested(id: 4, text: "nonsense") == [.answer(id: 4, picked: nil)])
     }
 
     /// Step d: a save and a folder are shown as the documents are, one after the other.

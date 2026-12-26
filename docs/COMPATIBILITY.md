@@ -50,7 +50,7 @@ close, as compiled code:
 - notifications in iOS's Notification Center, with banners for important ones while the app is in front and taps that
   open the app's screen;
 - alarms and scheduled jobs while the app's process lives;
-- document pickers, sharing, and links that open in a Safari view;
+- document and photo pickers, sharing, and links that open in a Safari view;
 - `AudioTrack`, `SoundPool` (WAV, Ogg Vorbis, MP3, AAC and FLAC), `MediaPlayer`, `MediaExtractor` (MP4, Ogg Opus, Ogg
   Vorbis, MP3, FLAC and WAV), `MediaMetadataRetriever` (these files' tags, cover and length) and `MediaCodec` (H.264 and
   HEVC video; AAC, MP3, FLAC and Opus audio, Opus with up to 8 channels), audio effects and the Visualizer;
@@ -159,7 +159,8 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
 
 **Closed except for a limit that is named below:**
 
-- Files, pickers and shared media: the iPhone's photo picker is not connected yet.
+- Files, pickers and shared media: an app that asks for a file of pictures or videos gets the Files app's picker,
+  where Android shows its photo picker.
 - Google Play services absent: an app that looks for Google Play services or the Play Store gets the answers an
   Android phone without them gives, and a test compares them with Android 15. Minato never names a store as the
   installer. What an app's own libraries do with those answers is the app's behavior.
@@ -279,13 +280,14 @@ In plain terms, as a user meets it:
   length and sample rate of WAV files, whose titles it does not give, as on Android. `getFrameAtTime` gives null and
   `getFrameAtIndex` refuses; of a HEIF or AVIF image, `getThumbnailImageAtIndex` gives null and `getImageAtIndex` and
   `getPrimaryImage` refuse. AAC (ADTS) and WebM files and http sources are refused.
-- Choosing photos: an app that asks for Android's photo picker (`ACTION_PICK_IMAGES`, AndroidX's `PickVisualMedia`)
-  gets the answer of a picker that was closed without a choice, as the iPhone's photo picker is not connected yet. An
-  app that asks for a file can be given pictures from the Files app. An app's own `CloudMediaProvider` starts with the
-  app, but nothing asks it for photos.
+- Choosing photos: the photo picker shows all pictures or videos, also to an app that asks for one format, and gives
+  HEIC photos as JPEG and QuickTime videos as MP4. The picks come without the place where they were taken, as on
+  Android. An app that asks for a file of pictures or videos alone (`ACTION_GET_CONTENT`, `ACTION_OPEN_DOCUMENT`) gets
+  the Files app's picker, where Android shows its photo picker. An app's own `CloudMediaProvider` starts with the app,
+  but nothing asks it for photos.
 - PDFs: `PdfRenderer` opens, measures and draws pages, but text search, selection, links and form fields in a PDF
   are not there yet; an app gets the answers of a page without text, links or a form.
-- The microphone, the camera and location are new and not yet checked on the iPhone.
+- The microphone, the camera, location and the photo picker are new and not yet checked on the iPhone.
 - Jobs, alarms and notifications work only while the app runs: nothing runs while iOS has the app suspended.
 - A notification's tap while Minato is closed opens the app at the notification's screen with its content intent's
   extras, Bundles, arrays and Parcelables included, unless they hold binders or file descriptors or do not fit the

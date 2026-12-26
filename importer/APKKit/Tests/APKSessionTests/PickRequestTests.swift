@@ -55,4 +55,21 @@ struct PickRequestTests {
         #expect(try #require(PickRequest(text: "1\t0\t0\t\t")).documentsAllowed == 1)
         #expect(try #require(PickRequest(text: "2\t1\t0\t\t")).documentsAllowed == DocumentClones.pickLimit)
     }
+
+    /// Step c: the photo picker takes the request's maximum, else Android's limit of 100 for several, else one; it
+    /// shows pictures, videos or both from the MIME types.
+    @Test func whatThePhotoPickerTakesAndShows() throws {
+        func photos(_ text: String) throws -> PickRequest { try #require(PickRequest(text: "5\t" + text + "\t")) }
+        #expect(try photos("1\t20\timage/*").picksAllowed == 20)
+        #expect(try photos("0\t3\t").picksAllowed == 3)
+        #expect(try photos("1\t0\t").picksAllowed == 100)
+        #expect(try photos("0\t0\t").picksAllowed == 1)
+        #expect(try #require(PickRequest(text: "2\t1\t0\t\t")).picksAllowed == DocumentClones.pickLimit)
+        #expect(try photos("0\t0\timage/*").photoKinds == .images)
+        #expect(try photos("0\t0\timage/png\nimage/gif").photoKinds == .images)
+        #expect(try photos("0\t0\tvideo/mp4").photoKinds == .videos)
+        #expect(try photos("0\t0\timage/*\nvideo/*").photoKinds == .both)
+        #expect(try photos("0\t0\t*/*").photoKinds == .both)
+        #expect(try photos("0\t0\t").photoKinds == .both)
+    }
 }

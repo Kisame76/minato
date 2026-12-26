@@ -18,7 +18,7 @@ public struct PickRequest: Equatable, Sendable {
     public let kind: Kind
     /// EXTRA_ALLOW_MULTIPLE (kinds 1, 2 and 5).
     public let several: Bool
-    /// The photo picker's maximum, 0 for none.
+    /// The photo picker's maximum, 0 for none (picksAllowed).
     public let maximum: Int
     public let mimeTypes: [String]
     public let title: String
@@ -40,6 +40,27 @@ public struct PickRequest: Equatable, Sendable {
 
     /// The most documents an answer may name: one without EXTRA_ALLOW_MULTIPLE, else the manifest's limit.
     public var documentsAllowed: Int { several ? DocumentClones.pickLimit : 1 }
+
+    /// The most picks an answer may name: for the photo picker (step c) its maximum (EXTRA_PICK_IMAGES_MAX), else
+    /// Android's getPickImagesMaxLimit(), 100, for several picks, else one; for documents documentsAllowed.
+    public var picksAllowed: Int {
+        guard kind == .photos else { return documentsAllowed }
+        return maximum > 0 ? maximum : several ? 100 : 1
+    }
+
+    /// What the photo picker shows.
+    public enum PhotoKinds: Sendable {
+        case images, videos, both
+    }
+
+    /// Pictures when every MIME type is an image's, videos when every one is a video's, else both, as for "*/*" or
+    /// none.
+    public var photoKinds: PhotoKinds {
+        guard !mimeTypes.isEmpty else { return .both }
+        if mimeTypes.allSatisfy({ $0.hasPrefix("image/") }) { return .images }
+        if mimeTypes.allSatisfy({ $0.hasPrefix("video/") }) { return .videos }
+        return .both
+    }
 
     /// What the document picker offers: each MIME type's UTType, "image/*", "video/*", "audio/*" and "text/*" as
     /// their kinds, and every file when there is none or one that iOS does not know, as Android's picker shows all

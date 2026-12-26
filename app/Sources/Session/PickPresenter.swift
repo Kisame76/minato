@@ -1,4 +1,5 @@
 import APKSession
+import PhotosUI
 import UIKit
 import os
 
@@ -8,13 +9,15 @@ private let log = Logger(subsystem: "io.github.kisame76.minato", category: "sess
 /// Documents (kinds 1 and 2) in UIDocumentPickerViewController, opened in place, so that each file is read under its
 /// own security scope and coordination and cloned into the app's Download folder (DocumentClones). A save and a folder
 /// (kinds 3 and 4, step d) ask in an alert with DocumentsUI's words whether the app may use its Documents folder, the
-/// place of both (LocationAnswer); the photo picker (kind 5) answers RESULT_CANCELED until its view comes, as does a
-/// request in the background. The picker takes its turn with the open requests' sheets (SheetTurns).
+/// place of both (LocationAnswer). Photos and videos (kind 5, step c) in PHPickerViewController, which needs no access
+/// to the photo library: each pick is loaded as a file, made a JPEG or an MP4 where the guest has no decoder for it,
+/// and cloned into the app's ".minato/photos" (PhotoClones). A request in the background answers RESULT_CANCELED. The
+/// picker takes its turn with the open requests' sheets (SheetTurns).
 @MainActor
 final class PickPresenter: NSObject {
     /// One presentation of a request: its ID, a token of its own, as the guest may use an ID again after a cancel, the
-    /// most documents it takes, its picker or alert once shown, whether its files are being cloned, and its cancel,
-    /// which the clone work reads.
+    /// most picks it takes, its picker or alert once shown, whether its files are being cloned, and its cancel, which
+    /// the clone work reads.
     private struct Shown {
         let id: UInt64
         let token: UInt64
@@ -25,19 +28,33 @@ final class PickPresenter: NSObject {
     }
 
     /// Set once the guest no longer wants a request; it also cancels the coordinated read of the file being cloned,
-    /// which may wait for a download, so that the next request's clones do not wait behind it.
+    /// which may wait for a download, and the photo being loaded, so that the next request's clones do not wait behind
+    /// it.
     private final class Cancel: @unchecked Sendable {
         private let lock = NSLock()
         private var set = false
         private var coordinator: NSFileCoordinator?
+        private var progress: Progress?
 
         var isSet: Bool { lock.withLock { set } }
 
         func callAsFunction() {
-            lock.withLock {
+            let (coordinator, progress) = lock.withLock {
                 set = true
-                return coordinator
-            }?.cancel()
+                return (self.coordinator, self.progress)
+            }
+            coordinator?.cancel()
+            progress?.cancel()
+        }
+
+        /// `progress` loads a photo now (nil when it is done); false, and it is cancelled, when the request is.
+        func loading(_ progress: Progress?) -> Bool {
+            let going = lock.withLock {
+                self.progress = progress
+                return !set
+            }
+            if !going { progress?.cancel() }
+            return going
         }
 
         /// `coordinator` reads the file now (nil when it is done); false when the request is cancelled already.
@@ -53,6 +70,7 @@ final class PickPresenter: NSObject {
     private var shown: Shown?
     private var tokens: UInt64 = 0
     private let clones: DocumentClones?
+    private let photos: PhotoClones?
     private let locations: LocationAnswer?
     /// The app's name in the alerts.
     private let appName: String
@@ -74,6 +92,7 @@ final class PickPresenter: NSObject {
                                busy: { WriteBackHost.shared.busy($0) })
             }
         }
+        photos = dataFolder.map { PhotoClones(dataFolder: $0) }
         locations = dataFolder.flatMap { data in documents.map { LocationAnswer(dataFolder: data, documents: $0) } }
         self.appName = appName
         self.answer = answer
@@ -105,7 +124,7 @@ final class PickPresenter: NSObject {
         case .present(let id, let request):
             tokens += 1
             let token = tokens
-            shown = Shown(id: id, token: token, most: request.documentsAllowed)
+            shown = Shown(id: id, token: token, most: request.picksAllowed)
             SheetTurns.shared.take(self) { [weak self] in self?.show(request, token) }
         }
         return .next
@@ -141,6 +160,14 @@ final class PickPresenter: NSObject {
             #endif
             return
         }
+        if request.kind == .photos {
+            let picker = PHPickerViewController(configuration: Self.configuration(request))
+            picker.delegate = self
+            shown?.picker = picker
+            top.present(picker, animated: true)
+            picker.presentationController?.delegate = self
+            return
+        }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: request.contentTypes, asCopy: false)
         picker.allowsMultipleSelection = request.several
         picker.delegate = self
@@ -148,6 +175,20 @@ final class PickPresenter: NSObject {
         top.present(picker, animated: true)
         // A swipe down ends the picker without a word to its delegate.
         picker.presentationController?.delegate = self
+    }
+
+    /// The photo picker for `request`: pictures, videos or both, up to its limit, in the form the library holds them
+    /// (`.current`: the host makes JPEGs and MP4s itself, without waiting for iOS to encode videos again).
+    private static func configuration(_ request: PickRequest) -> PHPickerConfiguration {
+        var configuration = PHPickerConfiguration()
+        configuration.selectionLimit = request.picksAllowed
+        configuration.preferredAssetRepresentationMode = .current
+        switch request.photoKinds {
+        case .images: configuration.filter = .images
+        case .videos: configuration.filter = .videos
+        case .both: configuration.filter = .any(of: [.images, .videos])
+        }
+        return configuration
     }
 
     /// DocumentsUI's question for a folder (open_tree_dialog_title and _message, "Allow"), and for a save its "Save"
@@ -228,6 +269,77 @@ final class PickPresenter: NSObject {
             log.error("pick \(id): a file could not be read: \(reason, privacy: .private(mask: .hash))")
         }
         return clone
+    }
+}
+
+/// An item provider handed to the photo work off the main thread; PHPicker's providers load from any thread.
+private struct PhotoPick: @unchecked Sendable {
+    let provider: NSItemProvider
+}
+
+extension PickPresenter: @MainActor PHPickerViewControllerDelegate {
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        guard let shown, shown.picker === picker, !shown.cloning else { return }
+        // PHPicker leaves its view to its delegate; with no picks it is a cancel, as a swipe down is.
+        picker.presentingViewController?.dismiss(animated: true)
+        guard !results.isEmpty else { return ended(shown.token, nil) }
+        placePhotos(results.map { PhotoPick(provider: $0.itemProvider) }, token: shown.token)
+    }
+
+    /// The picks loaded, made and cloned off the main thread, after the requests before (SerialWork); a cancel before
+    /// the manifest leaves no clone, one after it takes the answer back, as for documents.
+    private func placePhotos(_ picks: [PhotoPick], token: UInt64) {
+        guard let photos, let shown else { return ended(token, nil) }
+        self.shown?.cloning = true
+        let id = shown.id, cancel = shown.cancel
+        let taken = Array(picks.prefix(shown.most))
+        work.run { [weak self] in
+            let answer = await photos.answer(id: id, count: taken.count, cancelled: { cancel.isSet }) { i, folder in
+                await Self.loaded(taken[i], into: folder, cancel: cancel)
+            }
+            let done = await MainActor.run { [weak self] in
+                guard let self, self.shown?.token == token else { return false }
+                self.ended(token, answer.picked)
+                return true
+            }
+            if !done { photos.withdraw(answer, id: id) }
+        }
+    }
+
+    /// One pick as a file in `folder`: a picture in a kind the guest serves when the provider has one, else as it is
+    /// (PhotoClones makes it a JPEG), and only then a video, as a Live Photo registers its picture and its movie and a
+    /// video no picture. The provider's file lasts only for its callback, so it is copied there, which APFS makes a
+    /// clone.
+    private nonisolated static func loaded(_ pick: PhotoPick, into folder: URL,
+                                           cancel: Cancel) async -> PhotoClones.Loaded {
+        let provider = pick.provider
+        let registered = provider.registeredContentTypes
+        func first(_ kinds: [UTType]) -> UTType? {
+            kinds.first { kind in registered.contains { $0.conforms(to: kind) } }
+        }
+        let type = first([.jpeg, .png, .gif, .webP, .bmp]) ?? registered.first { $0.conforms(to: .image) }
+            ?? first([.mpeg4Movie]) ?? registered.first { $0.conforms(to: .movie) }
+        guard let type else { return .failed }
+        let name = provider.suggestedName ?? "Photo"
+        return await withCheckedContinuation { continuation in
+            let progress = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, error in
+                guard let url else {
+                    let reason = error?.localizedDescription ?? "no file"
+                    log.error("photo pick: not loaded: \(reason, privacy: .private(mask: .hash))")
+                    return continuation.resume(returning: .failed)
+                }
+                let staged = folder.appending(path: UUID().uuidString).appendingPathExtension(url.pathExtension)
+                do {
+                    try FileManager.default.copyItem(at: url, to: staged)
+                    continuation.resume(returning: .file(staged, name: name + "." + url.pathExtension))
+                } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
+                    continuation.resume(returning: .full)
+                } catch {
+                    continuation.resume(returning: .failed)
+                }
+            }
+            _ = cancel.loading(progress)
+        }
     }
 }
 
