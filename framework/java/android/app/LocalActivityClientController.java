@@ -28,6 +28,8 @@
  *     ActivityClientController.shouldMoveTaskToBack would, and finishes any other activity through its callback;
  *     moveActivityTaskToBack moves it for the task's root, or for any activity with nonRoot. Minato's move to the back
  *     is the host's menu (ActivityThread.moveTaskToBack).
+ * An activity group's child (LocalActivityManager's) is the app's own: system_server never hears of its token, so
+ * every question about it gets the answer for an unknown token, a back on it included, which then does nothing.
  */
 package android.app;
 
@@ -51,54 +53,62 @@ final class LocalActivityClientController extends IActivityClientController.Defa
         mThread = thread;
     }
 
+    /** The token's record as system_server would know it: null for an unknown token and for a group's child. */
+    private ActivityThread.ActivityClientRecord known(IBinder token) {
+        ActivityThread.ActivityClientRecord r = token != null ? mThread.mActivities.get(token) : null;
+        return r != null && r.parent == null ? r : null;
+    }
+
     @Override
     public boolean finishActivity(IBinder token, int resultCode, Intent resultData, int finishTask) {
-        return mThread.finishActivity(token, resultCode, resultData, finishTask);
+        return known(token) != null && mThread.finishActivity(token, resultCode, resultData, finishTask);
     }
 
     @Override
     public void finishSubActivity(IBinder token, String resultWho, int requestCode) {
-        mThread.finishSubActivity(token, resultWho, requestCode);
+        if (known(token) != null) {
+            mThread.finishSubActivity(token, resultWho, requestCode);
+        }
     }
 
     @Override
     public boolean finishActivityAffinity(IBinder token) {
-        return mThread.finishActivityAffinity(token);
+        return known(token) != null && mThread.finishActivityAffinity(token);
     }
 
     @Override
     public ComponentName getCallingActivity(IBinder token) {
-        return mThread.callingActivity(token);
+        return known(token) != null ? mThread.callingActivity(token) : null;
     }
 
     @Override
     public String getCallingPackage(IBinder token) {
-        return mThread.callingPackage(token);
+        return known(token) != null ? mThread.callingPackage(token) : null;
     }
 
     @Override
     public boolean navigateUpTo(IBinder token, Intent target, String resolvedType, int resultCode, Intent resultData) {
-        return mThread.navigateUpTo(token, target, resultCode, resultData);
+        return known(token) != null && mThread.navigateUpTo(token, target, resultCode, resultData);
     }
 
     @Override
     public boolean shouldUpRecreateTask(IBinder token, String destAffinity) {
-        return mThread.shouldUpRecreateTask(token, destAffinity);
+        return known(token) != null && mThread.shouldUpRecreateTask(token, destAffinity);
     }
 
     @Override
     public boolean convertFromTranslucent(IBinder token) {
-        return mThread.setOccludesParent(token, true);
+        return known(token) != null && mThread.setOccludesParent(token, true);
     }
 
     @Override
     public boolean convertToTranslucent(IBinder token, Bundle options) {
-        return mThread.setOccludesParent(token, false);
+        return known(token) != null && mThread.setOccludesParent(token, false);
     }
 
     @Override
     public void onBackPressed(IBinder token, IRequestFinishCallback callback) {
-        if (mThread.mActivities.get(token) == null) {
+        if (known(token) == null) {
             return;
         }
         if (mThread.backMovesTaskToBack(token)) {
@@ -114,7 +124,7 @@ final class LocalActivityClientController extends IActivityClientController.Defa
 
     @Override
     public boolean moveActivityTaskToBack(IBinder token, boolean nonRoot) {
-        if (mThread.mActivities.get(token) == null || (!nonRoot && !mThread.isTaskRoot(token))) {
+        if (known(token) == null || (!nonRoot && !mThread.isTaskRoot(token))) {
             return false;
         }
         return mThread.moveTaskToBack();
@@ -122,8 +132,7 @@ final class LocalActivityClientController extends IActivityClientController.Defa
 
     @Override
     public int getTaskForActivity(IBinder token, boolean onlyRoot) {
-        ActivityThread.ActivityClientRecord r = mThread.mActivities.get(token);
-        if (r == null || (onlyRoot && !mThread.isTaskRoot(token))) {
+        if (known(token) == null || (onlyRoot && !mThread.isTaskRoot(token))) {
             return -1;
         }
         return TASK_ID;
@@ -131,12 +140,12 @@ final class LocalActivityClientController extends IActivityClientController.Defa
 
     @Override
     public boolean isTopOfTask(IBinder token) {
-        return token != null && mThread.isTopOfTask(token);
+        return known(token) != null && mThread.isTopOfTask(token);
     }
 
     @Override
     public void setRequestedOrientation(IBinder token, int requestedOrientation) {
-        ActivityThread.ActivityClientRecord r = mThread.mActivities.get(token);
+        ActivityThread.ActivityClientRecord r = known(token);
         if (r != null) {
             r.requestedOrientation = requestedOrientation;
             // The window manager asks the display for the top activity's orientation; the turn comes back as the
@@ -149,7 +158,7 @@ final class LocalActivityClientController extends IActivityClientController.Defa
 
     @Override
     public int getRequestedOrientation(IBinder token) {
-        ActivityThread.ActivityClientRecord r = mThread.mActivities.get(token);
+        ActivityThread.ActivityClientRecord r = known(token);
         return r != null ? r.requestedOrientation : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     }
 

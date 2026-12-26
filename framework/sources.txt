@@ -2043,6 +2043,9 @@ frameworks_base/core/java/android/provider/UserDictionary.java
 frameworks_base/core/java/android/speech/RecognizerIntent.java
 frameworks_base/core/java/android/speech/RecognizerResultsIntent.java
 frameworks_base/core/java/android/text/AlteredCharSequence.java
+# AndroidCharacter (the platform API's character properties: directionality, East Asian width, mirroring), whose
+# natives are core/jni's android_text_AndroidCharacter.cpp over libandroidicu.
+frameworks_base/core/java/android/text/AndroidCharacter.java
 frameworks_base/core/java/android/text/LoginFilter.java
 frameworks_base/core/java/android/text/util/Linkify.java
 frameworks_base/core/java/android/text/util/Rfc822Token.java
@@ -2793,9 +2796,8 @@ frameworks_base/core/java/android/app/admin/DeviceAdminInfo.java
 # Pure Java: the secondary display's Presentation,
 # the credential manager's request, response and exception types (androidx.credentials names them on Android 15),
 # slices, and MBMS's ServiceInfo with its two subclasses; api-breadth-test loads each. Out for now: SplashScreenView (it
-# pulls the jank monitor), ActivityGroup and LocalActivityManager (the latter pulls the activity thread's server
-# transaction classes) and with them TabActivity, ApplicationStartInfo (it needs a generated proto class) and
-# AssistStructure (it calls ViewRootImpl members that ours lacks).
+# pulls the jank monitor), ApplicationStartInfo (it needs a generated proto class) and AssistStructure (it calls
+# ViewRootImpl members that ours lacks).
 frameworks_base/core/java/android/app/Presentation.java
 frameworks_base/core/java/android/credentials/Credential.java
 frameworks_base/core/java/android/credentials/CredentialOption.java
@@ -2809,6 +2811,18 @@ frameworks_base/core/java/android/credentials/GetCredentialException.java
 frameworks_base/core/java/android/app/slice/Slice.java
 frameworks_base/core/java/android/app/slice/SliceItem.java
 frameworks_base/core/java/android/app/slice/SliceSpec.java
+# SliceManager (tab-activity-test), over the slice service Minato's LocalSliceManager answers: nothing pinned, and
+# bindSlice gives null for an authority no provider has; SliceProvider, whose hidden call names SliceManager uses.
+frameworks_base/core/java/android/app/slice/SliceManager.java
+frameworks_base/core/java/android/app/slice/SliceProvider.java
+frameworks_base/core/java/android/app/slice/ISliceManager.aidl
+# The legacy activity groups (tab-activity-test): ActivityGroup, its LocalActivityManager and TabActivity, which
+# start their children in the group's process through ActivityThread's startActivityNow and its kin, and the hidden
+# PendingTransactionActions that a child's start takes (framework/patches has Minato's one line).
+frameworks_base/core/java/android/app/ActivityGroup.java
+frameworks_base/core/java/android/app/LocalActivityManager.java
+frameworks_base/core/java/android/app/TabActivity.java
+frameworks_base/core/java/android/app/servertransaction/PendingTransactionActions.java
 frameworks_base_types/telephony/java/android/telephony/mbms/ServiceInfo.java
 frameworks_base_types/telephony/java/android/telephony/mbms/FileServiceInfo.java
 frameworks_base_types/telephony/java/android/telephony/mbms/FileInfo.java
@@ -3185,8 +3199,7 @@ frameworks_base/core/java/com/android/internal/widget/InlinePresentationStyleUti
 # Pure Java: the device policy types (events, policies,
 # FreezePeriod, SystemUpdatePolicy), the autofill service's types (Dataset, FillResponse, SaveInfo, the validators,
 # transformations and sanitizers), PhoneNumberFormattingTextWatcher and UiccCardInfo, with the hidden helpers they pull
-# in. Left out: the legacy activity groups (ActivityGroup, TabActivity, LocalActivityManager) and the media route
-# button and its dialogs, which need classes that are not taken yet.
+# in. Left out: the media route button and its dialogs, which need classes that are not taken yet.
 frameworks_base/core/java/android/service/autofill/InternalTransformation.java
 frameworks_base/core/java/android/service/autofill/ValueFinder.java
 frameworks_base/core/java/android/service/autofill/InternalOnClickAction.java

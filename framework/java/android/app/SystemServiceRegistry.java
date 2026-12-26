@@ -5,8 +5,8 @@
  * two lists of the eight services it had and adds the activity, display,
  * power, audio and connectivity services, with power exemptions, which PowerManager asks, the notification service
  *, the job scheduler, and the vibrator with its manager and the UI mode, captioning, media
- * metrics, autofill and shortcut managers, and the battery manager. A name or class without an entry is
- * logged once and gives null,
+ * metrics, autofill and shortcut managers, the battery manager and the slice manager. A name or class without an
+ * entry is logged once and gives null,
  * as the tag's onServiceNotFound does; so does a service whose local binder the table lacks
  * (ServiceNotFoundException). AOSP's registry would load the mainline modules' classes and register 141 services;
  * batches 2 and 3 add the rest.
@@ -34,6 +34,7 @@ import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
 import android.app.usage.IUsageStatsManager;
 import android.app.usage.UsageStatsManager;
+import android.app.slice.SliceManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.pm.LauncherApps;
 import android.content.IRestrictionsManager;
@@ -124,6 +125,13 @@ final class SystemServiceRegistry {
     /** The vibrator's name, which the API deprecates for the vibrator manager's but still gives. */
     @SuppressWarnings("deprecation")
     private static final String VIBRATOR_SERVICE = Context.VIBRATOR_SERVICE;
+
+    /** As the tag's, over the local slice service: SliceManager, which the API deprecates but still gives. */
+    @SuppressWarnings("deprecation")
+    private static void registerSliceManager() {
+        cached(Context.SLICE_SERVICE, SliceManager.class,
+                ctx -> new SliceManager(ctx.getOuterContext(), ctx.mMainThread.getHandler()));
+    }
 
     static {
         cached(Context.LAYOUT_INFLATER_SERVICE, LayoutInflater.class,
@@ -281,6 +289,7 @@ final class SystemServiceRegistry {
         // As the tag's, over the local services of the small managers.
         cached(Context.RESTRICTIONS_SERVICE, RestrictionsManager.class, ctx -> new RestrictionsManager(ctx,
                 IRestrictionsManager.Stub.asInterface(ServiceManager.getServiceOrThrow(Context.RESTRICTIONS_SERVICE))));
+        registerSliceManager();
         // Generated, as managergen writes the public API of a manager with no hand file: answers of a phone with no
         // searchable activity.
         cached(Context.SEARCH_SERVICE, SearchManager.class,

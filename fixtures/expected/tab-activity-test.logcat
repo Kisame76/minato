@@ -1,0 +1,176 @@
+I/tab-activity-test: PhotosProvider onCreate, context true
+I/tab-activity-test: Application onCreate
+I/tab-activity-test: Tabs onCreate, saved state false, phase 0, orientation 1, last non-config null
+I/tab-activity-test: Tabs adds tab one
+I/tab-activity-test: One onCreate, saved state false, saves 0, parent Tabs true, isChild true, orientation 1, last non-config null
+I/tab-activity-test: One onStart
+I/tab-activity-test: One onPostCreate
+I/tab-activity-test: Tabs adds tab two
+I/tab-activity-test: Tabs: current tab one, 2 tabs
+I/tab-activity-test: Tabs onStart
+I/tab-activity-test: One onResume
+I/tab-activity-test: Tabs onResume
+I/tab-activity-test: one: parent is Tabs true, isChild true, its window's container is Tabs's true, its decor in the tabs' content true, visible true
+I/tab-activity-test: LocalActivityManager: current id one, two made false
+I/tab-activity-test: Tabs switches to two
+I/tab-activity-test: One onPause
+I/tab-activity-test: Two onCreate, saved state false, saves 0, parent Tabs true, isChild true, orientation 1, last non-config null
+I/tab-activity-test: Two onStart
+I/tab-activity-test: Two onPostCreate
+I/tab-activity-test: Two onResume
+I/tab-activity-test: Tabs: current tab two, current id two
+I/tab-activity-test: two: parent is Tabs true, isChild true, its window's container is Tabs's true, its decor in the tabs' content true, visible true
+I/tab-activity-test: one: parent is Tabs true, isChild true, its window's container is Tabs's true, its decor in the tabs' content true, visible false
+I/tab-activity-test: Tabs switches to one
+I/tab-activity-test: Two onPause
+I/tab-activity-test: One onResume
+I/tab-activity-test: Tabs: current tab one, current id one, one the same instance true
+I/tab-activity-test: AndroidCharacter.getDirectionalities: [0, 1, 3, 12, 6, 2, 13]
+I/tab-activity-test: getDirectionalities past the array: java.lang.ArrayIndexOutOfBoundsException
+I/tab-activity-test: getEastAsianWidths: [4, 5, 2, 1, 5, 1, 1]
+I/tab-activity-test: getEastAsianWidth: 4 5 2 1 5 1 1
+I/tab-activity-test: mirror: true, )a]b[>c<(»≥
+I/tab-activity-test: mirror without brackets: false
+I/tab-activity-test: getMirror: )]a≥
+I/tab-activity-test: TextUtils.getReverse: [ba)
+I/tab-activity-test: SliceManager: present
+I/tab-activity-test: getPinnedSlices: 0
+I/tab-activity-test: getPinnedSpecs: java.lang.SecurityException: Access to slice content://io.github.kisame76.minato.test.tabactivity.none/slice is required
+I/tab-activity-test: bindSlice without a provider: null
+I/tab-activity-test: getSliceDescendants without a provider: 0
+I/tab-activity-test: mapIntentToUri, nothing answers: java.lang.IllegalArgumentException: Slice intent must be explicit Intent { act=io.github.kisame76.minato.test.tabactivity.NOTHING }
+I/tab-activity-test: bindSlice(Intent), nothing answers: java.lang.IllegalArgumentException: Slice intent must be explicit Intent { act=io.github.kisame76.minato.test.tabactivity.NOTHING }
+I/tab-activity-test: checkSlicePermission: -1
+I/tab-activity-test: pinSlice without a provider: java.lang.SecurityException: Access to slice content://io.github.kisame76.minato.test.tabactivity.none/slice is required
+I/tab-activity-test: unpinSlice: java.lang.SecurityException: Access to slice content://io.github.kisame76.minato.test.tabactivity.none/slice is required
+I/tab-activity-test: One starts Pick for a result
+I/tab-activity-test: One onPause
+I/tab-activity-test: Tabs onPause
+I/tab-activity-test: Pick onCreate, calling activity TabsActivity
+I/tab-activity-test: Pick onStart
+I/tab-activity-test: Pick onResume
+I/tab-activity-test: One onStop
+I/tab-activity-test: Two onStop
+I/tab-activity-test: Tabs onStop
+I/tab-activity-test: Tabs onSaveInstanceState, current tab one, children true
+I/tab-activity-test: Pick answers
+I/tab-activity-test: Pick onPause
+I/tab-activity-test: Tabs onRestart
+I/tab-activity-test: Tabs onStart
+I/tab-activity-test: One onActivityResult 7, result -1, picked blue
+I/tab-activity-test: One onRestart
+I/tab-activity-test: One onStart
+I/tab-activity-test: One onResume
+I/tab-activity-test: Tabs onResume
+I/tab-activity-test: Pick onStop
+I/tab-activity-test: Pick onDestroy, finishing true
+I/tab-activity-test: One shows a dialog
+I/tab-activity-test: One's dialog shown, its token Tabs's window's true
+I/tab-activity-test: One's dialog dismissed
+I/tab-activity-test: after the dialog: Tabs has window focus true, One true
+I/tab-activity-test: Tabs switches to two
+I/tab-activity-test: One onPause
+I/tab-activity-test: Two onRestart
+I/tab-activity-test: Two onStart
+I/tab-activity-test: Two onResume
+I/tab-activity-test: Tabs: current tab two
+I/tab-activity-test: Tabs asks for landscape
+I/tab-activity-test: Two onPause
+I/tab-activity-test: Tabs onPause
+I/tab-activity-test: One onStop
+I/tab-activity-test: Two onStop
+I/tab-activity-test: Tabs onStop
+I/tab-activity-test: Tabs onSaveInstanceState, current tab two, children true
+I/tab-activity-test: Tabs onRetainNonConfigurationInstance
+I/tab-activity-test: One onRetainNonConfigurationInstance
+I/tab-activity-test: Two onRetainNonConfigurationInstance
+I/tab-activity-test: One onDestroy, finishing false
+I/tab-activity-test: Two onDestroy, finishing false
+I/tab-activity-test: Tabs onDestroy, finishing false
+I/tab-activity-test: Tabs onCreate, saved state true, phase 1, orientation 2, last non-config Tabs's object from phase 0
+I/tab-activity-test: Tabs adds tab one
+I/tab-activity-test: One onCreate, saved state false, saves 0, parent Tabs true, isChild true, orientation 2, last non-config One's object from orientation 2
+I/tab-activity-test: One onStart
+I/tab-activity-test: One onPostCreate
+I/tab-activity-test: Tabs adds tab two
+I/tab-activity-test: Tabs: current tab one, 2 tabs
+I/tab-activity-test: Tabs onStart
+I/tab-activity-test: Tabs onRestoreInstanceState, current tab one
+I/tab-activity-test: Two onCreate, saved state false, saves 0, parent Tabs true, isChild true, orientation 2, last non-config Two's object from orientation 2
+I/tab-activity-test: Two onStart
+I/tab-activity-test: Two onPostCreate
+I/tab-activity-test: Tabs: restored, current tab two, current id two
+I/tab-activity-test: Two onResume
+I/tab-activity-test: Tabs onResume
+I/tab-activity-test: Tabs: current tab two, current id two, its orientation 2, one made true, two made true
+I/tab-activity-test: Tabs asks for portrait
+I/tab-activity-test: Two onPause
+I/tab-activity-test: Tabs onPause
+I/tab-activity-test: One onStop
+I/tab-activity-test: Two onStop
+I/tab-activity-test: Tabs onStop
+I/tab-activity-test: Tabs onSaveInstanceState, current tab two, children true
+I/tab-activity-test: Tabs onRetainNonConfigurationInstance
+I/tab-activity-test: One onRetainNonConfigurationInstance
+I/tab-activity-test: Two onRetainNonConfigurationInstance
+I/tab-activity-test: One onDestroy, finishing false
+I/tab-activity-test: Two onDestroy, finishing false
+I/tab-activity-test: Tabs onDestroy, finishing false
+I/tab-activity-test: Tabs onCreate, saved state true, phase 2, orientation 1, last non-config Tabs's object from phase 1
+I/tab-activity-test: Tabs adds tab one
+I/tab-activity-test: One onCreate, saved state false, saves 0, parent Tabs true, isChild true, orientation 1, last non-config One's object from orientation 1
+I/tab-activity-test: One onStart
+I/tab-activity-test: One onPostCreate
+I/tab-activity-test: Tabs adds tab two
+I/tab-activity-test: Tabs: current tab one, 2 tabs
+I/tab-activity-test: Tabs onStart
+I/tab-activity-test: Tabs onRestoreInstanceState, current tab one
+I/tab-activity-test: Two onCreate, saved state false, saves 0, parent Tabs true, isChild true, orientation 1, last non-config Two's object from orientation 1
+I/tab-activity-test: Two onStart
+I/tab-activity-test: Two onPostCreate
+I/tab-activity-test: Tabs: restored, current tab two, current id two
+I/tab-activity-test: Two onResume
+I/tab-activity-test: Tabs onResume
+I/tab-activity-test: Tabs: current tab two, current id two, its orientation 1, one made true, two made true
+I/tab-activity-test: Tabs recreates
+I/tab-activity-test: Two onPause
+I/tab-activity-test: Tabs onPause
+I/tab-activity-test: One onStop
+I/tab-activity-test: Two onStop
+I/tab-activity-test: Tabs onStop
+I/tab-activity-test: Tabs onSaveInstanceState, current tab two, children true
+I/tab-activity-test: Tabs onRetainNonConfigurationInstance
+I/tab-activity-test: One onRetainNonConfigurationInstance
+I/tab-activity-test: Two onRetainNonConfigurationInstance
+I/tab-activity-test: One onDestroy, finishing false
+I/tab-activity-test: Two onDestroy, finishing false
+I/tab-activity-test: Tabs onDestroy, finishing false
+I/tab-activity-test: Tabs onCreate, saved state true, phase 3, orientation 1, last non-config Tabs's object from phase 2
+I/tab-activity-test: Tabs adds tab one
+I/tab-activity-test: One onCreate, saved state false, saves 0, parent Tabs true, isChild true, orientation 1, last non-config One's object from orientation 1
+I/tab-activity-test: One onStart
+I/tab-activity-test: One onPostCreate
+I/tab-activity-test: Tabs adds tab two
+I/tab-activity-test: Tabs: current tab one, 2 tabs
+I/tab-activity-test: Tabs onStart
+I/tab-activity-test: Tabs onRestoreInstanceState, current tab one
+I/tab-activity-test: Two onCreate, saved state false, saves 0, parent Tabs true, isChild true, orientation 1, last non-config Two's object from orientation 1
+I/tab-activity-test: Two onStart
+I/tab-activity-test: Two onPostCreate
+I/tab-activity-test: Tabs: restored, current tab two, current id two
+I/tab-activity-test: Two onResume
+I/tab-activity-test: Tabs onResume
+I/tab-activity-test: Two onKeyDown KEYCODE_BACK
+I/tab-activity-test: Two onKeyUp KEYCODE_BACK
+I/tab-activity-test: Two onBackPressed
+I/tab-activity-test: Two finishes
+I/tab-activity-test: Tabs finishFromChild TwoActivity
+I/tab-activity-test: Two onPause
+I/tab-activity-test: Tabs onPause
+I/tab-activity-test: One onStop
+I/tab-activity-test: Two onStop
+I/tab-activity-test: Tabs onStop
+I/tab-activity-test: One onDestroy, finishing true
+I/tab-activity-test: Two onDestroy, finishing true
+I/tab-activity-test: Tabs onDestroy, finishing true
+I/tab-activity-test: done

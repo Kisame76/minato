@@ -2,7 +2,7 @@
 # Only what cannot exist on an iPhone or is a stated non-goal; a type an app can reasonably call is a task, not here.
 # The reasons are repeated in docs/COMPATIBILITY.md, "Limits that stay".
 
-# reason apache-http: the legacy Apache HTTP client's classes, removed from Android's API in 6.0: not a goal
+# reason apache-http: 13 legacy Apache HTTP types that android.jar 36 still has: their 14 AOSP files are not fetched
 # reason bluetooth-off: no Bluetooth feature, an adapter that is off: no profile, codec or advertising set reaches an app
 # reason chromium-stack: HttpEngine, UrlRequest and BidirectionalStream run over Chromium's network stack: not carried
 # reason carrier-network: the virtual carrier network (VCN): a carrier- and system-only API
@@ -68,7 +68,6 @@ android.accessibilityservice.BrailleDisplayController service system-service
 android.accessibilityservice.FingerprintGestureController service system-service
 android.accessibilityservice.InputMethod service system-service
 android.accessibilityservice.TouchInteractionController service system-service
-android.app.slice.SliceProvider service system-service
 android.companion.CompanionDeviceService service system-service
 android.content.AbstractThreadedSyncAdapter service system-service
 android.content.SyncContext service system-service

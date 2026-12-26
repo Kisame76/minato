@@ -311,7 +311,8 @@ sources_in(android_runtime_sources "${jni}"
   android_util_Log.cpp android_util_AssetManager.cpp android_util_StringBlock.cpp android_util_XmlBlock.cpp
   android_content_res_ApkAssets.cpp android_os_SystemProperties.cpp android_os_SystemClock.cpp core_jni_helpers.cpp
   android_animation_PropertyValuesHolder.cpp com_android_internal_util_VirtualRefBasePtr.cpp
-  android_net_LocalSocketImpl.cpp android_util_FileObserver.cpp android_content_res_ObbScanner.cpp)
+  android_net_LocalSocketImpl.cpp android_util_FileObserver.cpp android_content_res_ObbScanner.cpp
+  android_text_AndroidCharacter.cpp)
 # SQLite's natives: AOSP's core/jni files as they stand, over libsqlite.so and
 # libandroidfw's CursorWindow.
 sources_in(database_jni_sources "${jni}"
@@ -415,7 +416,8 @@ add_library(android_runtime SHARED ${android_runtime_sources} ${gles_sources} ${
             native/android_runtime/aparcel.cpp)
 target_include_directories(android_runtime PUBLIC native/android_runtime "${jni}/include" "${NATIVEHELPER}/include_jni"
                            PRIVATE "${jni}" "${jni}/android/opengl" native/include "${NATIVEHELPER}/include"
-                           "${NATIVEHELPER}/include_platform" "${NATIVEHELPER}/header_only_include" ../runtime/include)
+                           "${NATIVEHELPER}/include_platform" "${NATIVEHELPER}/header_only_include" ../runtime/include
+                           ${icu_include})
 # ETC1's natives in core/jni's android/opengl/util.cpp and libETC1's etc1.cpp (the graphics breadth's G1) include
 # <ETC1/etc1.h>, from frameworks/native's opengl/include, whose EGL and GLES headers stay the NDK's: only ETC1's folder.
 file(COPY "${SOURCES}/frameworks_native_headers/opengl/include/ETC1" DESTINATION "${CMAKE_BINARY_DIR}/etc1-include")
@@ -433,7 +435,7 @@ soong_module(android_runtime FLAGS -Wno-unused-parameter -Wno-non-virtual-dtor -
 target_link_options(android_runtime PRIVATE -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
 target_link_libraries(android_runtime PUBLIC utils PRIVATE androidfw art_libnativehelper guest_log hwui EGL GLESv1_CM
                       camera_metadata
-                      GLESv2 GLESv3 nativewindow input sqlite aaudio mediandk jnigraphics)
+                      GLESv2 GLESv3 nativewindow input sqlite aaudio mediandk jnigraphics art_libandroidicu)
 
 # --- libpdfclient.so: android.graphics.pdf.PdfDocumentProxy's natives, which framework-pdf's PdfProcessor loads by
 # System.loadLibrary("pdfclient") (Android 15's MediaProvider module ships them over pdfium). Ours read and draw

@@ -288,6 +288,10 @@ SystemProperties and SystemClock, and `core_jni_helpers`, unchanged, with stand-
 `framework/patches/assetmanager-framework-res-folder.patch` to `core/java/android/content/res/AssetManager.java`
 (Apache-2.0 like the file it changes): only `createSystemAssetsInZygoteLocked` changes, to open framework-res's folder
 and ask for no overlay idmaps. ADR-0041 a) adds `core/jni/android_animation_PropertyValuesHolder.cpp`, unchanged.
+`core/jni/android_text_AndroidCharacter.cpp` comes unchanged for AndroidCharacter's natives, over ICU's
+libandroidicu. framework.jar carries Minato's patch `framework/patches/localactivitymanager-minato-activity-record.patch`
+to `core/java/android/app/LocalActivityManager.java` (Apache-2.0 like the file it changes): a child of an activity
+group takes its instance state from Minato's activity record, where AOSP's record keeps it in another field.
 ADR-0041 a)'s GLES bindings add `core/jni`'s `android_opengl_*.cpp` (12 files),
 `com_google_android_gles_jni_EGLImpl.cpp` and `com_google_android_gles_jni_GLImpl.cpp`, and `android/opengl/util.cpp`
 with `poly_clip.cpp`; five of them carry Minato's patch `framework/native/patches/opengl-without-libgui.patch`

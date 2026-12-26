@@ -13,8 +13,8 @@
  * UserManager's, "notification", NotificationManager's, "jobscheduler",
  * JobScheduler's, "alarm", AlarmManager's, "vibrator_manager", the vibrators',
  * "uimode", UiModeManager's, "media_metrics", MediaMetricsManager's, "shortcut", ShortcutManager's,
- * "batteryproperties" and "batterystats", BatteryManager's (the battery), and "media.camera", camera2's
- * CameraManager's (ADR-0073 decision 5); App's services join it.
+ * "batteryproperties" and "batterystats", BatteryManager's (the battery), "media.camera", camera2's
+ * CameraManager's (ADR-0073 decision 5), and "slice", SliceManager's; App's services join it.
  * A name of ABSENT, a service Minato does not have by decision, gives null without the log line.
  */
 package android.os;
@@ -24,6 +24,7 @@ import android.app.LocalActivityTaskManager;
 import android.app.LocalBatteryService;
 import android.app.LocalAlarmManager;
 import android.app.backup.LocalBackupManager;
+import android.app.slice.LocalSliceManager;
 import android.hardware.biometrics.LocalAuthService;
 import android.net.LocalVpnService;
 import android.speech.LocalSpeechRecognitionService;
@@ -106,6 +107,7 @@ public final class ServiceManager {
         sMakers.put("batteryproperties", LocalBatteryService::newPropertiesBinder);
         sMakers.put(BatteryStats.SERVICE_NAME, LocalBatteryService::newStatsBinder);
         sMakers.put("media.camera", android.hardware.LocalCameraService::newBinder);
+        sMakers.put(Context.SLICE_SERVICE, LocalSliceManager::newBinder);
     }
 
     private ServiceManager() {

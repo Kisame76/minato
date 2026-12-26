@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- tab-activity-test: the platform classes an app can still reach that Minato lacked. The launcher extends TabActivity
+     with two tabs, each a child activity that LocalActivityManager starts in the same process; the children's
+     lifecycle follows the group's. Then lines of AndroidCharacter and SliceManager, a child's start for a result and
+     its dialog, two turns and a recreate that relaunch the group with its saved state, a back on the current tab's
+     child, whose finish ends the group, and a CloudMediaProvider declared as Android asks, which the app's start
+     installs and nobody binds. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.tabactivity" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="@string/app_name" android:theme="@android:style/Theme.DeviceDefault"
+      android:name="io.github.kisame76.minato.test.tabactivity.TabsApplication">
+    <activity android:name="io.github.kisame76.minato.test.tabactivity.TabsActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <activity android:name="io.github.kisame76.minato.test.tabactivity.OneActivity" android:exported="false"/>
+    <activity android:name="io.github.kisame76.minato.test.tabactivity.TwoActivity" android:exported="false"/>
+    <activity android:name="io.github.kisame76.minato.test.tabactivity.PickActivity" android:exported="false"/>
+    <provider android:name="io.github.kisame76.minato.test.tabactivity.PhotosProvider"
+        android:authorities="io.github.kisame76.minato.test.tabactivity.photos" android:exported="true"
+        android:permission="com.android.providers.media.permission.MANAGE_CLOUD_MEDIA_PROVIDERS">
+      <intent-filter>
+        <action android:name="android.content.action.CLOUD_MEDIA_PROVIDER"/>
+      </intent-filter>
+    </provider>
+  </application>
+</manifest>

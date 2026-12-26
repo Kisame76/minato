@@ -43,6 +43,7 @@ namespace android {
 
 extern int register_android_os_SystemClock(JNIEnv *env);
 extern int register_android_util_Log(JNIEnv *env);
+extern int register_android_text_AndroidCharacter(JNIEnv *env);
 extern int register_android_content_AssetManager(JNIEnv *env);
 extern int register_android_content_StringBlock(JNIEnv *env);
 extern int register_android_content_XmlBlock(JNIEnv *env);
@@ -184,6 +185,7 @@ int register_framework_natives(JNIEnv *env) {
     for (int (*registration)(JNIEnv *) :
          {register_android_os_SystemClock, register_android_util_Log, register_android_content_AssetManager,
           register_android_content_StringBlock, register_android_content_XmlBlock,
+          register_android_text_AndroidCharacter,
           register_android_content_res_ApkAssets, register_android_content_res_ObbScanner,
           register_android_os_SystemProperties, register_android_os_Parcel,
           register_android_view_DisplayEventReceiver, register_android_view_Surface,

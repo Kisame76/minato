@@ -241,7 +241,7 @@ if [[ "$app" == activity-start-test || "$app" == start-stops-test || "$app" == j
   "$app" == orientation-request-test || "$app" == context-menu-test ||
   "$app" == ime-fallback-test || "$app" == enter-test || "$app" == enter-test-15 || "$app" == ime-extract-test ||
   "$app" == native-ime-test || "$app" == native-jni-ime-test || "$app" == back-test ||
-  "$app" == back-test-callback || "$app" == edge-back-test* ]]; then
+  "$app" == back-test-callback || "$app" == edge-back-test* || "$app" == tab-activity-test ]]; then
   AVD=apk-runner-35-iphone-gesture
   avd_display=$'hw.lcd.width=1290\nhw.lcd.height=2796\nhw.lcd.density=480\nhw.mainKeys=no\n'
 fi
@@ -1163,6 +1163,13 @@ run_app() {
     # result-chain-test: three activities in a chain of results; its launcher is ActivityA, and the log ends with "done".
     result-chain-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.ActivityA
+      ;;
+    # tab-activity-test: its launcher, TabsActivity, is a TabActivity whose two tabs are child activities; it switches
+    # tabs, logs AndroidCharacter's and SliceManager's answers, starts an activity for a child's result, shows a
+    # child's dialog, turns to landscape and back and recreates itself (three relaunches), takes a back (its step
+    # above) and finishes with its child; its log ends with "done".
+    tab-activity-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.TabsActivity
       ;;
     # install-reason-test: an app hands the installer APKs that cannot be installed over it (not an APK, another key,
     # an older version); the launcher is ReasonActivity and the log ends with "done".
@@ -2165,6 +2172,12 @@ PY
     if [[ "$app" == back-test-callback ]]; then
       { wait_for "$app" done && sleep 1 && run "${back[@]}"; } || return 1
     fi
+  fi
+  if [[ "$app" == tab-activity-test ]]; then
+    # The legacy activity groups: a back a second after the group's window has the focus after its recreate (its
+    # "ready: back"), a swipe in from the left edge under gesture navigation as back-test's, which the group's window
+    # gives to its current tab's child; tools/tab-activity-check.sh plays apk-run's back step.
+    { wait_for "$app-steps" "ready: back" 60 && sleep 1 && run input swipe 10 1398 800 1398 400; } || return 1
   fi
   if [[ "$app" == second-windows-test ]]; then
     # ADR-0041: a tap a second after each of the touches part's ready lines, at the place each names, as

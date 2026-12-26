@@ -43,6 +43,7 @@
 package android.app;
 
 import android.app.compat.CompatChanges;
+import android.app.servertransaction.PendingTransactionActions;
 import android.content.AttributionSource;
 import android.content.BroadcastReceiver;
 import android.content.ContentProvider;
@@ -116,6 +117,7 @@ import com.android.minato.view.SystemBarInsets;
 import com.android.externalstorage.ExternalStorageProvider;
 import com.android.providers.media.MediaProvider;
 import com.android.internal.compat.CompatTable;
+import com.android.internal.content.ReferrerIntent;
 import com.android.internal.minato.GapScan;
 import com.android.minato.app.ActivityWindows;
 import com.android.minato.permissions.PermissionAnswers;
@@ -156,6 +158,8 @@ public final class ActivityThread {
     /** As AOSP's: BroadcastReceiver logs with them. */
     public static final String TAG = "ActivityThread";
     public static final boolean DEBUG_BROADCAST = false;
+    /** As AOSP's: off. PendingTransactionActions' stop report logs with it. */
+    public static final boolean DEBUG_MEMORY_TRIM = false;
 
     private static volatile ActivityThread sCurrentActivityThread;
 
@@ -204,10 +208,11 @@ public final class ActivityThread {
 
     /** An activity's record, with what AOSP's Application reads; the launch makes and fills it (step c2c3). */
     public static final class ActivityClientRecord {
-        IBinder token;
+        /** Public as AOSP's: PendingTransactionActions' stop report reads them. */
+        public IBinder token;
         Intent intent;
         ActivityInfo activityInfo;
-        LoadedApk packageInfo;
+        public LoadedApk packageInfo;
         /** What the activity's window adds to the process's configuration: its WindowConfiguration. */
         Configuration overrideConfig;
         Activity activity;
@@ -244,6 +249,12 @@ public final class ActivityThread {
         Bundle restoredState;
         /** A relaunch's: what the old instance kept for getLastNonConfigurationInstance, until the new one attached. */
         Activity.NonConfigurationInstances lastNonConfigurationInstances;
+        /**
+         * An ActivityGroup's child's: its group and its ID there, which LocalActivityManager gives
+         * startActivityNow.
+         */
+        Activity parent;
+        String embeddedID;
     }
 
     /** A result for an activity, as AOSP's ResultInfo: the embedded ID it was asked for, its request and its answer. */
@@ -1310,8 +1321,8 @@ public final class ActivityThread {
                 }
                 appContext.setOuterContext(activity);
                 activity.attach(appContext, this, mInstrumentation, r.token, 0, mInitialApplication, r.intent, aInfo,
-                        title, null, null, r.lastNonConfigurationInstances, config, null, null, null, null, null, null,
-                        null);
+                        title, r.parent, r.embeddedID, r.lastNonConfigurationInstances, config, null, null, null, null,
+                        null, null, null);
                 r.lastNonConfigurationInstances = null;
                 activity.mStartedActivity = false;
                 int theme = aInfo.getThemeResource();
@@ -2361,15 +2372,25 @@ public final class ActivityThread {
         }
     }
 
-    /** As AOSP's deliverResults: each result's data with the activity's class loader, then dispatchActivityResult. */
+    /**
+     * As AOSP's deliverResults: each result's data with the activity's class loader, then dispatchActivityResult. With
+     * content_uri_permission_apis on, as ap3a has it, that is the form with a ComponentCaller, the one ActivityGroup
+     * overrides to hand a child's result (its who) to that child. AOSP passes its ResultInfo's caller token; ours has
+     * none, and our controller answers every caller query without one.
+     */
     private void deliverResults(ActivityClientRecord r, List<Result> results) {
         for (Result result : results) {
             if (result.data != null) {
                 result.data.setExtrasClassLoader(r.activity.getClassLoader());
                 result.data.prepareToEnterProcess(false, null);
             }
-            r.activity.dispatchActivityResult(result.who, result.requestCode, result.resultCode, result.data,
-                    "sendResult");
+            if (android.security.Flags.contentUriPermissionApis()) {
+                r.activity.dispatchActivityResult(result.who, result.requestCode, result.resultCode, result.data,
+                        new ComponentCaller(r.token, null), "sendResult");
+            } else {
+                r.activity.dispatchActivityResult(result.who, result.requestCode, result.resultCode, result.data,
+                        "sendResult");
+            }
         }
     }
 
@@ -3250,6 +3271,199 @@ public final class ActivityThread {
         r.state = ON_START;
     }
 
+    // LocalActivityManager's calls, with AOSP's signatures: an ActivityGroup (TabActivity) starts its children in its
+    // own process and drives them from its own lifecycle. A child's record is in mActivities, as Android's, but never
+    // in the task, which system_server would hold: it gets no window, no session lifecycle and no top resumed state,
+    // and TabHost shows its decor view inside the group's window.
+
+    /** As AOSP's: the activity an intent starts, or Instrumentation's ActivityNotFoundException. */
+    public final ActivityInfo resolveActivityInfo(Intent intent) {
+        ActivityInfo aInfo = intent.resolveActivityInfo(
+                mInitialApplication.getPackageManager(), PackageManager.GET_SHARED_LIBRARY_FILES);
+        if (aInfo == null) {
+            Instrumentation.checkStartActivityResult(ActivityManager.START_CLASS_NOT_FOUND, intent);
+        }
+        return aInfo;
+    }
+
+    /**
+     * As AOSP's startActivityNow for an ActivityGroup's child: a record with the group as parent, its ID there, the
+     * instance state for its onCreate and what the group kept for it, then performLaunchActivity.
+     */
+    public final Activity startActivityNow(Activity parent, String id, Intent intent, ActivityInfo activityInfo,
+            IBinder token, Bundle state, Activity.NonConfigurationInstances lastNonConfigurationInstances,
+            IBinder assistToken, IBinder shareableActivityToken) {
+        ActivityClientRecord r = new ActivityClientRecord();
+        r.token = token;
+        r.intent = intent;
+        r.activityInfo = activityInfo;
+        r.packageInfo = mLoadedApk;
+        r.overrideConfig = windowConfiguration();
+        r.requestedOrientation = activityInfo.screenOrientation;
+        r.restoredState = state;
+        r.parent = parent;
+        r.embeddedID = id;
+        r.lastNonConfigurationInstances = lastNonConfigurationInstances;
+        mActivities.put(token, r);
+        return performLaunchActivity(r);
+    }
+
+    /** As AOSP's: the record of an activity's token, a child's included. */
+    public ActivityClientRecord getActivityClient(IBinder token) {
+        return mActivities.get(token);
+    }
+
+    /**
+     * As AOSP's handleStartActivity with pending actions, which LocalActivityManager gives a child it just made:
+     * onStart, then, as the actions ask, the instance state restored and onPostCreate. A child that finished in its
+     * onCreate is not started.
+     */
+    public void handleStartActivity(ActivityClientRecord r, PendingTransactionActions pendingActions,
+            ActivityOptions.SceneTransitionInfo sceneTransitionInfo) {
+        final Activity activity = r.activity;
+        if (activity.mFinished) {
+            return;
+        }
+        final Bundle restored = r.restoredState;
+        r.restoredState = null;
+        activity.performStart("handleStartActivity");
+        r.state = ON_START;
+        if (pendingActions == null) {
+            return;
+        }
+        if (pendingActions.shouldRestoreInstanceState() && restored != null) {
+            mInstrumentation.callActivityOnRestoreInstanceState(activity, restored);
+        }
+        if (pendingActions.shouldCallOnPostCreate()) {
+            activity.mCalled = false;
+            mInstrumentation.callActivityOnPostCreate(activity, restored);
+            if (!activity.mCalled) {
+                throw new SuperNotCalledException("Activity " + r.intent.getComponent().toShortString()
+                        + " did not call through to super.onPostCreate()");
+            }
+        }
+    }
+
+    /** Activity.onStateNotSaved, which the API deprecates but Android still calls before each onResume. */
+    @SuppressWarnings("deprecation")
+    private static void callOnStateNotSaved(Activity activity) {
+        activity.onStateNotSaved();
+    }
+
+    /**
+     * As AOSP's performResumeActivity: what waited for the resume, then onResume; false for a finished or resumed
+     * activity. A child is never the top resumed one, so that state does not change.
+     */
+    public boolean performResumeActivity(ActivityClientRecord r, boolean finalStateRequest, String reason) {
+        if (r.activity.mFinished) {
+            return false;
+        }
+        if (r.state == ON_RESUME) {
+            if (!finalStateRequest) {
+                Log.e(TAG, "Trying to resume activity which is already resumed");
+            }
+            return false;
+        }
+        if (finalStateRequest) {
+            r.activity.mStartedActivity = false;
+        }
+        callOnStateNotSaved(r.activity);
+        r.activity.mFragments.noteStateNotSaved();
+        deliverPending(r);
+        r.activity.performResume(false, reason);
+        r.state = ON_RESUME;
+        r.savedState = null;
+        return true;
+    }
+
+    /** As AOSP's performRestartActivity: onRestart and, with `start`, onStart, for a stopped activity only. */
+    public void performRestartActivity(ActivityClientRecord r, boolean start) {
+        if (r.state == ON_CREATE || r.state == ON_STOP) {
+            r.activity.performRestart(start);
+            if (start) {
+                r.state = ON_START;
+            }
+        }
+    }
+
+    /**
+     * As AOSP's performPauseActivity by token: onPause unless it is not resumed (logged, as AOSP's, unless it
+     * finishes). Android saves no state here for a target of 11 or later, so it gives null.
+     */
+    final Bundle performPauseActivity(IBinder token, boolean finished, String reason,
+            PendingTransactionActions pendingActions) {
+        final ActivityClientRecord r = mActivities.get(token);
+        if (r == null) {
+            return null;
+        }
+        if (r.state != ON_RESUME) {
+            if (r.activity.mFinished) {
+                return null;
+            }
+            Log.e(TAG, "Performing pause of activity that is not resumed: " + r.intent.getComponent().toShortString());
+        }
+        if (finished) {
+            r.activity.mFinished = true;
+        }
+        if (r.state == ON_RESUME) {
+            handlePauseActivity(r, false);
+        }
+        return null;
+    }
+
+    /** As AOSP's performStopActivity by token: paused first if it is not, then onStop, its state saved if asked. */
+    final void performStopActivity(IBinder token, boolean saveState, String reason) {
+        final ActivityClientRecord r = mActivities.get(token);
+        if (r.state == ON_CREATE || r.state == ON_STOP) {
+            if (r.activity.mFinished) {
+                return;
+            }
+            Log.e(TAG, "Performing stop of activity that is already stopped: "
+                    + r.intent.getComponent().toShortString());
+        }
+        if (r.state == ON_RESUME) {
+            handlePauseActivity(r, false);
+        }
+        callActivityOnStop(r, saveState);
+    }
+
+    /** As AOSP's handleNewIntent: the intents delivered at once, as NewIntentItem's lifecycle around it has it. */
+    public void handleNewIntent(ActivityClientRecord r, List<ReferrerIntent> intents) {
+        deliverNewIntents(r, new ArrayList<Intent>(intents));
+    }
+
+    /**
+     * As AOSP's performDestroyActivity, which LocalActivityManager calls for a child: paused and stopped first if it
+     * was not, what getLastNonConfigurationInstance keeps if asked, onDestroy, then the record gone.
+     */
+    void performDestroyActivity(ActivityClientRecord r, boolean finishing, boolean getNonConfigInstance,
+            String reason) {
+        final Activity activity = r.activity;
+        if (finishing) {
+            activity.mFinished = true;
+        }
+        if (r.state == ON_RESUME) {
+            handlePauseActivity(r, false);
+        }
+        if (r.state != ON_CREATE && r.state != ON_STOP) {
+            callActivityOnStop(r, false);
+        }
+        if (getNonConfigInstance) {
+            r.lastNonConfigurationInstances = activity.retainNonConfigurationInstances();
+        }
+        activity.mCalled = false;
+        mInstrumentation.callActivityOnDestroy(activity);
+        if (!activity.mCalled) {
+            throw new SuperNotCalledException("Activity " + r.intent.getComponent().toShortString()
+                    + " did not call through to super.onDestroy()");
+        }
+        if (r.window != null) {
+            r.window.closeAllPanels();
+        }
+        r.state = ON_DESTROY;
+        mActivities.remove(r.token);
+    }
+
     /**
      * As AOSP's handlePauseActivity: the user leaves the activity, as at HOME or at a start without
      * FLAG_ACTIVITY_NO_USER_ACTION, but not at its finish; the top resumed state goes; then onPause. A target below 11
@@ -3619,8 +3833,22 @@ public final class ActivityThread {
     /**
      * A new configuration reaches the Application, the activities of the task (relaunched when their manifest's
      * configChanges do not cover the change), the services and the providers, as handleConfigurationChanged has it.
+     * First every activity's Resources have it, an activity group's children included, as
+     * ResourcesManager.applyConfigurationToResources updates every Resources of the app before a component hears of
+     * the change: a relaunch's pause, stop and onRetainNonConfigurationInstance see the new configuration.
      */
+    @SuppressWarnings("deprecation") // Resources.updateConfiguration, as handleTurn.
     private void dispatchConfigurationChanged(Configuration config, DisplayMetrics metrics, int changes) {
+        for (int i = 0; i < mActivities.size(); i++) {
+            final ActivityClientRecord r = mActivities.valueAt(i);
+            if (r.activity == null || r.activity.mFinished) {
+                continue;
+            }
+            r.overrideConfig = windowConfiguration();
+            final Configuration merged = new Configuration(config);
+            merged.updateFrom(r.overrideConfig);
+            r.activity.getResources().updateConfiguration(merged, metrics);
+        }
         mInitialApplication.onConfigurationChanged(config);
         for (ActivityClientRecord r : reversedTask()) {
             if (r.activity == null || r.activity.mFinished || r.state < ON_CREATE || r.state > ON_STOP) {

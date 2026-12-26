@@ -44,7 +44,6 @@ android.view.InsetsSourceControl <- android.content.res.CompatibilityInfo  # sta
 com.android.internal.content.om.OverlayManagerImpl <- android.content.res.loader.ResourcesProvider  # stays: ResourcesProvider.loadOverlay, for fabricated overlays, which need the overlay manager
 
 # Text layout: TextView's step (M4 step 10).
-android.text.AndroidCharacter <- android.text.TextUtils  # M4 step 10: TextUtils.getReverse, on AndroidCharacter's natives
 
 # Files, bundles and the rest.
 com.android.internal.util.SizedInputStream <- android.os.FileUtils  # stays: a copy with a byte count, which FileUtils' public copy methods never ask for (Long.MAX_VALUE)
@@ -158,7 +157,6 @@ android.service.dreams.Sandman <- android.os.PowerManager  # stays: dream, a sys
 android.app.admin.DevicePolicyResourcesManager <- android.os.UserManager  # stays: a managed profile's badge and labels (isManagedProfile), which no user of Minato's is
 
 # Widgets: what its types still name as stubs.
-android.app.LocalActivityManager <- android.widget.TabHost  # gap: a TabHost of activities (setup with a LocalActivityManager), android.app
 
 # NotificationManager over the local notification service, with Notification, its
 # channels, RemoteViews, VibrationEffect and AudioAttributes. What they reach only on the system's side, in a host of

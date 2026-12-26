@@ -1,0 +1,21 @@
+Minato's patch to frameworks/base's core/java/android/app/LocalActivityManager.java at android-15.0.0_r1 (Apache-2.0),
+the legacy activity groups (TabActivity, ActivityGroup): a child's pending actions take its instance state from
+Minato's activity record.
+
+Why: AOSP's ActivityClientRecord keeps the instance state in a Bundle field named state; Minato's ActivityThread keeps
+the lifecycle state there and the state for onCreate in restoredState, which startActivityNow fills as AOSP's fills
+state. The pending actions' old state is only read at a pause of a target below 11, which Android 15 cannot install.
+
+tools/build-framework.sh applies it to a copy in build/framework/src, never to build/sources.
+
+--- a/core/java/android/app/LocalActivityManager.java
++++ b/core/java/android/app/LocalActivityManager.java
+@@ -171,7 +171,7 @@
+             if (!r.activity.mFinished) {
+                 // This matches pending actions set in ActivityThread#handleLaunchActivity
+                 pendingActions = new PendingTransactionActions();
+-                pendingActions.setOldState(clientRecord.state);
++                pendingActions.setOldState(clientRecord.restoredState);
+                 pendingActions.setRestoreInstanceState(true);
+                 pendingActions.setCallOnPostCreate(true);
+             } else {

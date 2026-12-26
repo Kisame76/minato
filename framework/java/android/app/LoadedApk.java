@@ -74,6 +74,11 @@ public final class LoadedApk {
         return mApplicationInfo;
     }
 
+    /** As AOSP's: the app's target SDK, which PendingTransactionActions' stop report reads. */
+    public int getTargetSdkVersion() {
+        return mApplicationInfo.targetSdkVersion;
+    }
+
     public ClassLoader getClassLoader() {
         return mClassLoader;
     }
