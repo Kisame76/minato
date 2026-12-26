@@ -961,6 +961,10 @@ run_app() {
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.GlReturnsActivity
       limit=150
       ;;
+    # surface-sync-test: a SurfaceSyncGroup with its own window after its first frame; it ends with "done".
+    surface-sync-test)
+      apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.SyncActivity
+      ;;
     # background-frame-test: HOME and the return drive it (below), and it ends with "done".
     background-frame-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=.FrameActivity

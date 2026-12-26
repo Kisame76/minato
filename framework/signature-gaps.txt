@@ -38,6 +38,7 @@ android.view.InputMonitor <- android.hardware.input.IInputManager, android.hardw
 android.view.InsetsSourceControl <- android.content.res.CompatibilityInfo  # gap: not taken: it does not compile beside the taken files yet; it names window, transition or system-service internals that no step takes (trial build of 2026-10-12)
 android.view.RemoteAnimationAdapter <- android.view.RemoteAnimationDefinition  # stays: a hidden class of the system's remote animations, which no app reflects over
 android.view.RemoteAnimationTarget <- android.window.BackMotionEvent, android.window.BackTouchTracker  # gap: not taken: it does not compile beside the taken files yet; it names window, transition or system-service internals that no step takes (trial build of 2026-10-12)
+android.view.SurfaceControlViewHost$SurfacePackage <- android.window.SurfaceSyncGroup  # stays: SurfaceControlViewHost, whose views another process draws, stays missing, so no app holds a package; SurfaceSyncGroup's add of one gives false
 android.view.SurfaceSession <- android.view.SurfaceControl  # gap: a placeholder's session (SurfaceControl, the graphics side's), not taken yet
 android.view.ViewFrameInfo <- android.view.ViewRootImpl  # gap: not taken: it reads InputEvent.INVALID_INPUT_EVENT_ID, which our InputEvent lacks
 android.view.autofill.AutofillPopupWindow <- android.view.autofill.AutofillClientController  # gap: not taken: it does not compile beside the taken files yet; it names window, transition or system-service internals that no step takes (trial build of 2026-10-12)
@@ -45,7 +46,6 @@ android.view.contentcapture.IContentCaptureManager <- android.view.contentcaptur
 android.webkit.IWebViewUpdateService <- android.webkit.WebViewFactory  # gap: not taken yet
 android.webkit.PacProcessor <- android.webkit.WebViewFactoryProvider  # gap: not taken yet
 android.webkit.TokenBindingService <- android.webkit.WebViewFactoryProvider, com.android.internal.minato.webkit.WebViewFactoryProviderImpl  # gap: not taken yet
-android.window.SurfaceSyncGroup <- android.view.AttachedSurfaceControl  # gap: not taken: it does not compile beside the taken files yet; it names window, transition or system-service internals that no step takes (trial build of 2026-10-12)
 com.android.internal.app.IAppOpsService <- android.hardware.Camera  # gap: not taken yet
 com.android.internal.app.IAppOpsService <- android.media.PlayerBase  # stays: as IAudioService (mAppOps)
 

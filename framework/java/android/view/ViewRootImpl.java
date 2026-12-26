@@ -68,6 +68,7 @@ import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedCallbackInfo;
 import android.window.OnBackInvokedDispatcher;
+import android.window.SurfaceSyncGroup;
 import android.window.WindowOnBackInvokedDispatcher;
 import com.android.minato.view.EdgeBackGesture;
 import com.android.internal.os.SomeArgs;
@@ -154,6 +155,11 @@ public final class ViewRootImpl implements ViewParent, View.AttachInfo.Callbacks
     final Rect mDirty = new Rect();
     /** As AOSP's: a traversal runs, which draws what is invalidated meanwhile without another one. */
     boolean mWillDrawSoon;
+    /**
+     * As AOSP's: the window's group for its next frame (getOrCreateSurfaceSyncGroup), marked ready at the end of the
+     * next traversal that draws or finds the window not visible; null while none is open.
+     */
+    private SurfaceSyncGroup mActiveSurfaceSyncGroup;
     /** As AOSP's: the next draw takes the whole window, after a new surface or size and at the host's REDRAW_NEEDED. */
     boolean mFullRedrawNeeded;
     /** As AOSP's: the attributes changed, so the next traversal decides the window's format again. */
@@ -712,6 +718,13 @@ public final class ViewRootImpl implements ViewParent, View.AttachInfo.Callbacks
                 releaseHeldFocus();
                 reportDrawn();
             }
+        }
+        // As AOSP's: the window's group is ready once the frame is drawn, or the draw skipped or not visible; a draw
+        // a pre-draw listener cancelled keeps it for the next traversal.
+        if (mActiveSurfaceSyncGroup != null && !(viewVisibility == View.VISIBLE && cancelDraw)) {
+            final SurfaceSyncGroup group = mActiveSurfaceSyncGroup;
+            mActiveSurfaceSyncGroup = null;
+            group.markSyncReady();
         }
         if (first && !sHostWindows) {
             windowFocusChanged(true);
@@ -1867,6 +1880,24 @@ public final class ViewRootImpl implements ViewParent, View.AttachInfo.Callbacks
 
     public SurfaceControl getSurfaceControl() {
         return null;
+    }
+
+    /**
+     * As AOSP's: the window's group for its next frame, made at the first call and asked a traversal for; the next
+     * traversal marks it ready (performTraversals). Ours pauses no drawing meanwhile: the runnable SurfaceSyncGroup.add
+     * runs on the UI thread cannot meet a traversal there.
+     */
+    @Override
+    public SurfaceSyncGroup getOrCreateSurfaceSyncGroup() {
+        if (mActiveSurfaceSyncGroup == null) {
+            mActiveSurfaceSyncGroup = new SurfaceSyncGroup(TAG);
+            if (Thread.currentThread() == mThread) {
+                scheduleTraversals();
+            } else {
+                mHandler.post(this::scheduleTraversals);
+            }
+        }
+        return mActiveSurfaceSyncGroup;
     }
 
     // What PhoneWindow, Activity, View and ViewGroup call.

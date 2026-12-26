@@ -1,0 +1,6 @@
+I/surface-sync-test: root surface control: true
+I/surface-sync-test: add the window: true, ran before the return: true, on this thread: true, drawn meanwhile: false
+I/surface-sync-test: add no window: false, its runnable ran: false
+I/surface-sync-test: marked ready
+I/surface-sync-test: the next frame drew the change: true
+I/surface-sync-test: done
