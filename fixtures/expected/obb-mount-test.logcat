@@ -1,0 +1,23 @@
+I/obb-mount-test: mountObb, own package: true
+I/obb-mount-test: its listener: ERROR_COULD_NOT_MOUNT (21) for its raw path, on the main thread
+I/obb-mount-test: mountObb, another package: true
+I/obb-mount-test: its listener: ERROR_PERMISSION_DENIED (25) for its raw path, on the main thread
+I/obb-mount-test: mountObb with a key: throws java.lang.IllegalArgumentException
+I/obb-mount-test: mountObb without a listener: throws java.lang.NullPointerException
+I/obb-mount-test: mountObb without a path: throws java.lang.NullPointerException
+I/obb-mount-test: mountObb, no footer: throws java.lang.IllegalArgumentException
+I/obb-mount-test: mountObb, missing file: throws java.lang.IllegalArgumentException
+I/obb-mount-test: unmountObb: true
+I/obb-mount-test: unmountObb without a listener: throws java.lang.NullPointerException
+I/obb-mount-test: isObbMounted: false
+I/obb-mount-test: isObbMounted without a path: throws java.lang.NullPointerException
+I/obb-mount-test: getMountedObbPath: null
+I/obb-mount-test: their listener heard 0 times within 2000 ms
+I/obb-mount-test: AStorageManager_new: a manager
+I/obb-mount-test: AStorageManager_mountObb, own package: nothing within 5000 ms
+I/obb-mount-test: AStorageManager_mountObb, another package: nothing within 5000 ms
+I/obb-mount-test: AStorageManager_isObbMounted: 0
+I/obb-mount-test: AStorageManager_getMountedObbPath: an empty string
+I/obb-mount-test: with a key, no footer, a missing file and an unmount: 0 callbacks within 2000 ms
+I/obb-mount-test: the two mounts' callbacks: 0 and 0 calls
+I/obb-mount-test: done

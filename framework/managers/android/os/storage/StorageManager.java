@@ -6,9 +6,12 @@
 // VolumeInfo.buildStorageVolume builds the primary emulated volume. The hidden members are AOSP's that taken files
 // call. ContextImpl gives one per context, as the registry's cached fetcher does.
 import android.content.Context;
+import android.content.res.ObbInfo;
+import android.content.res.ObbScanner;
 import android.content.res.Resources;
 import android.os.Environment;
 import android.os.FileUtils;
+import android.os.Handler;
 import android.os.Looper;
 import android.os.UserHandle;
 import android.util.Slog;
@@ -67,9 +70,13 @@ class StorageManager {
 
     private final Context mContext;
 
+    /** The looper an OBB listener hears on, the main one, as AOSP's delegates post to it. */
+    private final Looper mLooper;
+
     /** @hide AOSP's signature, which ContextImpl calls; there is no storage service to look up. */
     public StorageManager(Context context, Looper looper) {
         mContext = context;
+        mLooper = looper;
     }
 
     public List<StorageVolume> getStorageVolumes() {
@@ -249,6 +256,71 @@ class StorageManager {
     /** @hide As AOSP's. */
     public File translateSystemToApp(File file, int pid, int uid) {
         return file;
+    }
+
+    /**
+     * As AOSP's, with StorageManagerService's answer for an OBB vold cannot mount: Minato has no vold to mount an OBB's
+     * FAT image, so the listener hears ERROR_COULD_NOT_MOUNT, or ERROR_PERMISSION_DENIED when the OBB's footer names
+     * another package, which the service checks first. It hears it later on the main looper, as AOSP's delegate
+     * posts the service's answer. An OBB that the app reads as a file, as most do, needs no mount. A key, no path or no
+     * listener throws as AOSP's checks do, and so does a file without an OBB footer, through ObbScanner.
+     */
+    public boolean mountObb(String rawPath, String key, OnObbStateChangeListener listener) {
+        Objects.requireNonNull(rawPath, "rawPath cannot be null");
+        if (key != null) {
+            throw new IllegalArgumentException("mounting encrypted OBBs is no longer supported");
+        }
+        Objects.requireNonNull(listener, "listener cannot be null");
+        final String canonicalPath;
+        try {
+            canonicalPath = new File(rawPath).getCanonicalPath();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Failed to resolve path: " + rawPath, e);
+        }
+        final ObbInfo obbInfo = getObbInfo(canonicalPath);
+        final int state;
+        if (!mContext.getPackageName().equals(obbInfo.packageName)) {
+            Slog.w(TAG, "Denied attempt to mount OBB " + obbInfo.filename + " which is owned by "
+                    + obbInfo.packageName);
+            state = OnObbStateChangeListener.ERROR_PERMISSION_DENIED;
+        } else {
+            Slog.w(TAG, "Could not mount OBB " + canonicalPath + ": no OBB image mounts on this device");
+            state = OnObbStateChangeListener.ERROR_COULD_NOT_MOUNT;
+        }
+        new Handler(mLooper).post(() -> listener.onObbStateChange(rawPath, state));
+        return true;
+    }
+
+    /** As AOSP's: an IllegalArgumentException for a file without an OBB footer. */
+    private static ObbInfo getObbInfo(String canonicalPath) {
+        try {
+            return ObbScanner.getObbInfo(canonicalPath);
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Couldn't get OBB info for " + canonicalPath, e);
+        }
+    }
+
+    /**
+     * As AOSP's for an OBB that is not mounted, as none is: queued, so true, but the listener hears nothing, as
+     * StorageManagerService queues no action for an unknown mount.
+     */
+    public boolean unmountObb(String rawPath, boolean force, OnObbStateChangeListener listener) {
+        Objects.requireNonNull(rawPath, "rawPath cannot be null");
+        Objects.requireNonNull(listener, "listener cannot be null");
+        Slog.w(TAG, "Unknown OBB mount at " + rawPath);
+        return true;
+    }
+
+    /** As AOSP's: no OBB is mounted. */
+    public boolean isObbMounted(String rawPath) {
+        Objects.requireNonNull(rawPath, "rawPath cannot be null");
+        return false;
+    }
+
+    /** As AOSP's for an OBB that is not mounted: null. */
+    public String getMountedObbPath(String rawPath) {
+        Objects.requireNonNull(rawPath, "rawPath cannot be null");
+        return null;
     }
 
     /**

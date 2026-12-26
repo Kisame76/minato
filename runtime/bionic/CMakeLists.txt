@@ -219,6 +219,9 @@ foreach(header IN ITEMS OpenSLES OpenSLES_Android OpenSLES_AndroidConfiguration 
     OpenSLES_Platform)
   file(COPY "${ndk_sysroot_include}/SLES/${header}.h" DESTINATION "${CMAKE_BINARY_DIR}/ndk_android/include/SLES")
 endforeach()
+# The OBB functions' headers (obb.c, storage_manager.c).
+file(COPY "${ndk_sysroot_include}/android/obb.h" "${ndk_sysroot_include}/android/storage_manager.h"
+  DESTINATION "${CMAKE_BINARY_DIR}/ndk_android/include/android")
 set(android_includes ${bionic_include} "${CMAKE_BINARY_DIR}/ndk_android/include" "${APK_ROOT}/runtime/include")
 set(stubgen ${Python3_EXECUTABLE} "${android_sources}/stubgen.py" generate)
 set(stubgen_tools --sysroot "${CMAKE_SYSROOT}" --clang "${CMAKE_C_COMPILER}" --nm "${ANDROID_TOOLCHAIN_ROOT}/bin/llvm-nm")
@@ -269,7 +272,7 @@ apk_bionic_unit(apk_android SOURCES "${android_sources}/looper.cpp" "${android_s
   "${android_sources}/input.cpp" "${android_sources}/choreographer.cpp" "${android_sources}/window_forwards.cpp"
   "${android_sources}/hardware_buffer_forwards.cpp" "${android_sources}/hardware_buffer_jni.cpp"
   "${android_sources}/native_window_jni.cpp" "${android_sources}/sharedmem.cpp" "${android_sources}/sensor_manager.c"
-  "${android_sources}/surface_texture.cpp"
+  "${android_sources}/surface_texture.cpp" "${android_sources}/storage_manager.c" "${android_sources}/obb.c"
   "${android_stubs}"
   INCLUDES ${android_includes} CFLAGS -Wall -Wextra STRICT)
 apk_bionic_library(libandroid UNITS apk_android NEEDED libc libdl liblog libnativewindow libz

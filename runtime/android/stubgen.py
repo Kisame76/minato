@@ -81,6 +81,9 @@ LIBRARIES = {
             "ASensor_getReportingMode",
             # a Java SurfaceTexture's consumer through libandroid_runtime (surface_texture.cpp, ADR-0058 c))
             "ASurfaceTexture_*",
+            # the OBB functions as Android 15 answers them, nothing mounted (storage_manager.c), and the OBB
+            # scanner on the footer, as libandroidfw's ObbFile reads it (obb.c)
+            "AStorageManager_*", "AObbScanner_*", "AObbInfo_*",
         ],
         # M3 has no resource matching. Input's Java side waits for Java (M4).
         "stubbed": ["AConfiguration_match", "AConfiguration_isBetterThan", "AInputQueue_fromJava",
@@ -209,8 +212,6 @@ VALUES = {
     "AHardwareBuffer_readFromParcel": "-ENOSYS", "AHardwareBuffer_writeToParcel": "-ENOSYS",  # STATUS_INVALID_OPERATION
     # Windows in parcels: INVALID_OPERATION
     "ANativeWindow_readFromParcel": "-ENOSYS", "ANativeWindow_writeToParcel": "-ENOSYS",
-    # OBBs
-    "AObbInfo_getFlags": "0", "AObbInfo_getVersion": "0", "AStorageManager_isObbMounted": "0",
     # Performance hints: no session exists; EPIPE, "communication with the system service has failed"
     "APerformanceHint_getPreferredUpdateRateNanos": "0", "APerformanceHint_reportActualWorkDuration": "EPIPE",
     "APerformanceHint_reportActualWorkDuration2": "EPIPE", "APerformanceHint_setPreferPowerEfficiency": "EPIPE",

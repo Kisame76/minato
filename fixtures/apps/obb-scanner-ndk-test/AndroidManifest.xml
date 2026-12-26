@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test of libandroid's AObbScanner (obb-scanner-ndk-test): the app's JNI library reads the footers of OBB files
+     it writes, well-formed and broken, as libandroidfw's ObbFile reads them. Only the app's own lines are compared:
+     Android's ObbFile and RefBase log their own warnings, with addresses, for each broken file. The launcher activity
+     is the framework's own android.app.Activity, so that `am start` starts the process on Android; the probes run in
+     the application's onCreate. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.obbscannerndk" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+  <application android:label="obb-scanner-ndk-test"
+      android:name="io.github.kisame76.minato.test.obbscannerndk.ObbScannerNdkApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

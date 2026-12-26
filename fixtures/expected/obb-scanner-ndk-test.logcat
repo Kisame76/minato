@@ -1,0 +1,12 @@
+I/obb-scanner-ndk-test: well-formed: package io.github.kisame76.minato.test.obbscannerndk, version 7, flags 1
+I/obb-scanner-ndk-test: a name of one byte: package x, version 3, flags 0
+I/obb-scanner-ndk-test: cut short: NULL
+I/obb-scanner-ndk-test: wrong signature: NULL
+I/obb-scanner-ndk-test: signature version 2: NULL
+I/obb-scanner-ndk-test: name longer than the footer: NULL
+I/obb-scanner-ndk-test: name of no bytes: NULL
+I/obb-scanner-ndk-test: footer larger than the file: NULL
+I/obb-scanner-ndk-test: shorter than a footer: NULL
+I/obb-scanner-ndk-test: missing file: NULL
+I/obb-scanner-ndk-test: no path: NULL
+I/obb-scanner-ndk-test: done
