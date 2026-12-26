@@ -299,7 +299,8 @@ endforeach()
 # files as they stand where they need only libandroidfw, liblog and Bionic's properties; ours (native/android_runtime)
 # for AndroidRuntime's statics, Trace without Perfetto, the one function of android_util_Binder.cpp they call, and
 # MessageQueue on M3's ALooper (step c1), and Parcel's natives (ADR-0043 d2) over minato_parcel, libbinder's
-# Parcel for the parcels of one process in its wire format.
+# Parcel for the parcels of one process in its wire format, with the NDK's parcel functions over it that hwui's
+# Bitmap, Gainmap and Region natives call (aparcel.cpp, through libbinder_ndk.so).
 # libandroidfw and the libraries under it are linked in statically with --exclude-libs,ALL: ART's APEX has its own
 # libbase.so and libziparchive.so, which our copies must not interpose (Android keeps the two in separate
 # namespaces). Their state is ours too: our libbase's LOG goes straight to the guest's liblog. Flags: the
@@ -395,7 +396,8 @@ add_library(android_runtime SHARED ${android_runtime_sources} ${gles_sources} ${
             "${CMAKE_BINARY_DIR}/generated/virtual_kcm.cpp" "${CMAKE_BINARY_DIR}/generated/generic_kcm.cpp"
             native/android_runtime/android_view_InputChannel.cpp
             native/android_runtime/android_view_InputEventReceiver.cpp
-            native/android_runtime/android_os_Parcel.cpp native/android_runtime/minato_parcel.cpp)
+            native/android_runtime/android_os_Parcel.cpp native/android_runtime/minato_parcel.cpp
+            native/android_runtime/aparcel.cpp)
 target_include_directories(android_runtime PUBLIC native/android_runtime "${jni}/include" "${NATIVEHELPER}/include_jni"
                            PRIVATE "${jni}" "${jni}/android/opengl" native/include "${NATIVEHELPER}/include"
                            "${NATIVEHELPER}/include_platform" "${NATIVEHELPER}/header_only_include" ../runtime/include)

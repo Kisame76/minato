@@ -257,6 +257,10 @@ public final class NotificationService extends INotificationManager.Default {
         }
         final Parcel parcel = Parcel.obtain();
         try {
+            // Without descriptors, as a PendingIntent's extras leave the process on Android
+            // (Intent.prepareToLeaveProcess): a Bitmap's pixels then go in place, up to 1 MiB, where above 12 KiB they
+            // would go into shared memory, which no marshalled parcel can hold.
+            parcel.pushAllowFds(false);
             parcel.writeBundle(extras);
             return parcel.marshall();
         } catch (RuntimeException e) {

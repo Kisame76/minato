@@ -38,9 +38,9 @@ foreach(file IN ITEMS "${ndk_libcxx_include}/vector" "${ndk_libcxx_shared}" "${n
   endif()
 endforeach()
 
-# The guest system's libraries that hwui links: bionic's, with Minato's libandroid for libjnigraphics, and those of
-# ART's build it shares (tools/hwui-plan.py's GUEST_SYSTEM).
-foreach(library IN ITEMS libc libm libdl libdl_android ld-android liblog libz libandroid)
+# The guest system's libraries that hwui links: bionic's, with Minato's libandroid for libjnigraphics and
+# libbinder_ndk for the parcel natives, and those of ART's build it shares (tools/hwui-plan.py's GUEST_SYSTEM).
+foreach(library IN ITEMS libc libm libdl libdl_android ld-android liblog libz libandroid libbinder_ndk)
   if(NOT EXISTS "${APK_BIONIC_LIB}/${library}.so")
     message(FATAL_ERROR "${APK_BIONIC_LIB}/${library}.so is missing: run tools/build-bionic.sh first")
   endif()

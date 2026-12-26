@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """The NDK libraries the guest's bionic build brings from AOSP's own modules, and those Minato has nothing behind:
 each built library exports exactly the names of the NDK's API 35 stub, with their versions, as Android 15's does,
-and the guest's public.libraries.txt lists it, as Android 15's does, so that an app's library may link it. A library
-missing from a built bionic fails; without the NDK or a built bionic the test is skipped.
+and the guest's public.libraries.txt lists it, as Android 15's does, so that an app's library may link it. Beside
+them a library exports only stubgen's private names (version APKRT_PRIVATE): libbinder_ndk's AParcel_getAllowFds,
+a platform function of Android 15's library that the NDK's stub lacks and the guest's hwui calls. A library missing
+from a built bionic fails; without the NDK or a built bionic the test is skipped.
 
 Usage: ndk_libraries_test.py <bionic lib directory> <bionic system directory> [<NDK directory>]
 """
 import os
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "android"))
+import stubgen  # noqa: E402
 
 API = 35
 TRIPLE = "aarch64-linux-android"
@@ -52,6 +57,7 @@ def main():
             continue
         expected = defined_symbols(nm, os.path.join(stubs, f"{library}.so"))
         exported = defined_symbols(nm, path)
+        exported -= {f"{name}@@APKRT_PRIVATE" for name in stubgen.LIBRARIES.get(library, {}).get("private", [])}
         problems += [f"{library}.so does not export {name}" for name in sorted(expected - exported)]
         problems += [f"{library}.so exports {name}, which Android's does not" for name in sorted(exported - expected)]
         checked.append(f"{library}.so ({len(expected & exported)} names)")

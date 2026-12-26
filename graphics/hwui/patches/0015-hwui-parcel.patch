@@ -1,0 +1,233 @@
+hwui's Bitmap, Gainmap and Region in a Parcel on the host flavor, as on Android.
+
+The host flavor (Layoutlib's) takes the side of every parcel function that has no parcel: Bitmap's writeToParcel and
+createFromParcel throw "Cannot use parcels outside of Android", Region's give false and 0 (RuntimeException in Java),
+Gainmap's write and read nothing, so the parcel's bytes drift. Every Bitmap in an Intent, a Bundle, a PendingIntent's
+extras or an installer session's app icon threw. Minato has the NDK's parcel functions over its Parcel
+(framework/native/android_runtime/aparcel.cpp, through libbinder_ndk.so) and the device's ashmem (libcutils'
+ashmem-dev.cpp, memfd), so these files take their Android side wherever Layoutlib's Windows build is not meant, as patch
+0014 does for ImageDecoder: Bitmap's blobs in place up to 12 KiB or where descriptors are not allowed (at most 1 MiB),
+in shared memory above that, an immutable bitmap's region passed on as it is; the checks before any allocation; the gain
+map's floats; the region's rects. allocateAshmemBitmap gets its Android side too, so that Bitmap.asShared() gives a
+bitmap in shared memory, which a parcel then passes on without a copy. A hardware bitmap goes as a mutable copy of its
+pixels, as Android's getSkBitmap reads one back into a new SkBitmap: allocateHardwareBitmap marks the host flavor's heap
+bitmap in its place (isHostHardware), and writeToParcel copies it the same way. Gainmap.cpp's <binder/Parcel.h> stays on
+the Android side: nothing uses it, and Minato has no libbinder. Two Minato checks of a parcel that lies: a shared blob's
+length against its file's pages before the mmap, which ashmem's mmap does itself (EINVAL) and a memfd's does not, so
+that a lying size gives Android's "Could not allocate bitmap data." instead of a fault at the first pixel past the
+region; and, stricter than AOSP, an allocation below the pixels' size (a row size below the width, rowBytes 0 included),
+refused as "Received bad bitmap size" before any allocation.
+Test: bitmap-parcel-test against Android 15's log (its HARDWARE part), notify-tap-test's Bitmap extra.
+
+--- a/frameworks/base/libs/hwui/jni/ScopedParcel.h
++++ b/frameworks/base/libs/hwui/jni/ScopedParcel.h
+@@ -15,7 +15,7 @@
+  */
+ #include "SkData.h"
+ 
+-#ifdef __ANDROID__  // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+ #include <android-base/unique_fd.h>
+ #include <android/binder_parcel.h>
+ #include <android/binder_parcel_jni.h>
+@@ -60,4 +60,4 @@
+     ASHMEM,
+ };
+ 
+-#endif  // __ANDROID__ // Layoutlib does not support parcel
+\ No newline at end of file
++#endif  // _WIN32
+\ No newline at end of file
+--- a/frameworks/base/libs/hwui/jni/ScopedParcel.cpp
++++ b/frameworks/base/libs/hwui/jni/ScopedParcel.cpp
+@@ -15,7 +15,7 @@
+  */
+ #include "ScopedParcel.h"
+ 
+-#ifdef __ANDROID__  // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+ 
+ using namespace android;
+ 
+@@ -82,4 +82,4 @@
+         AParcel_writeByteArray(mParcel, nullptr, -1);
+     }
+ }
+-#endif  // __ANDROID__ // Layoutlib does not support parcel
++#endif  // _WIN32
+--- a/frameworks/base/libs/hwui/jni/Bitmap.cpp
++++ b/frameworks/base/libs/hwui/jni/Bitmap.cpp
+@@ -7,6 +7,7 @@
+ #include <inttypes.h>
+ #include <renderthread/RenderProxy.h>
+ #include <string.h>
++#include <sys/stat.h>
+ 
+ #include <memory>
+ 
+@@ -601,7 +602,7 @@
+ ///////////////////////////////////////////////////////////////////////////////
+ 
+ // TODO: Move somewhere else
+-#ifdef __ANDROID__  // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+ #define ON_ERROR_RETURN(X) \
+     if ((error = (X)) != STATUS_OK) return error
+ 
+@@ -699,7 +700,7 @@
+ 
+ #undef ON_ERROR_RETURN
+ 
+-#endif // __ANDROID__ // Layoutlib does not support parcel
++#endif  // _WIN32
+ 
+ // This is the maximum possible size because the SkColorSpace must be
+ // representable (and therefore serializable) using a matrix and numerical
+@@ -715,7 +716,7 @@
+ }
+ 
+ static jobject Bitmap_createFromParcel(JNIEnv* env, jobject, jobject parcel) {
+-#ifdef __ANDROID__ // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+     if (parcel == NULL) {
+         jniThrowNullPointerException(env, "parcel cannot be null");
+         return NULL;
+@@ -759,7 +760,10 @@
+         jniThrowRuntimeException(env, "Received bad SkImageInfo");
+         return NULL;
+     }
+-    if (!Bitmap::computeAllocationSize(rowBytes, height, &allocationSize)) {
++    // Minato, stricter than AOSP: an allocation below the pixels' size (a row size below the width, rowBytes 0
++    // included) is refused as a bad size, before any allocation.
++    if (!Bitmap::computeAllocationSize(rowBytes, height, &allocationSize) ||
++        allocationSize < imageInfo.computeMinByteSize()) {
+         jniThrowExceptionFmt(env, BadParcelableException,
+                              "Received bad bitmap size: width=%d, height=%d, rowBytes=%d", width,
+                              height, rowBytes);
+@@ -787,6 +791,15 @@
+                     android_errorWriteLog(0x534e4554, "213169612");
+                     return STATUS_BAD_VALUE;
+                 }
++                // Minato: ashmem's mmap refuses a length beyond the region's pages (EINVAL), where a memfd's maps it
++                // and faults at the first pixel past them, so the length is checked against the file's pages first.
++                struct stat region;
++                const long page = sysconf(_SC_PAGESIZE);
++                if (size > 0 && fstat(fd.get(), &region) == 0 && S_ISREG(region.st_mode) &&
++                    size > (region.st_size + page - 1) / page * page) {
++                    ALOGW("mmap failed, error %d (%s)", EINVAL, strerror(EINVAL));
++                    return STATUS_NO_MEMORY;
++                }
+                 int flags = PROT_READ;
+                 if (isMutable) {
+                     flags |= PROT_WRITE;
+@@ -823,7 +836,7 @@
+ 
+ static jboolean Bitmap_writeToParcel(JNIEnv* env, jobject,
+                                      jlong bitmapHandle, jint density, jobject parcel) {
+-#ifdef __ANDROID__ // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+     if (parcel == NULL) {
+         ALOGD("------- writeToParcel null parcel\n");
+         return JNI_FALSE;
+@@ -834,6 +847,14 @@
+ 
+     auto bitmapWrapper = reinterpret_cast<BitmapWrapper*>(bitmapHandle);
+     bitmapWrapper->getSkBitmap(&bitmap);
++    // Minato: Android's getSkBitmap gives a hardware bitmap's pixels in a new SkBitmap, which is not immutable, so a
++    // parcel takes it as a mutable copy; the host flavor's heap bitmap in its place gets the same copy here.
++    if (bitmapWrapper->bitmap().isHostHardware()) {
++        SkBitmap copy;
++        copy.allocPixels(bitmap.info());
++        bitmap.readPixels(copy.pixmap());
++        bitmap = copy;
++    }
+ 
+     p.writeInt32(!bitmap.isImmutable());
+     p.writeInt32(bitmap.colorType());
+--- a/frameworks/base/libs/hwui/jni/Region.cpp
++++ b/frameworks/base/libs/hwui/jni/Region.cpp
+@@ -18,7 +18,7 @@
+ #include "SkPath.h"
+ #include "GraphicsJNI.h"
+ 
+-#ifdef __ANDROID__ // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+ #include <android/binder_parcel.h>
+ #include <android/binder_parcel_jni.h>
+ #include <android/binder_parcel_utils.h>
+@@ -202,7 +202,7 @@
+ 
+ static jlong Region_createFromParcel(JNIEnv* env, jobject clazz, jobject parcel)
+ {
+-#ifdef __ANDROID__ // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+     if (parcel == nullptr) {
+         return 0;
+     }
+@@ -230,7 +230,7 @@
+ 
+ static jboolean Region_writeToParcel(JNIEnv* env, jobject clazz, jlong regionHandle, jobject parcel)
+ {
+-#ifdef __ANDROID__ // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+     const SkRegion* region = reinterpret_cast<SkRegion*>(regionHandle);
+     if (parcel == nullptr) {
+         return JNI_FALSE;
+--- a/frameworks/base/libs/hwui/jni/Gainmap.cpp
++++ b/frameworks/base/libs/hwui/jni/Gainmap.cpp
+@@ -174,7 +174,7 @@
+ // ----------------------------------------------------------------------------
+ 
+ static void Gainmap_writeToParcel(JNIEnv* env, jobject, jlong nativeObject, jobject parcel) {
+-#ifdef __ANDROID__  // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+     if (parcel == NULL) {
+         ALOGD("write null parcel\n");
+         return;
+@@ -214,7 +214,7 @@
+ }
+ 
+ static void Gainmap_readFromParcel(JNIEnv* env, jobject, jlong nativeObject, jobject parcel) {
+-#ifdef __ANDROID__  // Layoutlib does not support parcel
++#ifndef _WIN32  // Layoutlib for Windows does not support parcel
+     if (parcel == NULL) {
+         jniThrowNullPointerException(env, "parcel cannot be null");
+         return;
+--- a/frameworks/base/libs/hwui/hwui/Bitmap.cpp
++++ b/frameworks/base/libs/hwui/hwui/Bitmap.cpp
+@@ -119,7 +119,7 @@
+ }
+ 
+ sk_sp<Bitmap> Bitmap::allocateAshmemBitmap(size_t size, const SkImageInfo& info, size_t rowBytes) {
+-#ifdef __ANDROID__
++#ifndef _WIN32  // Layoutlib for Windows does not support ashmem
+     // Create new ashmem region with read/write priv
+     int fd = ashmem_create_region("bitmap", size);
+     if (fd < 0) {
+@@ -153,6 +153,7 @@
+     if (heap && !bitmap.readPixels(heap->info(), heap->pixels(), heap->rowBytes(), 0, 0)) {
+         return nullptr;
+     }
++    if (heap) heap->mHostHardware = true;
+     return heap;
+ #endif
+ }
+--- a/frameworks/base/libs/hwui/hwui/Bitmap.h
++++ b/frameworks/base/libs/hwui/hwui/Bitmap.h
+@@ -124,6 +124,8 @@
+     void getBounds(SkRect* bounds) const;
+ 
+     bool isHardware() const { return mPixelStorageType == PixelStorageType::Hardware; }
++    // Minato: a heap bitmap in a hardware bitmap's place on the host flavor (allocateHardwareBitmap).
++    bool isHostHardware() const { return mHostHardware; }
+     bool hasGainmap() const { return mGainmap.get() != nullptr; }
+ 
+     sp<uirenderer::Gainmap> gainmap() const;
+@@ -202,6 +204,7 @@
+     uint32_t mPaletteGenerationId = -1;
+ 
+     bool mHasHardwareMipMap = false;
++    bool mHostHardware = false;
+ 
+     sp<uirenderer::Gainmap> mGainmap;
+ 

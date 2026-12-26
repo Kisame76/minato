@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test of Bitmap, Gainmap and Region in a Parcel (bitmap-parcel-test): round trips of small and large,
+     mutable and immutable bitmaps of every config, a Bundle and an Intent with a bitmap, marshall, a package
+     installer session's app icon, and parcels cut short or with lying fields, each as an app or a library meets them.
+     The launcher activity is the framework's own android.app.Activity, so that `am start` starts the process on
+     Android. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kisame76.minato.test.bitmapparcel" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="35"/>
+  <application android:label="@string/app_name"
+      android:name="io.github.kisame76.minato.test.bitmapparcel.BitmapParcelApplication">
+    <activity android:name="android.app.Activity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

@@ -333,6 +333,7 @@ APPS+=("program-binary-test io.github.kisame76.minato.test.programbinary")
 APPS+=("hardware-bitmap-test io.github.kisame76.minato.test.hardwarebitmap")
 APPS+=("graphics-classes-test io.github.kisame76.minato.test.graphicsclasses")
 APPS+=("image-decoder-test io.github.kisame76.minato.test.imagedecoder")
+APPS+=("bitmap-parcel-test io.github.kisame76.minato.test.bitmapparcel")
 # ADR-0060 e2c's decoder apps on the iPhone only, on its hardware VideoToolbox (the Mac has checks of their own).
 [[ "$ON_DEVICE" == no ]] || APPS+=("media-codec-test io.github.kisame76.minato.test.mediacodec")
 [[ "$ON_DEVICE" == no ]] ||
@@ -4141,6 +4142,9 @@ run_one graphics-classes-test io.github.kisame76.minato.test.graphicsclasses
 # image-decoder-test: ImageDecoder's sources that open a file descriptor (a File, content Uris, descriptors with an
 # offset, an animated GIF), which hwui's patch 0014 opens as Android does, in the Simulator and on the iPhone.
 run_one image-decoder-test io.github.kisame76.minato.test.imagedecoder
+# bitmap-parcel-test: Bitmap, Gainmap and Region in a Parcel, in place and in shared memory, with lying parcels, which
+# hwui's patch 0015 reads as Android does, in the Simulator and on the iPhone.
+run_one bitmap-parcel-test io.github.kisame76.minato.test.bitmapparcel
 # program-binary-test (a game engine's shader cache), in the Simulator and on the iPhone: its first start saves its GL
 # programs' binaries, its second, a new process, loads them and binaries a driver must refuse without a crash. Both
 # starts' lines must be Android 15's.

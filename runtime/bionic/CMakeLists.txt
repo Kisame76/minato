@@ -200,9 +200,9 @@ apk_bionic_library(libnetd_client UNITS apk_netd_client NEEDED libc)
 set(android_sources "${CMAKE_CURRENT_SOURCE_DIR}/../android")
 set(android_generated "${APK_BIONIC_GENERATED}/android")
 file(MAKE_DIRECTORY "${android_generated}")
-foreach(header IN ITEMS asset_manager choreographer configuration data_space font hardware_buffer input keycodes
-    looper native_activity native_window native_window_jni rect sensor sharedmem sharedmem_jni surface_texture
-    system_fonts window)
+foreach(header IN ITEMS asset_manager binder_parcel binder_parcel_jni binder_status choreographer configuration
+    data_space font hardware_buffer input keycodes looper native_activity native_window native_window_jni rect sensor
+    sharedmem sharedmem_jni surface_texture system_fonts window)
   file(COPY "${ndk_sysroot_include}/android/${header}.h" DESTINATION "${CMAKE_BINARY_DIR}/ndk_android/include/android")
 endforeach()
 foreach(header IN ITEMS jni zconf zlib)
@@ -331,8 +331,10 @@ apk_bionic_library(libmediandk UNITS apk_mediandk NEEDED libc libdl liblog libm 
 # nothing stands behind them in Minato (no sync files, MIDI devices, Binder, NNAPI driver or OpenMAX AL engine), so that
 # an app that names one in NEEDED loads, and every function answers its API's error, as it does on a phone without
 # the service. The generated stubs log their name once; neuralnetworks.c (the device count 0) and openmaxal.c (the
-# interface IDs and an engine that cannot be made) write through their arguments and are by hand.
-foreach(library IN ITEMS libsync libamidi libbinder_ndk)
+# interface IDs and an engine that cannot be made) write through their arguments and are by hand. libbinder_ndk's
+# parcel functions of a Java parcel, which hwui's Bitmap, Gainmap and Region natives call, are forwarded to
+# libandroid_runtime's (binder_parcel_forwards.cpp).
+foreach(library IN ITEMS libsync libamidi)
   set(${library}_map "${android_generated}/${library}.map")
   set(${library}_stubs "${android_generated}/${library}_stubs.c")
   add_custom_command(OUTPUT "${${library}_map}" "${${library}_stubs}"
@@ -341,6 +343,15 @@ foreach(library IN ITEMS libsync libamidi libbinder_ndk)
   apk_bionic_unit(apk_${library} SOURCES "${${library}_stubs}" INCLUDES ${android_includes} CFLAGS -Wall -Wextra STRICT)
   apk_bionic_library(${library} UNITS apk_${library} NEEDED libc liblog VERSION_SCRIPTS "${${library}_map}")
 endforeach()
+set(libbinder_ndk_map "${android_generated}/libbinder_ndk.map")
+set(libbinder_ndk_stubs "${android_generated}/libbinder_ndk_stubs.c")
+add_custom_command(OUTPUT "${libbinder_ndk_map}" "${libbinder_ndk_stubs}"
+  COMMAND ${stubgen} libbinder_ndk ${stubgen_tools} --map "${libbinder_ndk_map}" --stubs "${libbinder_ndk_stubs}"
+  DEPENDS "${android_sources}/stubgen.py" "${ndk_stubs}/libbinder_ndk.so" VERBATIM)
+apk_bionic_unit(apk_libbinder_ndk SOURCES "${android_sources}/binder_parcel_forwards.cpp" "${libbinder_ndk_stubs}"
+  INCLUDES ${android_includes} CFLAGS -Wall -Wextra STRICT)
+apk_bionic_library(libbinder_ndk UNITS apk_libbinder_ndk NEEDED libc libdl liblog
+  VERSION_SCRIPTS "${libbinder_ndk_map}")
 set(neuralnetworks_map "${android_generated}/libneuralnetworks.map")
 set(neuralnetworks_stubs "${android_generated}/libneuralnetworks_stubs.c")
 add_custom_command(OUTPUT "${neuralnetworks_map}" "${neuralnetworks_stubs}"

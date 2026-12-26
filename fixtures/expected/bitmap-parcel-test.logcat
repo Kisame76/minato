@@ -1,0 +1,47 @@
+I/bitmap-parcel-test: small immutable: ARGB_8888 8x8, mutable false, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors false, shared memory false, pixels same true
+I/bitmap-parcel-test: small mutable: ARGB_8888 8x8, mutable true, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors false, shared memory no, pixels same true
+I/bitmap-parcel-test: large immutable: ARGB_8888 128x128, mutable false, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors true, shared memory true, pixels same true
+I/bitmap-parcel-test: large immutable, read and parcelled again: ARGB_8888 128x128, mutable false, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors true, shared memory true, pixels same true
+I/bitmap-parcel-test: large mutable: ARGB_8888 128x128, mutable true, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors true, shared memory no, pixels same true
+I/bitmap-parcel-test: large mutable: the read copy is its own: original FF000000, copy FFFFFFFF
+I/bitmap-parcel-test: asShared: mutable false, itself again true
+I/bitmap-parcel-test: asShared: ARGB_8888 128x128, mutable false, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors true, shared memory true, pixels same true
+I/bitmap-parcel-test: RGB_565: RGB_565 16x16, mutable true, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors false, shared memory no, pixels same true
+I/bitmap-parcel-test: ALPHA_8: ALPHA_8 8x8, mutable true, density the app's, color space none, gainmap false, descriptors false, shared memory no, pixels same true
+I/bitmap-parcel-test: RGBA_F16: RGBA_F16 8x8, mutable true, density the app's, color space scRGB-nl IEC 61966-2-2:2003, gainmap false, descriptors false, shared memory no, pixels same true
+I/bitmap-parcel-test: HARDWARE: ARGB_8888 8x8, mutable true, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors false, shared memory no, pixels same true
+I/bitmap-parcel-test: Display P3 at density 320: ARGB_8888 8x8, mutable true, density 320, color space Display P3, gainmap false, descriptors false, shared memory no, pixels same true
+I/bitmap-parcel-test: gainmap: ARGB_8888 8x8, mutable true, density the app's, color space sRGB IEC61966-2.1, gainmap false, descriptors false, shared memory no, pixels same true
+I/bitmap-parcel-test: gainmap: java.lang.NullPointerException
+I/bitmap-parcel-test: recycled: java.lang.IllegalStateException
+I/bitmap-parcel-test: Bundle: count 7, name after, image 128x128, pixels same true
+I/bitmap-parcel-test: Intent: before 1, after kept, image pixels same true
+I/bitmap-parcel-test: marshall small: 8x8, pixels same true
+I/bitmap-parcel-test: marshall large: java.lang.RuntimeException
+I/bitmap-parcel-test: app icon: label Icon, icon 64x64, pixels same true
+I/bitmap-parcel-test: Region: equal true, bounds [0,0][12,12]
+I/bitmap-parcel-test: region of 3 ints: java.lang.RuntimeException
+I/bitmap-parcel-test: region length past the end: a region, empty true, bounds [0,0][0,0]
+I/bitmap-parcel-test: region cut short: a region, empty true, bounds [0,0][0,0]
+I/bitmap-parcel-test: lies: a small bitmap's parcel is 368 bytes, its fields start at 84, blob type 0, blob length 256
+I/bitmap-parcel-test: unknown color type: android.os.BadParcelableException
+I/bitmap-parcel-test: width beyond its rows: java.lang.RuntimeException
+I/bitmap-parcel-test: negative width: java.lang.RuntimeException
+I/bitmap-parcel-test: height beyond the blob: android.os.BadParcelableException
+I/bitmap-parcel-test: rows shorter than the width: java.lang.RuntimeException
+I/bitmap-parcel-test: unknown blob type: android.os.BadParcelableException
+I/bitmap-parcel-test: blob length past the end: java.lang.RuntimeException
+I/bitmap-parcel-test: blob length negative: android.os.BadParcelableException
+I/bitmap-parcel-test: blob length null: android.os.BadParcelableException
+I/bitmap-parcel-test: blob length zero: java.lang.RuntimeException
+I/bitmap-parcel-test: color space length past the end: java.lang.RuntimeException
+I/bitmap-parcel-test: cut after the fields: android.os.BadParcelableException
+I/bitmap-parcel-test: cut inside the pixels: java.lang.RuntimeException
+I/bitmap-parcel-test: cut to nothing: android.os.BadParcelableException
+I/bitmap-parcel-test: whole: a bitmap, ARGB_8888 8x8
+I/bitmap-parcel-test: shared, as written: blob type 1, size 65536, a bitmap 128x128, pixels same true
+I/bitmap-parcel-test: shared, size below the image: android.os.BadParcelableException
+I/bitmap-parcel-test: shared, size negative: java.lang.RuntimeException
+I/bitmap-parcel-test: shared, size above the region: java.lang.RuntimeException
+I/bitmap-parcel-test: shared, no descriptor: java.lang.RuntimeException
+I/bitmap-parcel-test: done

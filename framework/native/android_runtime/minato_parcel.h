@@ -7,7 +7,8 @@
 // an app wrote. Every read checks its bounds as libbinder's does: past the end it answers 0 or null, a plain read over
 // an object fails, and an object counts only at an offset the list holds. Where libbinder itself would reach past its
 // buffer (a write or an append at a position beyond the data, appending a parcel to itself), Minato stays inside it.
-// Blobs always stay in the data: there is no ashmem.
+// The parcel's own blobs (writeBlob) always stay in the data: there is no ashmem here. hwui's bitmaps move theirs as
+// Android's do, through the NDK's parcel functions (aparcel.cpp) and libcutils' ashmem.
 #pragma once
 
 #include <jni.h>
@@ -43,6 +44,7 @@ public:
     status_t setDataSize(size_t size);
     void setDataPosition(size_t pos) const;
     status_t setDataCapacity(size_t size);
+    bool allowFds() const { return mAllowFds; }
     bool pushAllowFds(bool allowFds);
     void restoreAllowFds(bool lastValue) { mAllowFds = lastValue; }
     void markSensitive() { mDeallocZero = true; }

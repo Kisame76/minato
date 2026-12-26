@@ -181,14 +181,21 @@ LIBRARIES = {
     # The libraries an app may name in NEEDED although Minato has nothing behind them: libsync, libamidi,
     # libbinder_ndk, libneuralnetworks and libOpenMAXAL load, and every function answers its API's error, as on a phone
     # without the service behind it. The ones that write through an argument are written by hand
-    # (neuralnetworks.c and openmaxal.c).
+    # (neuralnetworks.c and openmaxal.c). libbinder_ndk's parcel functions of a Java parcel that hwui's Bitmap,
+    # Gainmap and Region natives call are forwarded to libandroid_runtime's (binder_parcel_forwards.cpp), with the
+    # platform's AParcel_getAllowFds, which the NDK's stub lacks.
     # "default" is the value of an integer stub that VALUES and STATUS_VALUES do not name.
     "libsync": {"version": "LIBSYNC", "implemented": [], "stubbed": [], "private": [], "default": _ERRNO},
     "libamidi": {"version": "LIBAMIDI", "implemented": [], "stubbed": [], "private": [],
                  "default": "-10002"},  # AMEDIA_ERROR_UNSUPPORTED
     "libbinder_ndk": {"version": ["LIBBINDER_NDK", "LIBBINDER_NDK30", "LIBBINDER_NDK31", "LIBBINDER_NDK33",
                                   "LIBBINDER_NDK35"],
-                      "implemented": [], "stubbed": [], "private": [], "default": "0"},
+                      "implemented": ["AParcel_fromJavaParcel", "AParcel_delete", "AParcel_writeInt32",
+                                      "AParcel_writeUint32", "AParcel_writeFloat", "AParcel_readInt32",
+                                      "AParcel_readUint32", "AParcel_readFloat", "AParcel_writeByteArray",
+                                      "AParcel_readByteArray", "AParcel_writeInt32Array", "AParcel_readInt32Array",
+                                      "AParcel_writeParcelFileDescriptor", "AParcel_readParcelFileDescriptor"],
+                      "stubbed": [], "private": ["AParcel_getAllowFds"], "default": "0"},
     # No device (neuralnetworks.c answers the device count 0), so that a runtime that probes the library, as TensorFlow
     # Lite does, finds none and runs on the CPU; every other function ANEURALNETWORKS_OP_FAILED.
     "libneuralnetworks": {"version": "LIBNEURALNETWORKS", "implemented": ["ANeuralNetworks_getDeviceCount"],

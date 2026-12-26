@@ -3,6 +3,7 @@ package io.github.kisame76.minato.test.notifytap;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -32,12 +33,15 @@ public class TapActivity extends Activity {
         Bundle thread = intent.getBundleExtra("thread");
         Intent inner = intent.getParcelableExtra("inner");
         String story = intent.getStringExtra("story");
+        Bitmap avatar = intent.getParcelableExtra("avatar", Bitmap.class);
         return "thread " + (thread == null ? "null" : thread.getInt("id") + " " + thread.getString("title"))
                 + ", tags " + Arrays.toString(intent.getStringArrayExtra("tags"))
                 + ", counts " + Arrays.toString(intent.getIntArrayExtra("counts"))
                 + ", uri " + intent.getParcelableExtra("uri")
                 + ", inner " + (inner == null ? "null" : inner.getAction() + " " + inner.getIntExtra("article", 0))
                 + ", uuid " + intent.getParcelableExtra("uuid")
-                + ", story " + (story == null ? "null" : story.length());
+                + ", story " + (story == null ? "null" : story.length())
+                + ", avatar " + (avatar == null ? "null" : avatar.getWidth() + "x" + avatar.getHeight() + " "
+                        + (avatar.sameAs(TapApplication.avatar()) ? "the same" : "changed"));
     }
 }

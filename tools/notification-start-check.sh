@@ -67,20 +67,21 @@ refused "a URI that does not parse" "intent:#Intent;component=$OWN" "does not pa
 # Extras whose parcel (NotificationService.START_EXTRAS) does not read: TapActivity starts all the same, with the URI's
 # own extras.
 echo "== extras whose parcel does not read"
-none="thread null, tags null, counts null, uri null, inner null, uuid null, story null"
+none="thread null, tags null, counts null, uri null, inner null, uuid null, story null, avatar null"
 start "intent:#Intent;component=$OWN;S.room=7;S.android.minato.START_EXTRAS=!!!;end" \
   --in-order "W/ActivityThread: a notification's start intent whose extras do not read" \
   --in-order "I/notify-tap-test: opened by the tap: room 7" --in-order "I/notify-tap-test: the tap's extras: $none" \
   --in-order "I/notify-tap-test: sent the content intent"
-# Extras the URI cannot hold (a story of 3000 characters): the app's post writes their parcel to a file of its data
-# folder whose name the URI carries (NotificationService.START_EXTRAS_FILE), as a post of the process before would;
-# the start reads all of them from it and deletes it.
+# Extras the URI cannot hold (a story of 3000 characters, an avatar Bitmap of 36 KiB, whose pixels go in place, as a
+# PendingIntent's do on Android): the app's post writes their parcel to a file of its data folder whose name the URI
+# carries (NotificationService.START_EXTRAS_FILE), as a post of the process before would; the start reads all of them
+# from it and deletes it.
 echo "== extras in a file"
 tap=$(python3 -c 'h = 0xcbf29ce484222325
 for b in b"tap": h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
 print(f"{h:016x}")')
 all="thread 42 Team, tags [news, sport], counts [3, 4], uri content://$APP/article/9, inner $APP.OPEN 9"
-all="$all, uuid 6f1c2a3e-0000-4000-8000-000000000007, story 3000"
+all="$all, uuid 6f1c2a3e-0000-4000-8000-000000000007, story 3000, avatar 96x96 the same"
 # apk-run grants the app's notifications for its post, as the reference's pm grant.
 export MINATO_GRANT_NOTIFICATIONS=granted
 start "intent:#Intent;component=$OWN;S.android.minato.START_EXTRAS_FILE=3-$tap;end" \

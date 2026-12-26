@@ -109,6 +109,11 @@ ADDITIONS = {
                    "header_libs": ["aconfig_text_flags_c_lib"],
                    "include_build_directory": False},
     "libandroidfw": {"exclude_srcs": ["CursorWindow.cpp"]},
+    # The device's ashmem (its memfd path, which Minato's properties choose) in place of the host's files under /tmp,
+    # which ignore protections, and the NDK's parcel functions, for Bitmap, Gainmap and Region in a Parcel (patch
+    # 0015): Android's hwui links libbinder_ndk on its android side.
+    "libcutils": {"exclude_srcs": ["ashmem-host.cpp"], "srcs": ["ashmem-dev.cpp"]},
+    "android_graphics_jni": {"shared_libs": ["libbinder_ndk"]},
     "libhwui_defaults": {"srcs": [f"../../../../{GENERATED}/sysprop/HWUIProperties.sysprop.cpp"],
                          "include_dirs": [f"{GENERATED}/sysprop"], "cflags": ["-DANDROID_LINK_SHARED_ICU4C"]},
     "libhwui": {"version_script": "libhwui.map.txt"},
@@ -134,10 +139,11 @@ TARGET_GROUPS = ["host", "linux", "bionic", "linux_bionic", "not_windows", "host
                  "linux_bionic_arm64"]
 
 # The guest system's libraries, which the plan links as they are and builds none of: bionic's (tools/build-bionic.sh),
-# with Minato's libandroid, which libjnigraphics links, and those of ART's build that the set links
-# (tools/build-art.sh).
-GUEST_SYSTEM = ["libc", "libm", "libdl", "libdl_android", "ld-android", "liblog", "libz", "libandroid", "libbase",
-                "libexpat", "libicu", "libicui18n", "libicuuc", "libnativehelper", "libziparchive"]
+# with Minato's libandroid, which libjnigraphics links, and libbinder_ndk, whose parcel functions libhwui's natives
+# call, and those of ART's build that the set links (tools/build-art.sh).
+GUEST_SYSTEM = ["libc", "libm", "libdl", "libdl_android", "ld-android", "liblog", "libz", "libandroid",
+                "libbinder_ndk", "libbase", "libexpat", "libicu", "libicui18n", "libicuuc", "libnativehelper",
+                "libziparchive"]
 
 # What the plan builds: libhwui, with what it links (ADR-0043 a1), and libjnigraphics over it (ADR-0041 a5).
 LIBRARIES = ["libhwui", "libjnigraphics"]

@@ -93,6 +93,15 @@ c++ -std=c++20 -Wall -Wextra -Werror -Wconversion -Wsign-conversion -fsanitize=a
 c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -o "$OUT/audio_stretch_test" \
   -Iframework/native/android_runtime framework/tests/native/audio_stretch_test.cpp
 "$OUT/audio_stretch_test"
+# The NDK's parcel functions over Minato's Parcel, with cut and lying parcels as hwui's Bitmap reads them,
+# on the host's libc with aparcel_host's stand-ins for bionic's fdsan, liblog and the kernel's types.
+c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -include framework/tests/native/aparcel_host/prelude.h -I framework/tests/native/aparcel_host \
+  -I build/sources/bionic/libc/kernel/uapi -I build/sources/frameworks_native_graphics/libs/binder/ndk/include_ndk \
+  -I build/sources/libnativehelper/include_jni -I build/sources/system_core_framework/libutils/include \
+  -o "$OUT/aparcel_test" framework/tests/native/aparcel_test.cpp framework/native/android_runtime/aparcel.cpp \
+  framework/native/android_runtime/minato_parcel.cpp
+"$OUT/aparcel_test"
 python3 tools/managergen/managergen.py --api framework/tests/managergen/sample-current.txt \
   --hand framework/tests/managergen/hand --out "$OUT/gen" \
   --class com.android.minato.sample.SampleManager --class com.android.minato.sample.SampleDevice \
