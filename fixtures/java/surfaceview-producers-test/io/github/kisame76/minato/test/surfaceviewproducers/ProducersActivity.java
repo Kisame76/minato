@@ -32,7 +32,8 @@ import java.util.concurrent.TimeUnit;
  * - b) a software frame (lockCanvas, unlockCanvasAndPost), then EGL's window surface;
  * - c) setFormat(RGBA_8888) after it, then EGL;
  * - d) another software frame, setFixedSize to half, then EGL;
- * - e) another software frame, the view hidden and shown, then EGL.
+ * - e) another software frame, the view hidden and shown, then EGL;
+ * - f) the hardware canvas, which an app that draws by itself on a SurfaceView takes, on the main thread.
  * Every EGL line says whether a surface was made and eglGetError. Ends with "done".
  */
 public class ProducersActivity extends Activity implements SurfaceHolder.Callback {
@@ -128,6 +129,74 @@ public class ProducersActivity extends Activity implements SurfaceHolder.Callbac
         main.post(() -> view.setVisibility(View.VISIBLE));
         settle("e) shown");
         drop(make("e) after hide and show"));
+
+        hardware("f)");
+    }
+
+    /**
+     * f) Surface.lockHardwareCanvas drawn and posted at the size d) fixed, with a second lock while locked and a post
+     * of a canvas that is not the locked one in between; setFixedSize to a third and a lock at the new size; then the
+     * holder's lockHardwareCanvas. Whether the canvas is hardware accelerated differs by device and is only shown.
+     */
+    private void hardware(String what) throws InterruptedException {
+        onMain(what + " hardware frame", () -> {
+            Surface surface = view.getHolder().getSurface();
+            Canvas canvas = surface.lockHardwareCanvas();
+            canvas.drawColor(Color.BLUE);
+            String again = outcome(surface::lockHardwareCanvas);
+            String other = outcome(() -> {
+                surface.unlockCanvasAndPost(new Canvas());
+                return "posted";
+            });
+            surface.unlockCanvasAndPost(canvas);
+            Log.i(TAG + "-device", what + " hardware accelerated " + canvas.isHardwareAccelerated());
+            return "at the fixed half size " + sized(canvas, 2) + ", a second lock " + again
+                    + ", a post of another canvas " + other + ", posted";
+        });
+        main.post(() -> view.getHolder().setFixedSize(view.getWidth() / 3, view.getHeight() / 3));
+        settle(what + " setFixedSize to a third");
+        onMain(what + " hardware frame after it", () -> {
+            Surface surface = view.getHolder().getSurface();
+            Canvas canvas = surface.lockHardwareCanvas();
+            canvas.drawColor(Color.GREEN);
+            surface.unlockCanvasAndPost(canvas);
+            return "at the new size " + sized(canvas, 3) + ", posted";
+        });
+        onMain(what + " the holder's hardware frame", () -> {
+            Canvas canvas = view.getHolder().lockHardwareCanvas();
+            if (canvas == null) return "no canvas";
+            canvas.drawColor(Color.RED);
+            view.getHolder().unlockCanvasAndPost(canvas);
+            return "at the new size " + sized(canvas, 3) + ", posted";
+        });
+    }
+
+    /** Whether the canvas has the view's size divided by `by`, as setFixedSize gave the surface. */
+    private boolean sized(Canvas canvas, int by) {
+        return canvas.getWidth() == view.getWidth() / by && canvas.getHeight() == view.getHeight() / by;
+    }
+
+    private interface Step {
+        Object run() throws Exception;
+    }
+
+    /** The step's line, from the main thread: what it returns, or what it throws. */
+    private void onMain(String what, Step step) throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(1);
+        String[] line = new String[1];
+        main.post(() -> {
+            line[0] = outcome(step);
+            done.countDown();
+        });
+        Log.i(TAG, what + ": " + (done.await(5, TimeUnit.SECONDS) ? line[0] : "not done in 5 s"));
+    }
+
+    private static String outcome(Step step) {
+        try {
+            return String.valueOf(step.run());
+        } catch (Throwable e) {
+            return e.getClass().getName() + ": " + e.getMessage();
+        }
     }
 
     /** The callbacks that come within a second, as one line. */

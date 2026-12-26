@@ -279,6 +279,9 @@ In plain terms, as a user meets it:
 - Hidden APIs: Android 15 hides some members of its own classes from an app (reflection and JNI find no such member).
   The lists are in `framework.jar` and the boot jars, and Minato's ART reads them and reports what an app reaches, but
   it does not deny anything yet, so an app can still reach members that Android 15 would hide from it.
+- A hardware canvas (`Surface.lockHardwareCanvas`, which apps that draw by themselves on a `SurfaceView` use) is a
+  software one: it draws the same calls into the same surface, and `isHardwareAccelerated()` answers false. It cannot
+  draw a `HARDWARE` bitmap, as no software canvas can, and the GPU's own `HardwareRenderer` is not there.
 - OBB images: Minato cannot mount an OBB's FAT image, so an app that asks `StorageManager.mountObb` for it hears that
   it could not be mounted. An app that reads its OBB as a file, as most do, works.
 - OpenGL ES 3.2 is not available, so apps that require it do not start. Some Vulkan features that MoltenVK lacks are

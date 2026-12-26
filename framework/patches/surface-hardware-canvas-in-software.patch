@@ -1,0 +1,115 @@
+Minato's patch to frameworks/base's core/java/android/view/Surface.java at android-15.0.0_r1 (Apache-2.0): its
+lockHardwareCanvas and lockHardwareWideColorGamutCanvas give lockCanvas's software canvas over the whole surface.
+
+Why: their HwuiContext makes a HardwareRenderer, whose natives (nCreateRootRenderNode, nCreateProxy, nSetSurface and
+the rest) need hwui's GPU pipeline and render thread, which Minato's hwui build (its host flavor) does not have: the
+constructor threw UnsatisfiedLinkError, an Error that apps drawing on a SurfaceView by themselves do not catch, and
+SurfaceHolder.lockHardwareCanvas went the same way. The software canvas draws the same calls into the same surface,
+answers isHardwareAccelerated() false as it should, and unlockCanvasAndPost already posts it (mHwuiContext stays
+null). A second lock throws Android's hardware IllegalStateException; a post of another canvas throws the same
+IllegalArgumentException on both paths. After its post the canvas goes on answering the size it was drawn at, as a
+RecordingCanvas does (lockCanvas's answers 0 once its post detaches the buffer, as on Android). HardwareRenderer itself
+stays without natives.
+
+--- a/core/java/android/view/Surface.java
++++ b/core/java/android/view/Surface.java
+@@ -579,6 +579,9 @@
+         if (mLockedObject == 0) {
+             throw new IllegalStateException("Surface was not locked");
+         }
++        // Minato: the hardware canvas's stand-in goes on answering the size it was drawn at, as a RecordingCanvas does.
++        ((CompatibleCanvas) mCanvas).keepSize(mLockedForHardware);
++        mLockedForHardware = false;
+         try {
+             nativeUnlockCanvasAndPost(mLockedObject, canvas);
+         } finally {
+@@ -608,12 +611,7 @@
+     public Canvas lockHardwareCanvas() {
+         synchronized (mLock) {
+             checkNotReleasedLocked();
+-            if (mHwuiContext == null) {
+-                mHwuiContext = new HwuiContext(false);
+-            }
+-            return mHwuiContext.lockCanvas(
+-                    nativeGetWidth(mNativeObject),
+-                    nativeGetHeight(mNativeObject));
++            return lockSoftwareCanvasForHardware("lockHardwareCanvas");
+         }
+     }
+ 
+@@ -641,20 +639,36 @@
+     public Canvas lockHardwareWideColorGamutCanvas() {
+         synchronized (mLock) {
+             checkNotReleasedLocked();
+-            if (mHwuiContext != null && !mHwuiContext.isWideColorGamut()) {
+-                mHwuiContext.destroy();
+-                mHwuiContext = null;
+-            }
+-            if (mHwuiContext == null) {
+-                mHwuiContext = new HwuiContext(true);
+-            }
+-            return mHwuiContext.lockCanvas(
+-                    nativeGetWidth(mNativeObject),
+-                    nativeGetHeight(mNativeObject));
++            return lockSoftwareCanvasForHardware("lockHardwareWideColorGamutCanvas");
+         }
+     }
+ 
++    // Minato: whether a hardware canvas's software stand-in was logged in this process.
++    private static volatile boolean sSoftwareForHardwareLogged;
++
++    // Minato: whether the locked canvas is the hardware canvas's stand-in.
++    private boolean mLockedForHardware;
++
+     /**
++     * Minato: the hardware canvas's stand-in. HardwareRenderer's natives (hwui's GPU pipeline and its render thread)
++     * are not in Minato's hwui, so the canvas is lockCanvas's software one over the whole surface, which
++     * unlockCanvasAndPost posts as a software frame; isHardwareAccelerated() answers false, and a HARDWARE bitmap
++     * cannot be drawn on it, as on any software canvas. A second lock throws as the hardware canvas's does.
++     */
++    private Canvas lockSoftwareCanvasForHardware(String method) {
++        if (mLockedObject != 0) {
++            throw new IllegalStateException("Surface was already locked!");
++        }
++        if (!sSoftwareForHardwareLogged) {
++            sSoftwareForHardwareLogged = true;
++            Log.w(TAG, method + ": a software canvas, as Minato has no GPU pipeline for a hardware one");
++        }
++        mLockedObject = nativeLockCanvas(mNativeObject, mCanvas, null);
++        mLockedForHardware = true;
++        return mCanvas;
++    }
++
++    /**
+      * @deprecated This API has been removed and is not supported.  Do not use.
+      */
+     @Deprecated
+@@ -1172,7 +1186,28 @@
+         // A temp matrix to remember what an application obtained via {@link getMatrix}
+         private Matrix mOrigMatrix = null;
+ 
++        // Minato: the size a hardware canvas's stand-in was posted at (-1: none), which it answers while the surface
++        // is not locked, as a RecordingCanvas keeps answering its own; lockCanvas's canvas answers 0 once its post
++        // has detached the buffer, as on Android.
++        private int mPostedWidth = -1;
++        private int mPostedHeight = -1;
++
++        void keepSize(boolean hardware) {
++            mPostedWidth = hardware ? super.getWidth() : -1;
++            mPostedHeight = hardware ? super.getHeight() : -1;
++        }
++
+         @Override
++        public int getWidth() {
++            return mLockedObject == 0 && mPostedWidth >= 0 ? mPostedWidth : super.getWidth();
++        }
++
++        @Override
++        public int getHeight() {
++            return mLockedObject == 0 && mPostedHeight >= 0 ? mPostedHeight : super.getHeight();
++        }
++
++        @Override
+         public void setMatrix(Matrix matrix) {
+             if (mCompatibleMatrix == null || mOrigMatrix == null || mOrigMatrix.equals(matrix)) {
+                 // don't scale the matrix if it's not compatibility mode, or

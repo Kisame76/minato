@@ -1586,8 +1586,9 @@ location_java/location/java/android/location/LocationListener.java
 # PixelCopy's copies (the Unity test APK probe: Unity's pause path), surface-test: hwui's HardwareRenderer, whose CopyRequest
 # PixelCopy's listeners extend, with the AIDL of the graphics stats service its process initializer asks for, which
 # ServiceManager does not give. libandroid_runtime registers only its nCopySurfaceInto, which answers as Android does
-# for a surface without a queued frame; its other natives stay unregistered, as only Surface.lockHardwareCanvas, which
-# throws UnsatisfiedLinkError, and ViewDebug's capture, for a view with a threaded renderer, reach them (M4 step 10).
+# for a surface without a queued frame; its other natives stay unregistered, as only an app's own new HardwareRenderer
+# and ViewDebug's capture, for a view with a threaded renderer, reach them (M4 step 10): Surface.lockHardwareCanvas
+# gives a software canvas (framework/patches/surface-hardware-canvas-in-software.patch).
 frameworks_base_graphics/graphics/java/android/graphics/HardwareRenderer.java
 frameworks_base/core/java/android/view/IGraphicsStats.aidl
 frameworks_base/core/java/android/view/IGraphicsStatsCallback.aidl

@@ -3,7 +3,9 @@
 # SurfaceView's EGL window surfaces across a software frame, a destroy while current, setFormat, setFixedSize and a
 # hide and show, against Android 15's log (fixtures/expected/surfaceview-producers-test.logcat, from
 # tools/android-reference.sh --app surfaceview-producers-test): a new surface of the view (a format change, a hide and
-# show) takes a producer again after the software frame of the one before, a new size of the same surface does not.
+# show) takes a producer again after the software frame of the one before, a new size of the same surface does not;
+# then the hardware canvas (lockHardwareCanvas, Minato's software stand-in) across a second lock, a post of another
+# canvas, a new size and the holder's.
 # Builds graphics-run and apk-convert for macOS into build/native/macos-checks, and libandroid_runtime.so, framework.jar
 # and the app every time. Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh,
 # tools/build-framework-res.sh and tools/build-angle.sh first.

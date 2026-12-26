@@ -7,8 +7,8 @@
 # natives that are bound, only never in a start: their class loads its library on first use, and the library's
 # JNI_OnLoad binds them then; the check counts them apart from the unregistered ones.
 
-# gap: hwui's GPU pipeline is not in: UnsatisfiedLinkError for an app that makes a HardwareRenderer or calls
-#   Surface.lockHardwareCanvas; TextureView takes no layer without a ThreadedRenderer
+# gap: hwui's GPU pipeline is not in: UnsatisfiedLinkError for an app that makes a HardwareRenderer
+#   (Surface.lockHardwareCanvas draws in software); TextureView takes no layer without a ThreadedRenderer
 void android.graphics.HardwareRenderer.disableVsync()
 boolean android.graphics.HardwareRenderer.isWebViewOverlaysEnabled()
 void android.graphics.HardwareRenderer.nAddObserver(long, long)
