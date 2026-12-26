@@ -1559,6 +1559,14 @@ run_app() {
     canvas-test)
       apk="build/$app/$app.apk" build="tools/build-java-test-app.sh $app" last=done activity_class=android.app.Activity
       ;;
+    # func-name-test (ADR-0069 step 4a) finishes itself and ends its log with "done".
+    func-name-test)
+      last=done
+      ;;
+    # glue-background-test (ADR-0069 step 4a): HOME and the return drive it (below).
+    glue-background-test)
+      limit=60
+      ;;
     # present-test's apps draw 1200 frames, at 60 Hz on the emulator also in their 120 Hz half: about 45 s.
     present-gles | present-vulkan)
       limit=120
@@ -2338,6 +2346,16 @@ PY
     sleep 1
     run input keyevent KEYCODE_HOME
     wait_for "$app" "I/$app: onStop" || return 1
+    sleep 2
+    run am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
+  fi
+  if [[ "$app" == glue-background-test ]]; then
+    # HOME a second after "ready", and the return two seconds after APP_CMD_STOP, as tools/native-activity-check.sh's
+    # pause, background, pause and foreground steps do.
+    wait_for "$app" "I/$app: ready" || return 1
+    sleep 1
+    run input keyevent KEYCODE_HOME
+    wait_for "$app" "I/$app: APP_CMD_STOP" || return 1
     sleep 2
     run am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" >/dev/null
   fi

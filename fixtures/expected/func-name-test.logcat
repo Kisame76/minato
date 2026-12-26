@@ -1,0 +1,7 @@
+I/func-name-test: func_name_test_onCreate: sdkVersion 35, saved state 0 bytes
+I/func-name-test: onStart
+I/func-name-test: onResume: finish
+I/func-name-test: onPause
+I/func-name-test: onStop
+I/func-name-test: onDestroy
+I/func-name-test: done

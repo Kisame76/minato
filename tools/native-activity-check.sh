@@ -11,7 +11,8 @@
 # fixtures/expected/native-jni-ime-test.logcat, the Android 15 emulator's (tools/android-reference.sh --app
 # native-jni-ime-test), through the keys of the input queue (ADR-0069 step 3) to the app's finish. Its window must be
 # drawn: only the app draws it, by the CPU on the ANativeWindow of the surface that NativeActivity takes, as the decor
-# view draws nothing there. Then activity-test runs on the Java path too (below).
+# view draws nothing there. Then activity-test, func-name-test and glue-background-test run on the Java path too
+# (below).
 # Needs tools/build-art.sh, tools/build-bionic.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
 # Usage: tools/native-activity-check.sh
 # Every app process registers hwui's natives and loads the fonts of bionic's /system (ADR-0043 test 2): shared
@@ -48,3 +49,25 @@ python3 framework/tests/java_app_run.py --lifecycle start,background,foreground 
   "$NATIVE/importer/converter/apk-convert" "$NATIVE/runtime/apk-run" build/native-activity-check \
   build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
   build/fixtures/apks/activity-test.apk fixtures/expected/activity-test.logcat 1290x2796@3,en-US
+
+# func-name-test (ADR-0069 step 4a), a NativeActivity without Java code whose manifest names its entry
+# (android.app.func_name), on the Java path: NativeActivity must call that entry, not Android's default, which the
+# library has too, and its lifecycle to its own finish must be Android 15's (fixtures/expected/func-name-test.logcat).
+python3 framework/tests/java_app_run.py \
+  func-name-test io.github.kisame76.minato.test.funcname android.app.Application \
+  build/art build/bionic/lib build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
+  "$NATIVE/importer/converter/apk-convert" "$NATIVE/runtime/apk-run" build/native-activity-check \
+  build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
+  build/fixtures/apks/func-name-test.apk fixtures/expected/func-name-test.logcat 1290x2796@3,en-US
+
+# glue-background-test (ADR-0069 step 4a), an AChoreographer render loop on native_app_glue, on the Java path: it
+# draws while it holds a window, and the background (with apk-run's vsync answered there, --background-vsync) must
+# take its window before APP_CMD_STOP, so that it posts no frame while stopped, as on Android 15
+# (fixtures/expected/glue-background-test.logcat).
+python3 framework/tests/java_app_run.py --lifecycle start,pause:1500,background,pause:2000,foreground \
+  --until 'android_main returns' \
+  glue-background-test io.github.kisame76.minato.test.gluebackground android.app.Application \
+  build/art build/bionic/lib build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
+  "$NATIVE/importer/converter/apk-convert" "$NATIVE/runtime/apk-run" build/native-activity-check \
+  build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
+  build/fixtures/apks/glue-background-test.apk fixtures/expected/glue-background-test.logcat 1290x2796@3,en-US

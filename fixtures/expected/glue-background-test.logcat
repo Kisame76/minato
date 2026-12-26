@@ -1,0 +1,25 @@
+I/glue-background-test: android_main
+I/glue-background-test: APP_CMD_START
+I/glue-background-test: APP_CMD_RESUME
+I/glue-background-test: APP_CMD_INPUT_CHANGED
+I/glue-background-test: APP_CMD_INIT_WINDOW
+I/glue-background-test: APP_CMD_WINDOW_RESIZED
+I/glue-background-test: APP_CMD_CONTENT_RECT_CHANGED
+I/glue-background-test: APP_CMD_WINDOW_REDRAW_NEEDED
+I/glue-background-test: APP_CMD_GAINED_FOCUS
+I/glue-background-test: ready
+I/glue-background-test: APP_CMD_PAUSE
+I/glue-background-test: APP_CMD_LOST_FOCUS
+I/glue-background-test: APP_CMD_TERM_WINDOW
+I/glue-background-test: APP_CMD_STOP
+I/glue-background-test: APP_CMD_SAVE_STATE
+I/glue-background-test: APP_CMD_START
+I/glue-background-test: back: frames posted while stopped: 0
+I/glue-background-test: APP_CMD_RESUME
+I/glue-background-test: APP_CMD_INIT_WINDOW
+I/glue-background-test: APP_CMD_WINDOW_RESIZED
+I/glue-background-test: APP_CMD_WINDOW_REDRAW_NEEDED
+I/glue-background-test: APP_CMD_GAINED_FOCUS
+I/glue-background-test: drawing again
+I/glue-background-test: ANativeActivity_finish
+I/glue-background-test: android_main returns

@@ -461,6 +461,18 @@ target_include_directories(activity-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..
 target_compile_options(activity-test PRIVATE --target=aarch64-none-linux-android35)
 target_link_options(activity-test PRIVATE --target=aarch64-none-linux-android35 -u ANativeActivity_onCreate)
 target_link_libraries(activity-test PRIVATE native_app_glue)
+# func-name-test (ADR-0069 step 4a): a NativeActivity whose manifest names its entry (android.app.func_name), with
+# Android's default entry beside it, which NativeActivity must not call.
+add_library(func-name-test SHARED apps/func-name-test/main.c)
+target_compile_options(func-name-test PRIVATE --target=aarch64-none-linux-android35)
+target_link_options(func-name-test PRIVATE --target=aarch64-none-linux-android35)
+target_link_libraries(func-name-test PRIVATE android log)
+# glue-background-test (ADR-0069 step 4a): an AChoreographer render loop on native_app_glue across HOME and the
+# return, which draws by the CPU only while it holds a window.
+add_library(glue-background-test SHARED apps/glue-background-test/main.c)
+target_compile_options(glue-background-test PRIVATE --target=aarch64-none-linux-android35)
+target_link_options(glue-background-test PRIVATE --target=aarch64-none-linux-android35 -u ANativeActivity_onCreate)
+target_link_libraries(glue-background-test PRIVATE native_app_glue nativewindow)
 # choreographer-test (ADR-0036, step a): AChoreographer with every way to post, the timelines (API 33) and
 # the refresh-rate callback; the 32-bit posts are deprecated since API 29 and still in use.
 add_library(choreographer-test SHARED apps/choreographer-test/main.c)
