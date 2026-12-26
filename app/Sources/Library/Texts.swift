@@ -148,6 +148,12 @@ enum Texts {
         case .secondProcess:
             "It tried to start a second process, which iOS doesn’t allow. "
                 + "If this happens every time, it can’t run in Minato."
+        case .addressSpace:
+            "It probably needed more memory space than this copy of Minato gets."
+                + (SigningDiagnostics.hasIncreasedMemoryLimit == false
+                    ? " With a free Apple account, SideStore leaves out the Increased Memory Limit permission. "
+                        + "AltStore includes it."
+                    : "")
         }
     }
 
@@ -156,6 +162,8 @@ enum Texts {
         switch reason {
         case .secondProcess:
             "Last time, “\(name)” quit after it tried to start a second process, which iOS doesn’t allow."
+        case .addressSpace:
+            "Last time, “\(name)” probably quit because it needed more memory space than this copy of Minato gets."
         }
     }
 

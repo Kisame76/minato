@@ -192,6 +192,8 @@ struct LastSessionTests {
         let kill = try #require(try notice("137\nkilled itself with signal 9 (Killed)\nreason: second-process\n",
                                            endedItself: true))
         #expect(kill.cause == .signal(9) && kill.reason == .secondProcess)
+        let space = try #require(try notice("139\nsignal: 11 (SIGSEGV)\nreason: address-space\n"))
+        #expect(space.cause == .signal(11) && space.reason == .addressSpace)
         let unknown = try #require(try notice("134\nsignal: 6 (SIGABRT)\nreason: other-kind\n"))
         #expect(unknown.cause == .signal(6) && unknown.reason == nil && unknown.record == ["signal: 6 (SIGABRT)"])
     }

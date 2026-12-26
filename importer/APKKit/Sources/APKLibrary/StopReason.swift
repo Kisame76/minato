@@ -7,4 +7,8 @@ public enum StopReason: String, Codable, Sendable {
     /// The app asked for a second process of its own (a fork), which iOS does not allow, and ended by a signal soon
     /// after the runtime refused it.
     case secondProcess = "second-process"
+    /// The app asked for a large piece of address space with nothing behind it yet (1 GiB or more, as the engines of
+    /// Flutter and React Native do at start), iOS had no free piece that big, and the app ended by a signal soon
+    /// after. An install without the increased memory limit has less address space in all.
+    case addressSpace = "address-space"
 }

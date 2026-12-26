@@ -261,6 +261,24 @@ struct AppReportTests {
         #expect(report(nil).summary.hasSuffix("\n\(line)\n") && report(nil).what == .crashes)
     }
 
+    /// The address-space reason names whether the install has the increased memory limit: without it (A) and with
+    /// it (B), and without either where no profile says it.
+    @Test func theAddressSpaceReasonNamesTheMemoryLimit() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let entry = try await entry(sandbox)
+        func line(_ limit: Bool?) -> String {
+            var install = device
+            install.increasedMemoryLimit = limit
+            return AppReport(entry: entry, device: install, status: "Ready", issues: [],
+                             ending: .signal(11, name: "SIGSEGV"), log: nil, stopReason: .addressSpace).summary
+        }
+        let reason = "Stop reason: it probably needed more address space than iOS gives this install"
+        #expect(line(false).contains("\n\(reason) (no increased memory limit)\n"))
+        #expect(line(true).contains("\n\(reason) (with increased memory limit)\n"))
+        #expect(line(nil).contains("\n\(reason)\n"))
+    }
+
     /// The runtime's record of the end (LastSessionNotice.record) follows the end's line, indented, in the text the
     /// user reads and trims; the form's URL leaves it out, as it does the log.
     @Test func theEndsRecordFollowsItsLineInTheTextOnly() async throws {

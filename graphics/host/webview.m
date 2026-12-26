@@ -387,7 +387,6 @@ static NSMutableDictionary<NSNumber *, MinatoWebView *> *views(void) {
     return all;
 }
 
-/// One guest WebView.
 /// The app's cleartext policy (ADR-0079) as the guest sent it at "make", for webview_cleartext.c. A policy that is
 /// missing or not of the guest's shape refuses all cleartext.
 @interface MinatoCleartext : NSObject
@@ -507,6 +506,7 @@ static void compiled_rule_list(NSString *json, void (^done)(WKContentRuleList *)
                                                             completionHandler:compiled];
 }
 
+/// One guest WebView.
 @interface MinatoWebView : NSObject <WKNavigationDelegate, WKUIDelegate, WKURLSchemeHandler, WKScriptMessageHandler,
                                      WKHTTPCookieStoreObserver>
 @property(nonatomic, strong) WKHTTPCookieStore *cookieStore;      // the package's store's, once made

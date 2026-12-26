@@ -45,11 +45,15 @@ public struct AppReport: Sendable, Equatable, Identifiable {
         /// The model identifier, hw.machine: "iPhone16,2".
         public var model: String
         public var ios: String
+        /// Whether this install's signature carries the increased memory limit; nil where no profile says it (the
+        /// Simulator).
+        public var increasedMemoryLimit: Bool?
 
-        public init(minato: String, model: String, ios: String) {
+        public init(minato: String, model: String, ios: String, increasedMemoryLimit: Bool? = nil) {
             self.minato = minato
             self.model = model
             self.ios = ios
+            self.increasedMemoryLimit = increasedMemoryLimit
         }
     }
 
@@ -200,6 +204,9 @@ public struct AppReport: Sendable, Equatable, Identifiable {
     private var stopReasonLine: String? {
         switch stopReason {
         case .secondProcess: "it tried to start a second process, which iOS does not allow"
+        case .addressSpace:
+            "it probably needed more address space than iOS gives this install"
+                + (device.increasedMemoryLimit.map { " (\($0 ? "with" : "no") increased memory limit)" } ?? "")
         case nil: nil
         }
     }

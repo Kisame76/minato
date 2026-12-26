@@ -341,6 +341,8 @@ signatures. A crash names its cause when the app returns to the library.
   networking entitlement for them that a free account does not have, so they are not expected to work.
 - A WebView page under `http://` on a public host is refused by iOS, also for an app that allows cleartext traffic on
   Android.
+- An `https://` page's scripts, stylesheets, fetches and frames from `http://` do not load in any mixed content mode,
+  those from 127.0.0.1 included.
 - Memory: an app gets a limited share of the phone's memory; Minato asks for the `increased-memory-limit` entitlement,
   which a free account through SideStore does not receive (Settings > Signing > Diagnostics shows whether it is
   there). Flutter apps need it: they reserve 8 GiB of address space at their start, more than an iPhone gives an app

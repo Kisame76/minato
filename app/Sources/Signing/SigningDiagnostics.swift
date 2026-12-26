@@ -95,6 +95,16 @@ struct SigningDiagnostics {
         return available == 0 ? "not reported" : ByteCountFormatter.string(fromByteCount: Int64(available), countStyle: .memory)
     }
 
+    /// Whether the install's profile grants `increased-memory-limit`; nil without a readable profile (the
+    /// Simulator). The address-space stop reason's texts and report line follow it.
+    static var hasIncreasedMemoryLimit: Bool? {
+        switch increasedMemoryLimit() {
+        case "yes": true
+        case "no": false
+        default: nil
+        }
+    }
+
     /// Whether the provisioning profile the app was installed with grants
     /// `increased-memory-limit` (ADR-0012): SideStore asks for it only for paid teams.
     private static func increasedMemoryLimit() -> String {
