@@ -1,0 +1,30 @@
+Minato's patch to frameworks/base's media/java/android/media/MediaActionSound.java at android-15.0.0_r1 (Apache-2.0),
+for the SDK's media classes: mustPlayShutterSound answers false.
+
+Why: it asks AudioService (isCameraSoundForced, the region's config_camera_sound_forced) through the binder of
+Context.AUDIO_SERVICE, which Minato has no local service for, and IAudioService is only a compile-only stub here.
+false is Android 15's answer with its default configuration [verified: media-sdk-test on apk-runner-35]; a region
+whose law forces the shutter sound is not known to Minato. The method's body goes whole, so that no reference to the
+stub stays in framework.jar.
+
+--- a/media/java/android/media/MediaActionSound.java
++++ b/media/java/android/media/MediaActionSound.java
+@@ -117,15 +117,9 @@
+      * images or video to storage or sends them over the network.</p>
+      */
+     public static boolean mustPlayShutterSound() {
+-        boolean result = false;
+-        IBinder b = ServiceManager.getService(Context.AUDIO_SERVICE);
+-        IAudioService audioService = IAudioService.Stub.asInterface(b);
+-        try {
+-            result = audioService.isCameraSoundForced();
+-        } catch (RemoteException e) {
+-            Log.e(TAG, "audio service is unavailable for queries, defaulting to false");
+-        }
+-        return result;
++        // Minato: no audio service answers isCameraSoundForced; false is Android's answer where no region's law forces
++        // the shutter sound.
++        return false;
+     }
+ 
+     private class SoundState {

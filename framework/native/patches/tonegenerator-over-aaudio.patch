@@ -1,0 +1,401 @@
+Minato's patch to ToneGenerator at android-15.0.0_r1 (Apache-2.0): frameworks/av's
+media/libaudioclient/ToneGenerator.cpp and include/media/ToneGenerator.h (fetched as frameworks_av_tonegenerator) and
+frameworks/base's core/jni/android_media_ToneGenerator.cpp, the natives of android.media.ToneGenerator.
+
+Why: ToneGenerator plays on libaudioclient's AudioTrack, which needs AudioFlinger's binder and is not built for
+Minato. The tone table, the region mapping, the wave generator and the callback's sequencing stay AOSP's.
+
+- The audio track becomes one libaaudio stream (mono, PCM 16 bit, 48 kHz, low latency, a session allocated for it)
+  in callback mode; its data callback runs onMoreData and applies the volume, as AudioTrack::setVolume does (a gain
+  outside 0 to 1 leaves unity). The stream type's attributes and the attribution source go: Minato has no audio
+  policy.
+- Where the callback stopped the track, the stream stops when the callback returns (AAudio's STOP result); a start
+  after such a stop waits for it first, so that it does not undo the start.
+- The JNI file computes AudioSystem::linearToLog itself (0.5 dB a step), as libaudioclient's AudioSystem.cpp does.
+
+Test: tools/media-sdk-check.sh (fixture media-sdk-test, the AVD's tone lines).
+
+--- a/core/jni/android_media_ToneGenerator.cpp
++++ b/core/jni/android_media_ToneGenerator.cpp
+@@ -25,14 +25,20 @@
+ #include <nativehelper/ScopedUtfChars.h>
+ #include "core_jni_helpers.h"
+ 
++#include <math.h>
+ #include <utils/Log.h>
+-#include <media/AudioSystem.h>
+ #include <media/ToneGenerator.h>
+ 
+ // ----------------------------------------------------------------------------
+ 
+ using namespace android;
+ 
++// Minato: AudioSystem::linearToLog of libaudioclient's AudioSystem.cpp (0.5 dB a step of 100), which is not built.
++static float linearToLog(int volume) {
++    constexpr float kdBConvert = -0.5f * 2.302585093f / 20.0f;
++    return volume ? exp(float(100 - volume) * kdBConvert) : 0;
++}
++
+ struct fields_t {
+     jfieldID context;
+ };
+@@ -95,7 +101,7 @@
+     ALOGV("%s jobject: %p", __func__, thiz);
+     ScopedUtfChars opPackageNameStr{env, opPackageName};
+     sp<ToneGenerator> lpToneGen = sp<ToneGenerator>::make((audio_stream_type_t)streamType,
+-                                    AudioSystem::linearToLog(volume),
++                                    linearToLog(volume),
+                                     true /*threadCanCallJava*/,
+                                     opPackageNameStr.c_str());
+     if (!lpToneGen->isInited()) {
+--- a/media/libaudioclient/include/media/ToneGenerator.h
++++ b/media/libaudioclient/include/media/ToneGenerator.h
+@@ -19,16 +19,18 @@
+ 
+ #include <string>
+ 
+-#include <media/AudioSystem.h>
+-#include <media/AudioTrack.h>
++#include <aaudio/AAudio.h>
+ #include <utils/Compat.h>
+ #include <utils/KeyedVector.h>
+ #include <utils/RefBase.h>
+ #include <utils/threads.h>
+ 
++// Minato: the stream type is only passed through (system/audio.h is not built).
++typedef int audio_stream_type_t;
++
+ namespace android {
+ 
+-class ToneGenerator : public AudioTrack::IAudioTrackCallback {
++class ToneGenerator : public RefBase {
+ public:
+ 
+     // List of all available tones
+@@ -167,7 +169,10 @@
+     bool isInited() { return (mState == TONE_IDLE)?false:true;}
+ 
+     // returns the audio session this ToneGenerator belongs to or 0 if an error occured.
+-    int getSessionId() { return (mpAudioTrack == 0) ? 0 : mpAudioTrack->getSessionId(); }
++    int getSessionId() {
++        const int session = mStream == nullptr ? 0 : AAudioStream_getSessionId(mStream);
++        return session > 0 ? session : 0;
++    }
+ 
+ private:
+ 
+@@ -313,7 +318,9 @@
+     uint16_t mLoopCounter; // Current tone loopback count
+ 
+     uint32_t mSamplingRate;  // AudioFlinger Sampling rate
+-    sp<AudioTrack> mpAudioTrack;  // Pointer to audio track used for playback
++    // Minato: a libaaudio stream in the audio track's place.
++    AAudioStream *mStream = nullptr;  // Stream used for playback
++    bool mStopRequested = false;  // The callback stopped the stream: it stops once the callback returns
+     Mutex mLock;  // Mutex to control concurent access to ToneGenerator object from audio callback and application API
+     Mutex mCbkCondLock; // Mutex associated to mWaitCbkCond
+     Condition mWaitCbkCond; // condition enabling interface to wait for audio callback completion after a change is requested
+@@ -322,7 +329,10 @@
+     unsigned int mProcessSize;  // Size of audio blocks generated at a time by audioCallback() (in PCM frames).
+     struct timespec mStartTime; // tone start time: needed to guaranty actual tone duration
+ 
+-    size_t onMoreData(const AudioTrack::Buffer& buffer) override;
++    size_t onMoreData(void *data, size_t size, bool *stop);
++    static aaudio_data_callback_result_t dataCallback(AAudioStream *stream, void *user, void *audio,
++            int32_t frames);
++    void waitForStop();
+     bool initAudioTrack();
+     static void audioCallback(int event, void* user, void *info);
+     bool prepareWave();
+--- a/media/libaudioclient/ToneGenerator.cpp
++++ b/media/libaudioclient/ToneGenerator.cpp
+@@ -28,8 +28,6 @@
+ 
+ namespace android {
+ 
+-using android::content::AttributionSourceState;
+-
+ // Descriptors for all available tones (See ToneGenerator::ToneDescriptor class declaration for details)
+ const ToneGenerator::ToneDescriptor ToneGenerator::sToneDescriptors[] = {
+         { .segments = { { .duration = ToneGenerator::TONEGEN_INF, .waveFreq = { 1336, 941, 0 }, 0, 0},
+@@ -1033,10 +1031,8 @@
+ 
+     mState = TONE_IDLE;
+ 
+-    if (AudioSystem::getOutputSamplingRate(&mSamplingRate, streamType) != NO_ERROR) {
+-        ALOGE("Unable to marshal AudioFlinger");
+-        return;
+-    }
++    // Minato: the rate of the runtime's output, which the stream asks for.
++    mSamplingRate = 48000;
+     mThreadCanCallJava = threadCanCallJava;
+     mStreamType = streamType;
+     mVolume = volume;
+@@ -1124,10 +1120,12 @@
+ ToneGenerator::~ToneGenerator() {
+     ALOGV("ToneGenerator destructor");
+ 
+-    if (mpAudioTrack != 0) {
++    if (mStream != nullptr) {
+         stopTone();
+-        ALOGV("Delete Track: %p", mpAudioTrack.get());
+-        mpAudioTrack.clear();
++        ALOGV("Delete Track: %p", mStream);
++        // Minato: closing waits for the stream's callback thread, so no callback runs on this object after it.
++        AAudioStream_close(mStream);
++        mStream = nullptr;
+     }
+     clearWaveGens();
+ }
+@@ -1160,16 +1158,30 @@
+         return true;
+     }
+ 
+-    if (mState == TONE_IDLE) {
+-        ALOGV("startTone: try to re-init AudioTrack");
+-        if (!initAudioTrack()) {
+-            return lResult;
+-        }
+-    }
+-
+     ALOGV("startTone toneType %d", toneType);
+ 
+     mLock.lock();
++
++    if (mState == TONE_IDLE) {
++        if (mStream == nullptr) {
++            ALOGV("startTone: try to re-init AudioTrack");
++            if (!initAudioTrack()) {
++                mLock.unlock();
++                return lResult;
++            }
++        } else {
++            // Minato: a stream that is there stays, as other threads may still use it (getAudioSessionId, a stopTone
++            // after its timeout): the idle tone starts over on it, stopped first; after the stop of a callback that
++            // ended a tone, that callback's thread is left to stop the stream (it takes no mLock for it), so that its
++            // stop cannot come after the start below.
++            if (mStopRequested) {
++                waitForStop();
++            }
++            AAudioStream_requestStop(mStream);
++            mStopRequested = true;
++            mState = TONE_INIT;
++        }
++    }
+ 
+     // Get descriptor for requested tone
+     mpNewToneDesc = &sToneDescriptors[toneType];
+@@ -1195,10 +1207,20 @@
+             if (clock_gettime(CLOCK_MONOTONIC, &mStartTime) != 0) {
+                 mStartTime.tv_sec = 0;
+             }
++            const bool stopping = mStopRequested;
++            mStopRequested = false;
+             mLock.unlock();
+-            mpAudioTrack->start();
++            if (stopping) {
++                waitForStop();
++            }
++            const aaudio_result_t started = AAudioStream_requestStart(mStream);
+             mLock.lock();
+-            if (mState == TONE_STARTING) {
++            if (started != AAUDIO_OK) {
++                // Minato: a stream that cannot start (disconnected) answers at once, not after the 3 s wait.
++                ALOGE("--- Immediate start failed, result %d", started);
++                mState = TONE_IDLE;
++                lResult = false;
++            } else if (mState == TONE_STARTING) {
+                 ALOGV("Wait for start callback");
+                 lStatus = mWaitCbkCond.waitRelative(mLock, seconds(3));
+                 if (lStatus != NO_ERROR) {
+@@ -1286,7 +1308,7 @@
+         } else {
+             ALOGE("--- Stop timed out");
+             mState = TONE_IDLE;
+-            mpAudioTrack->stop();
++            AAudioStream_requestStop(mStream);
+         }
+         clearWaveGens();
+     }
+@@ -1313,51 +1335,69 @@
+ //
+ ////////////////////////////////////////////////////////////////////////////////
+ bool ToneGenerator::initAudioTrack() {
+-    // Open audio track in mono, PCM 16bit, default sampling rate.
+-    // TODO b/182392769: use attribution source util
+-    AttributionSourceState attributionSource = AttributionSourceState();
+-    attributionSource.packageName = mOpPackageName;
+-    attributionSource.token = sp<BBinder>::make();
+-    mpAudioTrack = new AudioTrack(attributionSource);
+-    ALOGV("AudioTrack(%p) created", mpAudioTrack.get());
+-
+-    audio_attributes_t attr;
+-    audio_stream_type_t streamType = mStreamType;
+-    if (mStreamType == AUDIO_STREAM_VOICE_CALL) {
+-        streamType = AUDIO_STREAM_DTMF;
++    // Minato: one libaaudio stream in the audio track's place, mono, PCM 16 bit, at the rate above, low latency, in a
++    // session of its own, its samples from onMoreData through dataCallback. The stream type's attributes and the
++    // attribution source go: Minato has no audio policy. Only a generator without a stream opens one: the
++    // constructor, and startTone under mLock after a failed open.
++    AAudioStreamBuilder *builder = nullptr;
++    aaudio_result_t status = AAudio_createStreamBuilder(&builder);
++    if (status == AAUDIO_OK) {
++        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
++        AAudioStreamBuilder_setChannelCount(builder, 1);
++        AAudioStreamBuilder_setSampleRate(builder, static_cast<int32_t>(mSamplingRate));
++        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
++        AAudioStreamBuilder_setSessionId(builder, AAUDIO_SESSION_ID_ALLOCATE);
++        AAudioStreamBuilder_setDataCallback(builder, dataCallback, this);
++        status = AAudioStreamBuilder_openStream(builder, &mStream);
++        AAudioStreamBuilder_delete(builder);
+     }
+-    attr = AudioSystem::streamTypeToAttributes(streamType);
+-    attr.flags = static_cast<audio_flags_mask_t>(attr.flags | AUDIO_FLAG_LOW_LATENCY);
+-
+-    const size_t frameCount = mProcessSize;
+-    status_t status = mpAudioTrack->set(
+-            AUDIO_STREAM_DEFAULT,
+-            0,    // sampleRate
+-            AUDIO_FORMAT_PCM_16_BIT,
+-            AUDIO_CHANNEL_OUT_MONO,
+-            frameCount,
+-            AUDIO_OUTPUT_FLAG_NONE,
+-            wp<AudioTrack::IAudioTrackCallback>::fromExisting(this),
+-            0,    // notificationFrames
+-            0,    // sharedBuffer
+-            mThreadCanCallJava,
+-            AUDIO_SESSION_ALLOCATE,
+-            AudioTrack::TRANSFER_CALLBACK,
+-            nullptr,
+-            attributionSource,
+-            &attr);
+-    // Set caller name so it can be logged in destructor.
+-    // MediaMetricsConstants.h: AMEDIAMETRICS_PROP_CALLERNAME_VALUE_TONEGENERATOR
+-    mpAudioTrack->setCallerName("tonegenerator");
+-    if (status != NO_ERROR) {
+-        ALOGE("AudioTrack(%p) set failed with error %d", mpAudioTrack.get(), status);
+-        mpAudioTrack.clear();
++    if (status != AAUDIO_OK) {
++        ALOGE("AudioTrack(%p) set failed with error %d", mStream, status);
++        mStream = nullptr;
+         return false;
+     }
+-
+-    mpAudioTrack->setVolume(mVolume);
++    mStopRequested = false;
+     mState = TONE_INIT;
+     return true;
++}
++
++////////////////////////////////////////////////////////////////////////////////
++//
++//    Minato: the stream's data callback. onMoreData fills the frames, the volume (AudioTrack::setVolume's, which
++//    keeps unity for a gain outside 0 to 1) scales them, and where onMoreData stopped the track the stream stops.
++//
++////////////////////////////////////////////////////////////////////////////////
++aaudio_data_callback_result_t ToneGenerator::dataCallback(AAudioStream * /*stream*/, void *user, void *audio,
++        int32_t frames) {
++    ToneGenerator *self = static_cast<ToneGenerator *>(user);
++    const size_t size = frames > 0 ? static_cast<size_t>(frames) * sizeof(int16_t) : 0;
++    bool stop = false;
++    self->onMoreData(audio, size, &stop);
++    const float gain = (self->mVolume >= 0.0f && self->mVolume <= 1.0f) ? self->mVolume : 1.0f;
++    if (gain != 1.0f) {
++        int16_t *samples = static_cast<int16_t *>(audio);
++        for (int32_t i = 0; i < frames; i++) {
++            samples[i] = static_cast<int16_t>(samples[i] * gain);
++        }
++    }
++    return stop ? AAUDIO_CALLBACK_RESULT_STOP : AAUDIO_CALLBACK_RESULT_CONTINUE;
++}
++
++////////////////////////////////////////////////////////////////////////////////
++//
++//    Minato: AudioTrack::stop, called from the callback, stops the track before the callback signals; a stream the
++//    callback stops stops only once the callback returns. A start after that stop waits for it (at most 3 seconds,
++//    the waits' limit here), so that the stop does not undo the start.
++//
++////////////////////////////////////////////////////////////////////////////////
++void ToneGenerator::waitForStop() {
++    aaudio_stream_state_t state = AAudioStream_getState(mStream);
++    for (int i = 0; i < 30 && (state == AAUDIO_STREAM_STATE_STARTING || state == AAUDIO_STREAM_STATE_STARTED ||
++                               state == AAUDIO_STREAM_STATE_STOPPING); i++) {
++        if (AAudioStream_waitForStateChange(mStream, state, &state, 100 * 1000 * 1000) != AAUDIO_OK) {
++            state = AAudioStream_getState(mStream);
++        }
++    }
+ }
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+@@ -1369,25 +1409,26 @@
+ //        and manages tone generator sequencer: tones pulses, tone duration...
+ //
+ //    Input:
+-//        buffer  An buffer object containing a pointer which we will fill with
+-//                buffer.size() bytes.
++//        data, size  The buffer (Minato: the stream's frames), which we will fill with
++//                size bytes.
++//        stop  Set where the track stops (Minato: the stream stops when the callback returns).
+ //
+ //    Output:
+ //        The number of bytes we successfully wrote.
+ //
+ ////////////////////////////////////////////////////////////////////////////////
+-size_t ToneGenerator::onMoreData(const AudioTrack::Buffer& buffer) {
++size_t ToneGenerator::onMoreData(void *data, size_t size, bool *stop) {
+ 
+-    int16_t *lpOut = reinterpret_cast<int16_t*>(buffer.data());
+-    uint32_t lNumSmp = (buffer.size() / sizeof(int16_t) < UINT32_MAX) ?
+-            buffer.size() / sizeof(int16_t) : UINT32_MAX;
+-    if (buffer.size() == 0) return 0;
++    int16_t *lpOut = reinterpret_cast<int16_t*>(data);
++    uint32_t lNumSmp = (size / sizeof(int16_t) < UINT32_MAX) ?
++            size / sizeof(int16_t) : UINT32_MAX;
++    if (size == 0) return 0;
+     // We will write to the entire buffer unless we are stopped, then we return
+     // 0 at loop end
+     size_t bytesWritten = lNumSmp * sizeof(int16_t);
+ 
+     // Clear output buffer: WaveGenerator accumulates into lpOut buffer
+-    memset(lpOut, 0, buffer.size());
++    memset(lpOut, 0, size);
+ 
+     while (lNumSmp) {
+         unsigned int lReqSmp = lNumSmp < mProcessSize*2 ? lNumSmp : mProcessSize;
+@@ -1397,6 +1438,16 @@
+ 
+         mLock.lock();
+ 
++        // Minato: a callback that waited for mLock while startTone stopped the stream to start an idle tone over
++        // gives silence and leaves the state as it is: its frames go with the stop, and the start's first callback
++        // plays the tone's beginning.
++        if (mState == TONE_STARTING) {
++            const aaudio_stream_state_t streamState = AAudioStream_getState(mStream);
++            if (streamState == AAUDIO_STREAM_STATE_STOPPING || streamState == AAUDIO_STREAM_STATE_STOPPED) {
++                mLock.unlock();
++                break;
++            }
++        }
+ 
+         // Update pcm frame count and end time (current time at the end of this process)
+         mTotalSmp += lReqSmp;
+@@ -1567,7 +1618,8 @@
+             } else {
+                 ALOGW("Cbk restarting prepareWave() failed");
+                 mState = TONE_IDLE;
+-                mpAudioTrack->stop();
++                *stop = true;
++                mStopRequested = true;
+                 // Force loop exit
+                 lNumSmp = 0;
+             }
+@@ -1582,7 +1634,8 @@
+         case TONE_STOPPED:
+             mState = TONE_INIT;
+             ALOGV("Cbk Stopped track");
+-            mpAudioTrack->stop();
++            *stop = true;
++            mStopRequested = true;
+             // Force loop exit
+             lNumSmp = 0;
+             bytesWritten = 0;

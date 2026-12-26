@@ -2697,7 +2697,7 @@ frameworks_base/core/java/com/android/internal/app/IBatteryStats.aidl
 # android_media_SoundPool.cpp), tested by soundpool-test against Android 15.
 frameworks_base_types/media/java/android/media/SoundPool.java
 
-# The SDK gap row A1's first step, tested by media-sdk-test against Android 15: MediaScannerConnection over the provider
+# The SDK's media classes, tested by media-sdk-test against Android 15: MediaScannerConnection over the provider
 # "media" (MediaProvider's scan_file call), ThumbnailUtils' bitmaps and images, and its videos and audio files over
 # MediaMetadataRetriever (an audio file's own picture, a video's cover; the retriever decodes no frames yet, so a
 # video without a cover gives no thumbnail and a HEIF image goes on to its Exif thumbnail and ImageDecoder),
@@ -2710,6 +2710,13 @@ frameworks_base_types/media/java/android/media/MediaFile.java
 frameworks_base_types/media/java/android/media/MediaScannerConnection.java
 frameworks_base_types/media/java/android/media/ThumbnailUtils.java
 frameworks_base_types/media/java/android/media/FaceDetector.java
+
+# The SDK's media sounds, tested by media-sdk-test against Android 15: MediaActionSound on SoundPool, which plays the
+# guest's /system/media/audio/ui files (framework/sounds/sounds.cmake); its mustPlayShutterSound answers false
+# (framework/patches/mediaactionsound-without-the-audio-service.patch). ToneGenerator over its AOSP natives and
+# frameworks/av's engine on a libaaudio stream (framework/native/patches/tonegenerator-over-aaudio.patch).
+frameworks_base_types/media/java/android/media/MediaActionSound.java
+frameworks_base_types/media/java/android/media/ToneGenerator.java
 
 # The text selection's floating action mode (the platform action bar): Editor starts it for a
 # selection or a long press, with the floating toolbar as a popup window of its own (FloatingToolbar over

@@ -266,6 +266,13 @@ In plain terms, as a user meets it:
 - Camera2's deferred and shared surfaces, which are refused. Camera extensions, high speed video, HDR and RAW are
   reported as not supported.
 - Recording a format other than H.264 and AAC in MPEG-4 or 3GPP with `MediaRecorder`.
+- `FaceDetector` finds no face, as on a phone without its face library, which Minato does not have. `ThumbnailUtils`
+  makes thumbnails of pictures other than HEIF and AVIF images, and of the cover in an audio or video file that
+  `MediaMetadataRetriever` reads; the retriever decodes no frames, so a video without a cover gives none.
+- `MediaMetadataRetriever` gives the keys, tags and embedded picture of MP4, 3GP and Ogg files. `getFrameAtTime`
+  gives null and `getFrameAtIndex` refuses; of a HEIF or AVIF image, `getThumbnailImageAtIndex` gives null and
+  `getImageAtIndex` and `getPrimaryImage` refuse. MP3, FLAC, WAV, AAC (ADTS) and WebM files and http sources are
+  refused.
 - PDFs: `PdfRenderer` opens, measures and draws pages, but text search, selection, links and form fields in a PDF
   are not there yet; an app gets the answers of a page without text, links or a form.
 - The microphone, the camera and location are new and not yet checked on the iPhone.

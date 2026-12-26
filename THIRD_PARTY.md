@@ -371,6 +371,37 @@ nothing else of frameworks/av ships.
 | `platform/frameworks/av` | `1863cb0ea5a9` | Apache-2.0 (`NOTICE`) | `camera/aidl` (`build/sources/frameworks_av_camera_aidl`): `ICameraService`, `ICameraServiceListener`, `ICameraDeviceUser`, `ICameraDeviceCallbacks`, the offline, injection and legacy client interfaces and their parcelables | camera2's service interfaces for framework.jar's local camera service (ADR-0073 step c), generated from the AIDL |
 | `platform/frameworks/av` | `android-15.0.0_r1` | Apache-2.0 | `media/libeffects/lvm/wrapper/Bundle/EffectBundle.cpp` and `EffectBundle.h` (also named `AndroidEffectBundle.h`), `media/libeffects/lvm/lib/Bass` (`LVDBE_Coeffs.h`, `LVDBE_Control.cpp`, `LVDBE_Process.cpp`, the AGC gain table), `media/libeffects/lvm/lib/StereoWidening` (`LVCS_Headphone_Coeffs.h`, `LVCS_Process.cpp`, `LVCS_BypassMix.cpp`, `LVCS_Control.cpp`, `LVCS_Tables.cpp`) and `media/libeffects/lvm/wrapper/Reverb/EffectReverb.cpp` (the preset reverb's table of seven presets, the level conversion and the send level) | numeric tables in runtime/src/audio_effects.cpp and framework/native/android_runtime/audio_effect_service.h, no code compiled in |
 
+ToneGenerator's engine (the SDK's media classes), fetched by `tools/fetch-sources.py --set framework`
+(`build/sources/frameworks_av_tonegenerator`, the entry `frameworks_av_tonegenerator`, digest `d09b43eb…eb0a`; 2 files,
+116,038 bytes). tools/build-framework-native.sh builds a copy with Minato's patch
+(`framework/native/patches/tonegenerator-over-aaudio.patch`) into libandroid_runtime: AOSP's tone table, region
+mapping, wave generator and sequencing over a libaaudio stream.
+
+| Project | Commit | License | File | Size | SHA-256 |
+|---|---|---|---|---|---|
+| `platform/frameworks/av` | `1863cb0ea5a9` | Apache-2.0 | `media/libaudioclient/ToneGenerator.cpp` | 97,346 | `48a645d26e9d0db4…` |
+| `platform/frameworks/av` | `1863cb0ea5a9` | Apache-2.0 | `media/libaudioclient/include/media/ToneGenerator.h` | 18,692 | `09a47d27dbc59389…` |
+
+The UI's sounds (the SDK's media classes), fetched by `tools/fetch-sources.py` with bionic's sources
+(`build/sources/frameworks_base_sounds`, the entry `frameworks_base_sounds`, digest `49076442…226f`; 10 files, 67,188
+bytes). `framework/sounds/sounds.cmake` copies them into the guest's `/system/media/audio/ui`, under the names
+AOSP's `data/sounds/AllAudio.mk` gives them; MediaActionSound and the sound effects of AudioManager play them. The
+files carry no license of their own: frameworks/base's (Apache-2.0, its `NOTICE`); their Vorbis comments name the
+Android Open Source Project.
+
+| Project | Commit | License | File | Size | SHA-256 |
+|---|---|---|---|---|---|
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/camera_click_48k.ogg` | 5,951 | `68f2f07f29dd7a72…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/camera_focus.ogg` | 9,376 | `79831d62299d9cac…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/VideoRecord_48k.ogg` | 6,483 | `c983e45185253f74…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/VideoStop_48k.ogg` | 6,528 | `44c3f88457ba3246…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/Effect_Tick_48k.ogg` | 5,136 | `337381e93a830b17…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/KeypressStandard_120_48k.ogg` | 5,837 | `ac33d67cbbc38aa6…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/KeypressSpacebar_120_48k.ogg` | 5,952 | `7f96bf882a9590f1…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/KeypressDelete_120_48k.ogg` | 5,832 | `c040826d3581507d…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/KeypressReturn_120_48k.ogg` | 6,246 | `5a2d1740fc398c58…` |
+| `platform/frameworks/base` | `4e43ad12e1b2` | Apache-2.0 | `data/sounds/effects/ogg/KeypressInvalid_120_48k.ogg` | 9,847 | `a657b81a604456dd…` |
+
 The audio effects of the runtime's mix (the Equalizer, Dynamic Bass Boost, Virtualizer and the reverbs;
 runtime/src/audio_effects.cpp) take numbers from Android's effect bundle, read from the public sources at
 android-15.0.0_r1: the equalizer's five band centres and its Q, the bass enhancement's 90 Hz centre, its two filters

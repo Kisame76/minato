@@ -77,6 +77,25 @@
         "stb_vorbis.c"
       ],
       "digest": "48b076edbcdfe7dd0448a9647001a8b0ca58f6e460bc8e899b0f5b58b3a26597"
+    },
+    {
+      "name": "frameworks_base_sounds",
+      "project": "platform/frameworks/base",
+      "commit": "4e43ad12e1b211f15152e9c5b16b0fe88e6b93f3",
+      "license": "Apache-2.0",
+      "files": [
+        "data/sounds/effects/ogg/camera_click_48k.ogg",
+        "data/sounds/effects/ogg/camera_focus.ogg",
+        "data/sounds/effects/ogg/VideoRecord_48k.ogg",
+        "data/sounds/effects/ogg/VideoStop_48k.ogg",
+        "data/sounds/effects/ogg/Effect_Tick_48k.ogg",
+        "data/sounds/effects/ogg/KeypressStandard_120_48k.ogg",
+        "data/sounds/effects/ogg/KeypressSpacebar_120_48k.ogg",
+        "data/sounds/effects/ogg/KeypressDelete_120_48k.ogg",
+        "data/sounds/effects/ogg/KeypressReturn_120_48k.ogg",
+        "data/sounds/effects/ogg/KeypressInvalid_120_48k.ogg"
+      ],
+      "digest": "4907644277d79239fb1a910875f57da988be5025d3fd4bce3498e565cb1e226f"
     }
   ],
   "art": [
@@ -824,6 +843,17 @@
         "media/jni/soundpool"
       ],
       "digest": "72431a8c23128a16ab087bad55f0f770f1088e2f94d1c164f88d4798446aa4d1"
+    },
+    {
+      "name": "frameworks_av_tonegenerator",
+      "project": "platform/frameworks/av",
+      "commit": "1863cb0ea5a9e1340f11a435618ff863e017da29",
+      "license": "Apache-2.0",
+      "files": [
+        "media/libaudioclient/ToneGenerator.cpp",
+        "media/libaudioclient/include/media/ToneGenerator.h"
+      ],
+      "digest": "d09b43eb2ecaae904d7caffcaa7883bf040cc8939f7748d296bf81051836eb0a"
     },
     {
       "name": "stb_vorbis",

@@ -1,5 +1,5 @@
 Minato's patch to frameworks/base's media/java/android/media/FaceDetector.java at android-15.0.0_r1 (Apache-2.0),
-the SDK gap row A1: findFaces checks its arguments before it finds no face.
+for the SDK's media classes: findFaces checks its arguments before it finds no face.
 
 Why: Minato has no libFFTEm (external/neven), so the class's loadLibrary fails, it logs "face detection library not
 found!" once, as Android does without it, and findFaces finds no face. AOSP then returns 0 before its checks, where

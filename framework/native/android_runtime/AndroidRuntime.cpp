@@ -36,6 +36,8 @@ extern int register_android_opengl_jni_GLES30(JNIEnv *env);
 extern int register_android_opengl_jni_GLES31(JNIEnv *env);
 extern int register_android_opengl_jni_GLES31Ext(JNIEnv *env);
 extern int register_android_opengl_jni_GLES32(JNIEnv *env);
+// ToneGenerator's natives: AOSP's core/jni file, which defines its register function outside namespace android too.
+extern int register_android_media_ToneGenerator(JNIEnv *env);
 
 namespace android {
 
@@ -204,7 +206,7 @@ int register_framework_natives(JNIEnv *env) {
           register_android_media_AudioTrack, register_android_media_AudioRecord, register_android_media_MediaRecorder,
           register_android_media_AudioEffect,
           register_android_media_Visualizer,
-          register_android_media_SoundPool,
+          register_android_media_SoundPool, register_android_media_ToneGenerator,
           register_android_graphics_HardwareRenderer, register_android_graphics_SurfaceTexture,
           register_android_view_TextureView, register_android_hardware_SyncFence,
           register_android_media_ImageReader, register_android_media_PublicFormatUtils,

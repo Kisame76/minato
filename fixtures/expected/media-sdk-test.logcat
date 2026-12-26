@@ -25,6 +25,30 @@ I/media-sdk-test: video of a missing file: java.io.IOException: Failed to create
 I/media-sdk-test: video of a missing path: null
 I/media-sdk-test: audio of a missing file: java.io.IOException: Failed to create thumbnail (java.lang.IllegalArgumentException: /data/user/0/io.github.kisame76.minato.test.mediasdk/files/missing.mp3 does not exist)
 I/media-sdk-test: audio of a missing path: null
+I/media-sdk-test: mustPlayShutterSound: false
+I/media-sdk-test: load SHUTTER_CLICK: loaded
+I/media-sdk-test: load 4: java.lang.RuntimeException: Unknown sound requested: 4
+I/media-sdk-test: play FOCUS_COMPLETE unloaded: played
+I/media-sdk-test: play SHUTTER_CLICK: played
+I/media-sdk-test: play -1: java.lang.RuntimeException: Unknown sound requested: -1
+I/media-sdk-test: play after release: java.lang.NullPointerException: Attempt to invoke virtual method 'int android.media.SoundPool.load(java.lang.String, int)' on a null object reference
+I/media-sdk-test: session id positive: true
+I/media-sdk-test: start TONE_PROP_BEEP 200 ms: true
+I/media-sdk-test: start TONE_DTMF_1: true
+I/media-sdk-test: start TONE_CDMA_PIP: true
+I/media-sdk-test: start 9999: false
+I/media-sdk-test: stop twice: stopped
+I/media-sdk-test: start after release: java.lang.RuntimeException: Method called after release()
+I/media-sdk-test: session after release: java.lang.RuntimeException: Method called after release()
+I/media-sdk-test: volume 150: true
+I/media-sdk-test: stream 99: true
+I/media-sdk-test: sound effects enabled: 1
+I/media-sdk-test: load: loaded
+I/media-sdk-test: play -1 to 16: -1 played, 0 played, 1 played, 2 played, 3 played, 4 played, 5 played, 6 played, 7 played, 8 played, 9 played, 10 played, 11 played, 12 played, 13 played, 14 played, 15 played, 16 played
+I/media-sdk-test: play FX_KEY_CLICK at 0.5, -1 and 2: played
+I/media-sdk-test: unload: unloaded
+I/media-sdk-test: 50 clicks on the main thread: each returned within 250 ms
+I/media-sdk-test: threads 4 s after the clicks: no more than before
 I/media-sdk-test: faces in a drawn square: 0
 I/media-sdk-test: faces in a bitmap of another size: java.lang.IllegalArgumentException: bitmap size doesn't match initialization
 I/media-sdk-test: faces with a short array: java.lang.IllegalArgumentException: faces[] smaller than maxFaces

@@ -190,11 +190,52 @@ class AudioManager {
         }
     }
 
-    /** Plays no sound: Minato has no sound effects of the UI (a named difference). */
+    /** @hide As AOSP's. */
+    public static final int FX_HOME = 11;
+
+    /** @hide As AOSP's: the number of sound effects. */
+    public static final int NUM_SOUND_EFFECTS = 16;
+
+    /**
+     * The UI's sound effect, played in this process (SoundEffects) where Android's audio
+     * service plays it: only while Settings.System sound_effects_enabled is on, at the default volume. An effect out
+     * of range is ignored, as AOSP's AudioManager ignores it.
+     */
     public void playSoundEffect(int effectType) {
+        if (effectType < 0 || effectType >= NUM_SOUND_EFFECTS) {
+            return;
+        }
+        if (android.provider.Settings.System.getInt(context.getContentResolver(),
+                android.provider.Settings.System.SOUND_EFFECTS_ENABLED, 0) == 0) {
+            return;
+        }
+        SoundEffects.get(context).play(effectType, -1.0f);
     }
 
+    /** As the one above, at `volume` (0 to 1, a negative one the default), whatever the setting. */
     public void playSoundEffect(int effectType, float volume) {
+        if (effectType < 0 || effectType >= NUM_SOUND_EFFECTS) {
+            return;
+        }
+        SoundEffects.get(context).play(effectType, volume);
+    }
+
+    /** Loads the sound effects ahead of their first play, as Android's audio service has them loaded. */
+    public void loadSoundEffects() {
+        SoundEffects.get(context).load();
+    }
+
+    /** Frees them: a later play loads them again. */
+    public void unloadSoundEffects() {
+        SoundEffects.get(context).unload();
+    }
+
+    /**
+     * @hide Ours: ViewRootImpl's at a touch's DOWN on a window with a clickable view, so that the UP's click finds
+     * the sound effects loaded; only while Settings.System sound_effects_enabled is on, read on their own thread.
+     */
+    public void preloadSoundEffects() {
+        SoundEffects.get(context).preload();
     }
 
     private static AudioDeviceInfo[] devices(int flags) {

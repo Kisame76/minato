@@ -1001,6 +1001,70 @@ if(APK_HOST_BUILD)
     add_test(NAME runtime.audio_matrix COMMAND audio_matrix_test)
     set_tests_properties(runtime.aaudio_library runtime.opensl_library PROPERTIES TIMEOUT 60)
     set_tests_properties(runtime.audio_matrix PROPERTIES TIMEOUT 300)
+
+    # ToneGenerator over libaaudio (framework/native/patches/tonegenerator-over-aaudio.patch):
+    # frameworks/av's ToneGenerator.cpp with the patch applied here, libutils' RefBase, vectors and clock, all AOSP's
+    # code (no warnings of ours, the sanitizers of the macos preset), with aaudio.cpp and the fake host. The fetched
+    # sources come from tools/fetch-sources.py's "framework" list; the test is named missing while they are.
+    set(tone_sources "${PROJECT_SOURCE_DIR}/build/sources")
+    set(tone_patch "${PROJECT_SOURCE_DIR}/framework/native/patches/tonegenerator-over-aaudio.patch")
+    set(tone_inputs "frameworks_av_tonegenerator/media/libaudioclient/ToneGenerator.cpp"
+      "frameworks_av_tonegenerator/media/libaudioclient/include/media/ToneGenerator.h"
+      "frameworks_base/core/jni/android_media_ToneGenerator.cpp"
+      "system_core_framework/libutils/binder/RefBase.cpp" "system_core_framework/libutils/binder/VectorImpl.cpp"
+      "system_core_framework/libutils/binder/SharedBuffer.cpp"
+      "system_core_framework/libutils/binder/StrongPointer.cpp" "system_core_framework/libutils/Timers.cpp"
+      "logging/liblog/include/log/log.h"
+      "libbase/include/android-base/macros.h"
+      "system_core_framework/libsystem/include/system/graphics.h")
+    set(tone_missing "")
+    foreach(input IN LISTS tone_inputs)
+      if(NOT EXISTS "${tone_sources}/${input}")
+        list(APPEND tone_missing "${input}")
+      endif()
+    endforeach()
+    if(tone_missing)
+      message(WARNING "runtime.tonegenerator is not built: ${tone_missing} missing; "
+        "run tools/fetch-sources.py --set framework")
+    else()
+      set(tone_dir "${CMAKE_CURRENT_BINARY_DIR}/tonegenerator")
+      file(REMOVE_RECURSE "${tone_dir}")
+      file(MAKE_DIRECTORY "${tone_dir}/core/jni" "${tone_dir}/media/libaudioclient/include/media")
+      file(COPY "${tone_sources}/frameworks_base/core/jni/android_media_ToneGenerator.cpp"
+        DESTINATION "${tone_dir}/core/jni")
+      file(COPY "${tone_sources}/frameworks_av_tonegenerator/media/libaudioclient/ToneGenerator.cpp"
+        DESTINATION "${tone_dir}/media/libaudioclient")
+      file(COPY "${tone_sources}/frameworks_av_tonegenerator/media/libaudioclient/include/media/ToneGenerator.h"
+        DESTINATION "${tone_dir}/media/libaudioclient/include/media")
+      execute_process(COMMAND patch -s -p1 -F0 -i "${tone_patch}" WORKING_DIRECTORY "${tone_dir}"
+        RESULT_VARIABLE tone_patched)
+      if(NOT tone_patched EQUAL 0)
+        message(FATAL_ERROR "${tone_patch} does not apply to the fetched ToneGenerator sources")
+      endif()
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tone_patch}")
+      set(libutils "${tone_sources}/system_core_framework/libutils")
+      add_library(tonegenerator_aosp STATIC "${tone_dir}/media/libaudioclient/ToneGenerator.cpp"
+        "${libutils}/binder/RefBase.cpp" "${libutils}/binder/VectorImpl.cpp" "${libutils}/binder/SharedBuffer.cpp"
+        "${libutils}/binder/StrongPointer.cpp" "${libutils}/Timers.cpp")
+      # SYSTEM for the test: AOSP's headers get none of our warnings there either.
+      target_include_directories(tonegenerator_aosp SYSTEM PUBLIC "${tone_dir}/media/libaudioclient/include"
+        "${libutils}/include" "${libutils}/binder/include" "${tone_sources}/system_core_framework/libcutils/include"
+        "${tone_sources}/system_core_framework/libsystem/include"
+        "${tone_sources}/logging/liblog/include" "${tone_sources}/libbase/include" "${host_include}")
+      set(tone_shim "${CMAKE_CURRENT_SOURCE_DIR}/tests/aaudio_host/shim.h")
+      target_compile_options(tonegenerator_aosp PRIVATE -w -include "${tone_shim}")
+      if(APK_SANITIZE)
+        target_compile_options(tonegenerator_aosp PRIVATE
+          -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+      endif()
+      add_executable(tonegenerator_test tests/tonegenerator_test.cpp tests/aaudio_host/host.cpp android/aaudio.cpp)
+      # Not tests/aaudio_host: liblog's <log/log.h> needs liblog's whole <android/log.h>, not the harness's part of it.
+      target_include_directories(tonegenerator_test PRIVATE src)
+      target_compile_options(tonegenerator_test PRIVATE -include "${tone_shim}")
+      target_link_libraries(tonegenerator_test PRIVATE tonegenerator_aosp apkrt apk_defaults apk_testing)
+      add_test(NAME runtime.tonegenerator COMMAND tonegenerator_test)
+      set_tests_properties(runtime.tonegenerator PROPERTIES TIMEOUT 60)
+    endif()
   endif()
 
   add_executable(window_test tests/window_test.cpp tests/window_probe.S tests/blocking_probe.S tests/threads_probe.S)

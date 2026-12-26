@@ -45,6 +45,7 @@ import android.graphics.Rect;
 import android.util.DisplayMetrics;
 import android.graphics.Region;
 import android.graphics.RenderNode;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -1855,10 +1856,62 @@ public final class ViewRootImpl implements ViewParent, View.AttachInfo.Callbacks
         return false;
     }
 
-    // View.AttachInfo.Callbacks: no sound effects or haptics yet.
+    // View.AttachInfo.Callbacks: the sound effects as AOSP's; no haptics yet.
 
+    /**
+     * Ours, against a late first click: whether a window has a visible clickable view with sound effects on that is
+     * no SurfaceView, so that a touch's DOWN loads the sound effects (on their own thread) before the UP's click. A
+     * NativeActivity's window gets its touches through its input queue and never comes here.
+     */
+    private static boolean makesClickSound(View view) {
+        if (view instanceof SurfaceView || view.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        if (view.isClickable() && view.isSoundEffectsEnabled()) {
+            return true;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (makesClickSound(group.getChildAt(i))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * AOSP's: a click or a focus move plays AudioManager's sound effect. The navigation repeat sounds stay off, as on
+     * Android, whose audio_assets.xml names none of them, and no display of Minato disables touch feedback.
+     */
     @Override
     public void playSoundEffect(int effectId) {
+        checkThread();
+        final AudioManager audioManager = mContext.getSystemService(AudioManager.class);
+        switch (effectId) {
+            case SoundEffectConstants.CLICK:
+                audioManager.playSoundEffect(AudioManager.FX_KEY_CLICK);
+                return;
+            case SoundEffectConstants.NAVIGATION_DOWN:
+            case SoundEffectConstants.NAVIGATION_REPEAT_DOWN:
+                audioManager.playSoundEffect(AudioManager.FX_FOCUS_NAVIGATION_DOWN);
+                return;
+            case SoundEffectConstants.NAVIGATION_LEFT:
+            case SoundEffectConstants.NAVIGATION_REPEAT_LEFT:
+                audioManager.playSoundEffect(AudioManager.FX_FOCUS_NAVIGATION_LEFT);
+                return;
+            case SoundEffectConstants.NAVIGATION_RIGHT:
+            case SoundEffectConstants.NAVIGATION_REPEAT_RIGHT:
+                audioManager.playSoundEffect(AudioManager.FX_FOCUS_NAVIGATION_RIGHT);
+                return;
+            case SoundEffectConstants.NAVIGATION_UP:
+            case SoundEffectConstants.NAVIGATION_REPEAT_UP:
+                audioManager.playSoundEffect(AudioManager.FX_FOCUS_NAVIGATION_UP);
+                return;
+            default:
+                throw new IllegalArgumentException("unknown effect id " + effectId
+                        + " not defined in " + SoundEffectConstants.class.getCanonicalName());
+        }
     }
 
     @Override
@@ -2917,6 +2970,9 @@ public final class ViewRootImpl implements ViewParent, View.AttachInfo.Callbacks
         }
         if (action == MotionEvent.ACTION_DOWN && mAttachInfo.mTooltipHost != null) {
             mAttachInfo.mTooltipHost.hideTooltip();
+        }
+        if (action == MotionEvent.ACTION_DOWN && mView != null && makesClickSound(mView)) {
+            mContext.getSystemService(AudioManager.class).preloadSoundEffects();
         }
         if (mCurScrollY != 0) {
             event.offsetLocation(0, mCurScrollY);

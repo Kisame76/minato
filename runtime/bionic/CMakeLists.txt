@@ -458,3 +458,4 @@ add_custom_command(OUTPUT "${guest_hosts}"
 add_custom_target(guest_hosts ALL DEPENDS "${guest_hosts}")
 
 include("${APK_ROOT}/graphics/fonts/fonts.cmake")
+include("${APK_ROOT}/framework/sounds/sounds.cmake")

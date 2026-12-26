@@ -347,8 +347,22 @@ foreach(file android_opengl_EGL14.cpp android_opengl_EGL15.cpp android_opengl_EG
   endif()
   list(APPEND gles_sources "${gles_patched}/${file}")
 endforeach()
+# ToneGenerator's natives (the SDK's media classes): AOSP's core/jni file and frameworks/av's ToneGenerator.cpp, in
+# tools/build-framework-native.sh's patched copies (native/patches/tonegenerator-over-aaudio.patch: a libaaudio
+# stream in libaudioclient's AudioTrack's place).
+set(tone_patched "${CMAKE_BINARY_DIR}/patched")
+set(tone_sources "${tone_patched}/core/jni/android_media_ToneGenerator.cpp"
+  "${tone_patched}/media/libaudioclient/ToneGenerator.cpp")
+foreach(file IN LISTS tone_sources)
+  if(NOT EXISTS "${file}")
+    message(FATAL_ERROR "${file} is missing: build with tools/build-framework-native.sh")
+  endif()
+endforeach()
+# <media/ToneGenerator.h>, for those two only.
+set_source_files_properties(${tone_sources} PROPERTIES
+  INCLUDE_DIRECTORIES "${tone_patched}/media/libaudioclient/include")
 add_library(android_runtime SHARED ${android_runtime_sources} ${gles_sources} ${input_jni_sources}
-            ${database_jni_sources} ${backup_jni_sources} native/android_runtime/AndroidRuntime.cpp
+            ${database_jni_sources} ${backup_jni_sources} ${tone_sources} native/android_runtime/AndroidRuntime.cpp
             native/android_runtime/android_os_MessageQueue.cpp native/android_runtime/android_os_Trace.cpp
             native/android_runtime/android_os_Debug.cpp
             native/android_runtime/android_util_Process.cpp

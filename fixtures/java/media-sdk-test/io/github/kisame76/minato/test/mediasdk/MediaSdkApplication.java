@@ -9,27 +9,36 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.media.AudioManager;
 import android.media.FaceDetector;
+import android.media.MediaActionSound;
 import android.media.MediaScannerConnection;
 import android.media.ThumbnailUtils;
+import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Log;
 import android.util.Size;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The first step of the SDK gap row A1: android.media's MediaScannerConnection, ThumbnailUtils and FaceDetector,
- * each through its public calls with inputs the app makes itself (bitmaps drawn here, a PNG it writes, files in its
- * own folders). The lines compared say what Android decides; a content URI's row number varies by device and goes to
- * the tag media-sdk-test-device. A video's and an audio file's thumbnails only for a file that is not there. It runs
- * on a thread of its own and ends with "done".
+ * The SDK's media classes: android.media's MediaScannerConnection, ThumbnailUtils, MediaActionSound, ToneGenerator,
+ * AudioManager's sound effects and FaceDetector, each through its public calls with inputs the app makes itself
+ * (bitmaps drawn here, a PNG it writes, files in its own folders). The lines compared say what Android decides; a
+ * content URI's row number and an audio session's number vary by device and go to the tag media-sdk-test-device. A
+ * video's and an audio file's thumbnails only for a file that is not there; the sounds only by what the calls answer.
+ * It runs on a thread of its own and ends with "done".
  */
 public class MediaSdkApplication extends Application {
     static final String TAG = "media-sdk-test";
@@ -105,6 +114,9 @@ public class MediaSdkApplication extends Application {
             try {
                 scanner();
                 thumbnails();
+                actionSound();
+                tones();
+                effects();
                 faces();
             } catch (Throwable e) {
                 log("failed: " + e);
@@ -230,6 +242,150 @@ public class MediaSdkApplication extends Application {
                 new Size(160, 160), null))));
         log("audio of a missing path: " + outcome(() -> size(ThumbnailUtils.createAudioThumbnail(song.getPath(),
                 MediaStore.Images.Thumbnails.MINI_KIND))));
+    }
+
+    private void actionSound() {
+        log("mustPlayShutterSound: " + outcome(MediaActionSound::mustPlayShutterSound));
+        MediaActionSound sound = new MediaActionSound();
+        log("load SHUTTER_CLICK: " + outcome(() -> {
+            sound.load(MediaActionSound.SHUTTER_CLICK);
+            return "loaded";
+        }));
+        log("load 4: " + outcome(() -> {
+            sound.load(4);
+            return "loaded";
+        }));
+        log("play FOCUS_COMPLETE unloaded: " + outcome(() -> {
+            sound.play(MediaActionSound.FOCUS_COMPLETE);
+            return "played";
+        }));
+        sleep(300);
+        log("play SHUTTER_CLICK: " + outcome(() -> {
+            sound.play(MediaActionSound.SHUTTER_CLICK);
+            return "played";
+        }));
+        log("play -1: " + outcome(() -> {
+            sound.play(-1);
+            return "played";
+        }));
+        sleep(300);
+        sound.release();
+        log("play after release: " + outcome(() -> {
+            sound.play(MediaActionSound.START_VIDEO_RECORDING);
+            return "played";
+        }));
+    }
+
+    private void tones() {
+        ToneGenerator tones = new ToneGenerator(AudioManager.STREAM_MUSIC, 40);
+        device("tone session " + tones.getAudioSessionId());
+        log("session id positive: " + (tones.getAudioSessionId() > 0));
+        log("start TONE_PROP_BEEP 200 ms: " + tones.startTone(ToneGenerator.TONE_PROP_BEEP, 200));
+        sleep(300);
+        log("start TONE_DTMF_1: " + tones.startTone(ToneGenerator.TONE_DTMF_1));
+        sleep(150);
+        tones.stopTone();
+        log("start TONE_CDMA_PIP: " + tones.startTone(ToneGenerator.TONE_CDMA_PIP, 100));
+        sleep(200);
+        // A negative type is left out: Android 15's native ToneGenerator crashes the process on it (SIGSEGV).
+        log("start 9999: " + tones.startTone(9999, 100));
+        log("stop twice: " + outcome(() -> {
+            tones.stopTone();
+            tones.stopTone();
+            return "stopped";
+        }));
+        tones.release();
+        log("start after release: " + outcome(() -> tones.startTone(ToneGenerator.TONE_PROP_ACK)));
+        log("session after release: " + outcome(tones::getAudioSessionId));
+        log("volume 150: " + outcome(() -> {
+            ToneGenerator loud = new ToneGenerator(AudioManager.STREAM_MUSIC, 150);
+            boolean started = loud.startTone(ToneGenerator.TONE_PROP_ACK, 50);
+            sleep(100);
+            loud.release();
+            return started;
+        }));
+        log("stream 99: " + outcome(() -> {
+            ToneGenerator odd = new ToneGenerator(99, 50);
+            boolean started = odd.startTone(ToneGenerator.TONE_PROP_ACK, 50);
+            sleep(100);
+            odd.release();
+            return started;
+        }));
+    }
+
+    /**
+     * AudioManager's sound effects, which Android's audio service plays: the setting they play under, and that every
+     * effect, one out of range on either side and the volume form are taken without a throw.
+     */
+    private void effects() {
+        AudioManager audio = getSystemService(AudioManager.class);
+        log("sound effects enabled: " + Settings.System.getInt(getContentResolver(),
+                Settings.System.SOUND_EFFECTS_ENABLED, -1));
+        log("load: " + outcome(() -> {
+            audio.loadSoundEffects();
+            return "loaded";
+        }));
+        StringBuilder played = new StringBuilder();
+        for (int effect = -1; effect <= 16; effect++) {
+            int fx = effect;
+            played.append(effect == -1 ? "" : ", ").append(fx).append(" ").append(outcome(() -> {
+                audio.playSoundEffect(fx);
+                return "played";
+            }));
+        }
+        log("play -1 to 16: " + played);
+        log("play FX_KEY_CLICK at 0.5, -1 and 2: " + outcome(() -> {
+            audio.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.5f);
+            audio.playSoundEffect(AudioManager.FX_KEY_CLICK, -1.0f);
+            audio.playSoundEffect(AudioManager.FX_KEY_CLICK, 2.0f);
+            return "played";
+        }));
+        sleep(300);
+        log("unload: " + outcome(() -> {
+            audio.unloadSoundEffects();
+            return "unloaded";
+        }));
+        quickClicks(audio);
+    }
+
+    /**
+     * Fifty clicks one right after another on the main thread, as a fast tapper gives them: none holds that thread up,
+     * and once they have played and the sound effects have had time to go idle, the process has no more threads than
+     * before them (a stream or a pool left open keeps its thread).
+     */
+    private void quickClicks(AudioManager audio) {
+        int before = threads();
+        long[] slowest = {0};
+        CountDownLatch done = new CountDownLatch(1);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            for (int i = 0; i < 50; i++) {
+                long start = System.nanoTime();
+                audio.playSoundEffect(AudioManager.FX_KEY_CLICK);
+                slowest[0] = Math.max(slowest[0], System.nanoTime() - start);
+            }
+            done.countDown();
+        });
+        log("50 clicks on the main thread: " + outcome(() -> {
+            if (!done.await(10, TimeUnit.SECONDS)) return "not done in 10 s";
+            return slowest[0] < 250_000_000L ? "each returned within 250 ms"
+                    : "one took " + slowest[0] / 1_000_000 + " ms";
+        }));
+        sleep(4000);
+        int after = threads();
+        log("threads 4 s after the clicks: " + (after <= before ? "no more than before" : after - before + " more"));
+        device("threads before and after the clicks: " + before + ", " + after);
+    }
+
+    /** The process's threads, as /proc/self/status counts them; -1 where it cannot be read. */
+    private static int threads() {
+        try {
+            for (String line : Files.readAllLines(Paths.get("/proc/self/status"))) {
+                if (line.startsWith("Threads:")) return Integer.parseInt(line.substring(8).trim());
+            }
+        } catch (Exception e) {
+            return -1;
+        }
+        return -1;
     }
 
     private void faces() {

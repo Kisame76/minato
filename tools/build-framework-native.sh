@@ -5,7 +5,8 @@
 #   - libandroidfw and the libraries it links as static archives (ADR-0039 b3.2), and androidfw-test, which
 #     tools/androidfw-check.sh runs. libandroidfw's AssetsProvider.cpp gets Minato's patch
 #     (framework/native/patches) in a copy, build/framework-native/patched, so build/sources keeps its digests;
-#     so do the five core/jni files of the GLES bindings (ADR-0041 a), opengl-without-libgui.patch).
+#     so do the five core/jni files of the GLES bindings (ADR-0041 a), opengl-without-libgui.patch), and
+#     ToneGenerator's natives with frameworks/av's ToneGenerator.cpp (tonegenerator-over-aaudio.patch).
 # Needs the sources of tools/fetch-sources.py --set art, --set framework and --set graphics (hwui's jni_runtime.h), and
 # tools/build-hwui.sh's libhwui.so, which libandroid_runtime links (ADR-0043 test 2).
 # Usage: tools/build-framework-native.sh
@@ -21,6 +22,7 @@ cd "$(dirname "$0")/.."
 NDK="${ANDROID_NDK:-$HOME/Library/Android/sdk/ndk/30.0.16248370}"
 PREPARED_INPUTS=(framework/native framework/CMakeLists.txt runtime/include third_party/sources.json
   tools/build-framework-native.sh tools/prefix-map-flags.sh tools/aapt2/soong.cmake
+  build/sources/frameworks_av_tonegenerator
   --stat build/hwui/lib build/art/lib build/bionic/lib/liblog.so tools/aapt2 "$NDK/source.properties"
   "$NDK/build/cmake/android.toolchain.cmake" "$(PATH="${PATH//$PWD\/tools\/lane-bin:/}" command -v cmake || true)"
   "$(command -v ninja || true)")  # the real cmake: the lanes' shim (tools/lane-bin) is first in PATH only there
@@ -73,6 +75,23 @@ for file in "${GLES_FILES[@]}"; do
   cmp -s "$GLES_WORK/$file" "$GLES_PATCHED/$file" || cp "$GLES_WORK/$file" "$GLES_PATCHED/$file"
 done
 rm -rf "${GLES_WORK:?}"
+# ToneGenerator's three files, the same way: its natives in core/jni and frameworks/av's
+# ToneGenerator.cpp with its header, over libaaudio (tonegenerator-over-aaudio.patch).
+TONE_PATCHED=build/framework-native/patched
+TONE_FILES=(core/jni/android_media_ToneGenerator.cpp media/libaudioclient/ToneGenerator.cpp
+  media/libaudioclient/include/media/ToneGenerator.h)
+TONE_WORK=$(mktemp -d build/framework-native/patch.XXXXXX)
+mkdir -p "$TONE_WORK/core/jni" "$TONE_WORK/media/libaudioclient/include/media"
+cp build/sources/frameworks_base/core/jni/android_media_ToneGenerator.cpp "$TONE_WORK/core/jni/"
+cp build/sources/frameworks_av_tonegenerator/media/libaudioclient/ToneGenerator.cpp "$TONE_WORK/media/libaudioclient/"
+cp build/sources/frameworks_av_tonegenerator/media/libaudioclient/include/media/ToneGenerator.h \
+  "$TONE_WORK/media/libaudioclient/include/media/"
+patch --quiet -d "$TONE_WORK" -p1 < framework/native/patches/tonegenerator-over-aaudio.patch
+for file in "${TONE_FILES[@]}"; do
+  mkdir -p "$TONE_PATCHED/$(dirname "$file")"
+  cmp -s "$TONE_WORK/$file" "$TONE_PATCHED/$file" || cp "$TONE_WORK/$file" "$TONE_PATCHED/$file"
+done
+rm -rf "${TONE_WORK:?}"
 # Keep the Mac's build paths out of the guest libraries (tools/check-no-build-paths.sh enforces it).
 pfx="$(tools/prefix-map-flags.sh "$NDK")"
 cmake -S framework -B build/framework-native -G Ninja \
