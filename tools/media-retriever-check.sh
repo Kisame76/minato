@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Runs media-retriever-test on the Mac (framework/tests/java_app_run.py): android.media.MediaMetadataRetriever's
+# sources, keys, tags and embedded pictures on Minato's own files (tools/make-tagged-samples.sh), and its refusals,
+# against Android 15's log (fixtures/expected/media-retriever-test.logcat, from
+# tools/android-reference.sh --app media-retriever-test). Builds apk-run, apk-convert and graphics-run for macOS into
+# build/native/macos-checks, the guest's libmediandk.so with the tag reader (tools/build-bionic.sh, incremental),
+# app_process with libandroid_runtime.so, framework.jar and the app every time, so it never tests an old binary.
+# Needs tools/build-art.sh, tools/build-hwui.sh and tools/build-framework-res.sh first.
+# Usage: tools/media-retriever-check.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+skipped=$(python3 graphics/tests/hwui_ready.py build/hwui/lib build/bionic/system)
+if [[ -n "$skipped" ]]; then echo "$skipped"; exit 0; fi
+
+NATIVE=build/native/macos-checks
+cmake --preset macos -B "$NATIVE" >/dev/null
+cmake --build "$NATIVE" --target apk-run apk-convert graphics-run >/dev/null
+tools/build-bionic.sh >/dev/null
+tools/build-framework-native.sh >/dev/null
+tools/build-framework.sh >/dev/null
+tools/build-java-test-app.sh media-retriever-test >/dev/null
+app=media-retriever-test
+python3 framework/tests/java_app_run.py "$app" io.github.kisame76.minato.test.mediaretriever \
+  io.github.kisame76.minato.test.mediaretriever.MediaRetrieverApplication build/art build/bionic/lib \
+  build/bionic/system build/hwui/lib build/sources/icu/icu4c/source/stubdata/icudt75l.dat \
+  "$NATIVE/importer/converter/apk-convert" "$NATIVE/graphics/tests/graphics-run" "build/$app-check" \
+  build/framework-native/app_process64 build/framework/framework.jar build/framework-res/framework-res \
+  "build/$app/$app.apk" fixtures/expected/media-retriever-test.logcat

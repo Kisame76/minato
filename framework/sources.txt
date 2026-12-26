@@ -1918,6 +1918,10 @@ frameworks_base_types/media/java/android/media/Utils.java
 # (framework/native/android_runtime/android_media_MediaExtractor.cpp) on libmediandk's AMediaExtractor.
 frameworks_base_types/media/java/android/media/MediaExtractor.java
 
+# MediaMetadataRetriever, AOSP's over natives of ours
+# (framework/native/android_runtime/android_media_MediaMetadataRetriever.cpp) on libmediandk's AMediaExtractor.
+frameworks_base_types/media/java/android/media/MediaMetadataRetriever.java
+
 # MediaMuxer, AOSP's over natives of ours (framework/native/android_runtime/android_media_MediaMuxer.cpp) on
 # libmediandk's AMediaMuxer.
 frameworks_base_types/media/java/android/media/MediaMuxer.java
@@ -2693,8 +2697,10 @@ frameworks_base/core/java/com/android/internal/app/IBatteryStats.aidl
 frameworks_base_types/media/java/android/media/SoundPool.java
 
 # The SDK gap row A1's first step, tested by media-sdk-test against Android 15: MediaScannerConnection over the provider
-# "media" (MediaProvider's scan_file call), ThumbnailUtils' bitmaps and images (without MediaMetadataRetriever, a video,
-# a HEIF image and an audio file's own picture give no thumbnail), FaceDetector (no libFFTEm: findFaces finds none).
+# "media" (MediaProvider's scan_file call), ThumbnailUtils' bitmaps and images, and its videos and audio files over
+# MediaMetadataRetriever (an audio file's own picture, a video's cover; the retriever decodes no frames yet, so a
+# video without a cover gives no thumbnail and a HEIF image goes on to its Exif thumbnail and ImageDecoder),
+# FaceDetector (no libFFTEm: findFaces finds none).
 # MediaFile gives ThumbnailUtils an image's type by its name; the scanner service's AIDL is the connection's legacy
 # fields' (it binds to no service).
 frameworks_base_types/media/java/android/media/IMediaScannerListener.aidl

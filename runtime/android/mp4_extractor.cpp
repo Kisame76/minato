@@ -1687,6 +1687,7 @@ void Tracks::clear() {
     list = nullptr;
     count = 0;
     movie = nullptr;
+    movie_size = 0;
 }
 
 int parse(const Source& source, Tracks* tracks) {
@@ -1745,6 +1746,7 @@ int parse(const Source& source, Tracks* tracks) {
     }
     if (!found) return kMalformed;
     tracks->movie = movie;
+    tracks->movie_size = movie_size;
     tracks->list = static_cast<Track*>(calloc(kMaxTracks, sizeof(Track)));
     if (tracks->list == nullptr) {
         tracks->clear();

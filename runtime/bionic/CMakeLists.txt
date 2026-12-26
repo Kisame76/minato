@@ -304,8 +304,9 @@ apk_bionic_library(libOpenSLES UNITS apk_opensles NEEDED libc libm liblog libaau
 # and AImage are on libnativewindow's buffer queue
 # (runtime/android/image_reader.cpp, ADR-0058 e1)), and its key strings have Android 15's values
 # (runtime/android/media_keys.cpp, ADR-0060 e2b), and its AMediaExtractor reads mp4 files through Minato's parser
-# (media_extractor.cpp and mp4_extractor.cpp, e2d) and its AMediaMuxer writes them (media_muxer.cpp and
-# mp4_writer.cpp); every other function is a generated stub that answers its API's error.
+# (media_extractor.cpp and mp4_extractor.cpp, e2d), with a file's tags for MediaMetadataRetriever (media_tags.cpp),
+# and its AMediaMuxer writes them (media_muxer.cpp and mp4_writer.cpp); every other function is a generated stub
+# that answers its API's error.
 set(camera2ndk_map "${android_generated}/libcamera2ndk.map")
 add_custom_command(OUTPUT "${camera2ndk_map}"
   COMMAND ${stubgen} libcamera2ndk ${stubgen_tools} --map "${camera2ndk_map}"
@@ -320,7 +321,7 @@ add_custom_command(OUTPUT "${mediandk_map}" "${mediandk_stubs}"
   DEPENDS "${android_sources}/stubgen.py" "${ndk_stubs}/libmediandk.so" VERBATIM)
 apk_bionic_unit(apk_mediandk SOURCES "${android_sources}/image_reader.cpp" "${android_sources}/media_keys.cpp"
   "${android_sources}/media_format.cpp" "${android_sources}/media_codec.cpp" "${android_sources}/mp4_extractor.cpp"
-  "${android_sources}/media_extractor.cpp" "${android_sources}/ogg_extractor.cpp"
+  "${android_sources}/media_extractor.cpp" "${android_sources}/ogg_extractor.cpp" "${android_sources}/media_tags.cpp"
   "${android_sources}/media_muxer.cpp" "${android_sources}/mp4_writer.cpp"
   "${android_sources}/vorbis_codec.c" "${mediandk_stubs}"
   INCLUDES ${android_includes} "${APK_SOURCES}/stb_vorbis" CFLAGS -Wall -Wextra STRICT)

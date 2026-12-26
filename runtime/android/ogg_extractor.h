@@ -78,6 +78,9 @@ void close(Reader *reader);
 
 const Format &format(const Reader *reader);
 
+// The comments of the second header, from their vendor string on, as the file has them.
+const uint8_t *comments(const Reader *reader, size_t *size);
+
 // The next packet: 0, or kEndOfStream or a failure (mp4's status values).
 int next(Reader *reader, Packet *packet);
 

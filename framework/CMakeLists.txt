@@ -364,7 +364,8 @@ add_library(android_runtime SHARED ${android_runtime_sources} ${gles_sources} ${
             native/android_runtime/android_media_PublicFormatUtils.cpp
             native/android_runtime/android_media_ImageWriter.cpp
             native/android_runtime/android_media_MediaCodec.cpp
-            native/android_runtime/android_media_MediaExtractor.cpp
+            native/android_runtime/android_media_MediaExtractor.cpp native/android_runtime/java_data_source.cpp
+            native/android_runtime/android_media_MediaMetadataRetriever.cpp
             native/android_runtime/android_media_MediaMuxer.cpp
             native/android_runtime/android_media_MediaPlayer.cpp native/android_runtime/ogg_wav.cpp
             native/android_runtime/android_media_CamcorderProfile.cpp

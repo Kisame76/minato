@@ -57,6 +57,7 @@ extern int register_android_media_PublicFormatUtils(JNIEnv *env);
 extern int register_android_media_ImageWriter(JNIEnv *env);
 extern int register_android_media_MediaCodec(JNIEnv *env);
 extern int register_android_media_MediaExtractor(JNIEnv *env);
+extern int register_android_media_MediaMetadataRetriever(JNIEnv *env);
 extern int register_android_media_MediaMuxer(JNIEnv *env);
 extern int register_android_media_MediaPlayer(JNIEnv *env);
 extern int register_android_media_CamcorderProfile(JNIEnv *env);
@@ -208,7 +209,7 @@ int register_framework_natives(JNIEnv *env) {
           register_android_view_TextureView, register_android_hardware_SyncFence,
           register_android_media_ImageReader, register_android_media_PublicFormatUtils,
           register_android_media_ImageWriter, register_android_media_MediaCodec, register_android_media_MediaExtractor,
-          register_android_media_MediaMuxer,
+          register_android_media_MediaMetadataRetriever, register_android_media_MediaMuxer,
           register_android_media_MediaPlayer, register_android_media_CamcorderProfile,
           register_android_hardware_camera2_utils_SurfaceUtils, register_android_hardware_camera2_CameraMetadata,
           register_android_hardware_camera2_DngCreator,

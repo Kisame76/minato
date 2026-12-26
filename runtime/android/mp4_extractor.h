@@ -214,6 +214,7 @@ struct Tracks {
     Track* list = nullptr;  // kMaxTracks of them
     size_t count = 0;
     uint8_t* movie = nullptr;
+    size_t movie_size = 0;
 };
 
 // Parses the source's movie: 0 with the tracks it knows, else kMalformed, kUnsupported, kIo or kNoMemory.

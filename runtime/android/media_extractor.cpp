@@ -32,6 +32,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "APKRuntime/media_extractor.h"
+#include "media_tags.h"
 #include "mp4_extractor.h"
 #include "ogg_extractor.h"
 
@@ -77,6 +79,8 @@ struct AMediaExtractor {
     bool ogg_file;       // an Ogg source, with a track or without
     Selected selected[mp4::kMaxTracks];
     size_t selected_count;
+    minato::tags::Tags tags;  // read when the first is asked for
+    bool tags_read;
 };
 
 namespace {
@@ -599,6 +603,7 @@ media_status_t AMediaExtractor_delete(AMediaExtractor *extractor) {
     if (extractor->opened && extractor->has_custom) AMediaDataSource_close(&extractor->custom);
     for (size_t index = 0; index < extractor->selected_count; index++) free(extractor->selected[index].data);
     extractor->tracks.clear();
+    extractor->tags.clear();
     minato::ogg::close(extractor->ogg);
     if (extractor->fd >= 0) close(extractor->fd);
     pthread_mutex_destroy(&extractor->mutex);
@@ -874,6 +879,30 @@ void AMediaDataSource_close(AMediaDataSource *source) {
 
 void AMediaDataSource_setGetAvailableSize(AMediaDataSource *source, AMediaDataSourceGetAvailableSize available) {
     source->available_size = available;
+}
+
+int minato_AMediaExtractor_getTag(AMediaExtractor *extractor, int tag, const uint8_t **data, size_t *size) {
+    Lock lock(&extractor->mutex);
+    if (!extractor->tags_read && extractor->parsed) {
+        if (extractor->ogg != nullptr) {
+            size_t length = 0;
+            const uint8_t *comments = minato::ogg::comments(extractor->ogg, &length);
+            minato::tags::read_comments(comments, length, &extractor->tags);
+        } else {
+            minato::tags::read_movie(extractor->tracks.movie, extractor->tracks.movie_size, &extractor->tags);
+        }
+        extractor->tags_read = true;
+    }
+    if (tag < 0 || tag >= minato::tags::kKeyCount) return 0;
+    const minato::tags::Tags::Value &value = extractor->tags.values[tag];
+    *data = value.data;
+    *size = value.size;
+    return value.data != nullptr ? 1 : 0;
+}
+
+int64_t minato_AMediaExtractor_getSourceSize(AMediaExtractor *extractor) {
+    Lock lock(&extractor->mutex);
+    return extractor->opened && extractor->sized ? static_cast<int64_t>(extractor->source.length) : -1;
 }
 
 }  // extern "C"

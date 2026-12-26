@@ -1,0 +1,29 @@
+Minato's patch to frameworks/base's media/java/android/media/MediaMetadataRetriever.java at android-15.0.0_r1
+(Apache-2.0): the static initializer loads no libmedia_jni, and a URL takes no http service.
+
+Why: as MediaExtractor's (mediaextractor-without-media-jni.patch), its natives are libandroid_runtime's
+(framework/native/android_runtime/android_media_MediaMetadataRetriever.cpp), registered when the process starts, and
+Minato has no http service for media, so an http or https URL fails as a source that does not open, with the
+RuntimeException setDataSource throws for one (a named limit).
+
+--- a/media/java/android/media/MediaMetadataRetriever.java
++++ b/media/java/android/media/MediaMetadataRetriever.java
+@@ -211,7 +211,8 @@
+     };
+ 
+     static {
+-        System.loadLibrary("media_jni");
++        // Minato: the natives are libandroid_runtime's (android_media_MediaMetadataRetriever.cpp), registered at the
++        // start.
+         native_init();
+     }
+ 
+@@ -279,7 +280,7 @@
+         }
+ 
+         _setDataSource(
+-                MediaHTTPService.createHttpServiceBinderIfNecessary(uri),
++                null /* Minato: no http service, MediaHTTPService.createHttpServiceBinderIfNecessary(uri) */,
+                 uri,
+                 keys,
+                 values);

@@ -5,10 +5,9 @@
 //   file descriptor or MediaDataSource is an IllegalArgumentException.
 // - A path is DataSourceFactory's: "file://" and any other path but a URL name a file, opened as FileSource opens it;
 //   http and https fail without an http service, and so do data: URIs (named limits, ADR-0060 e2d).
-// - A MediaDataSource is JMediaDataSource's: reads of at most 64 KiB through one byte array, -1 the end, an exception,
-//   another negative answer or more bytes than asked an error from then on; getSize below 0 unknown. Its close is
-//   called when the extractor goes, and twice at once when the source does not open (Android 15's, observed: the
-//   extractor service's side and the app's bridge each close it).
+// - A MediaDataSource is JMediaDataSource's behind TinyCacheSource (java_data_source.h). Its close is called when the
+//   extractor goes, and twice at once when the source does not open (Android 15's, observed: the extractor service's
+//   side and the app's bridge each close it).
 // - A track format crosses as MediaCodec's (the tag's ConvertMessageToMap); a track past the count, a selection the
 //   extractor refuses and a buffer too small for the sample are IllegalArgumentExceptions, a seek mode outside the
 //   three sync modes too; the sample getters, advance and readSampleData answer -1 or false at the end, which is where
@@ -22,21 +21,15 @@
 #define LOG_TAG "MediaExtractor_JNI"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <jni.h>
-#include <media/NdkMediaDataSource.h>
 #include <media/NdkMediaExtractor.h>
 #include <media/NdkMediaFormat.h>
 #include <nativehelper/JNIHelp.h>
 #include <string.h>
-#include <strings.h>
 #include <unistd.h>
 
-#include <mutex>
-
-#include <log/log.h>
-
 #include "core_jni_helpers.h"
+#include "java_data_source.h"
 
 namespace android {
 
@@ -44,8 +37,6 @@ namespace android {
 jobject media_format_to_map(JNIEnv *env, AMediaFormat *format);
 
 namespace {
-
-constexpr jint kBufferSize = 64 * 1024;  // JMediaDataSource's kBufferSize
 
 struct {
     jfieldID context;  // MediaExtractor.mNativeContext
@@ -56,86 +47,11 @@ struct {
     jmethodID bundleConstructor, putString, putInt;
 } gFields;
 
-// A Java MediaDataSource as an AMediaDataSource's userdata.
-struct JavaSource {
-    JavaVM *vm = nullptr;
-    jobject source = nullptr;  // global
-    jbyteArray bytes = nullptr;  // global, kBufferSize
-    jmethodID readAt = nullptr, getSize = nullptr, close = nullptr;
-    std::mutex lock;
-    bool failed = false;  // an exception, a bad answer or close: every read fails from then on
-    bool sized = false;
-    int64_t size = 0;
-};
-
 // A Java MediaExtractor's native side.
 struct Extractor {
     AMediaExtractor *extractor = nullptr;
-    JavaSource *source = nullptr;
+    JavaDataSource *source = nullptr;
 };
-
-JNIEnv *env_of(JavaVM *vm) {
-    JNIEnv *env = nullptr;
-    vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
-    return env;
-}
-
-ssize_t java_read(void *userdata, off64_t offset, void *buffer, size_t size) {
-    auto *source = static_cast<JavaSource *>(userdata);
-    std::lock_guard<std::mutex> guard(source->lock);
-    if (source->failed) return -1;
-    if (size > static_cast<size_t>(kBufferSize)) size = kBufferSize;
-    JNIEnv *env = env_of(source->vm);
-    const jint read = env->CallIntMethod(source->source, source->readAt, static_cast<jlong>(offset), source->bytes,
-                                         0, static_cast<jint>(size));
-    if (env->ExceptionCheck()) {
-        ALOGW("An exception occurred in readAt()");
-        env->ExceptionClear();
-        source->failed = true;
-        return -1;
-    }
-    if (read == -1) return 0;  // the end
-    if (read < 0 || static_cast<size_t>(read) > size) {
-        source->failed = true;
-        return -1;
-    }
-    env->GetByteArrayRegion(source->bytes, 0, read, static_cast<jbyte *>(buffer));
-    return read;
-}
-
-ssize_t java_size(void *userdata) {
-    auto *source = static_cast<JavaSource *>(userdata);
-    std::lock_guard<std::mutex> guard(source->lock);
-    if (source->failed) return -1;
-    if (!source->sized) {
-        JNIEnv *env = env_of(source->vm);
-        const jlong size = env->CallLongMethod(source->source, source->getSize);
-        if (env->ExceptionCheck()) {
-            ALOGW("An exception occurred in getSize()");
-            env->ExceptionClear();
-            source->failed = true;
-            return -1;
-        }
-        source->size = size < 0 ? -1 : size;
-        source->sized = true;
-    }
-    return static_cast<ssize_t>(source->size);
-}
-
-void java_close(void *userdata) {
-    auto *source = static_cast<JavaSource *>(userdata);
-    std::lock_guard<std::mutex> guard(source->lock);
-    JNIEnv *env = env_of(source->vm);
-    env->CallVoidMethod(source->source, source->close);
-    source->failed = true;  // closed is as failed
-}
-
-void free_source(JNIEnv *env, JavaSource *source) {
-    if (source == nullptr) return;
-    env->DeleteGlobalRef(source->source);
-    env->DeleteGlobalRef(source->bytes);
-    delete source;
-}
 
 Extractor *extractor_of(JNIEnv *env, jobject thiz) {
     return reinterpret_cast<Extractor *>(env->GetLongField(thiz, gFields.context));
@@ -170,7 +86,7 @@ void MediaExtractor_release(JNIEnv *env, jobject thiz) {
     env->SetLongField(thiz, gFields.context, 0);
     if (extractor == nullptr) return;
     AMediaExtractor_delete(extractor->extractor);  // closes a source it took
-    free_source(env, extractor->source);
+    JavaDataSource::destroy(env, extractor->source);
     delete extractor;
 }
 
@@ -184,16 +100,8 @@ void MediaExtractor_setDataSource(JNIEnv *env, jobject thiz, jobject, jstring pa
     }
     const char *path = env->GetStringUTFChars(path_object, nullptr);
     if (path == nullptr) return;
-    // DataSourceFactory::CreateFromURI: without an http service, only a file opens.
-    const char *file = path;
-    if (strncasecmp(path, "file://", 7) == 0) {
-        file = path + 7;
-    } else if (strncasecmp(path, "http://", 7) == 0 || strncasecmp(path, "https://", 8) == 0 ||
-               strncasecmp(path, "data:", 5) == 0) {
-        file = nullptr;
-    }
     media_status_t status = AMEDIA_ERROR_UNKNOWN;
-    const int fd = file == nullptr ? -1 : open(file, O_RDONLY | O_LARGEFILE | O_CLOEXEC);
+    const int fd = open_media_path(path);
     if (fd >= 0) {
         const off64_t length = lseek64(fd, 0, SEEK_END);
         if (length >= 0) status = AMediaExtractor_setDataSourceFd(extractor, fd, 0, length);
@@ -224,33 +132,13 @@ void MediaExtractor_setDataSourceCallback(JNIEnv *env, jobject thiz, jobject cal
         jniThrowException(env, "java/lang/IllegalArgumentException", nullptr);
         return;
     }
-    auto *source = new JavaSource;
-    env->GetJavaVM(&source->vm);
-    source->source = env->NewGlobalRef(callback);
-    jclass type = env->GetObjectClass(callback);
-    source->readAt = env->GetMethodID(type, "readAt", "(J[BII)I");
-    source->getSize = env->GetMethodID(type, "getSize", "()J");
-    source->close = env->GetMethodID(type, "close", "()V");
-    env->DeleteLocalRef(type);
-    jbyteArray bytes = env->NewByteArray(kBufferSize);
-    source->bytes = static_cast<jbyteArray>(env->NewGlobalRef(bytes));
-    env->DeleteLocalRef(bytes);
-    AMediaDataSource *data_source = AMediaDataSource_new();
-    AMediaDataSource_setUserdata(data_source, source);
-    AMediaDataSource_setReadAt(data_source, java_read);
-    AMediaDataSource_setGetSize(data_source, java_size);
-    AMediaDataSource_setClose(data_source, java_close);
-    const media_status_t status = AMediaExtractor_setDataSourceCustom(extractor->extractor, data_source);
-    AMediaDataSource_delete(data_source);  // the extractor keeps its functions
-    if (status != AMEDIA_OK) {
-        // The tag's bridge goes before the exception: the service's side and the app's each close the source.
-        java_close(source);
-        java_close(source);
-        free_source(env, source);
+    auto *source = new JavaDataSource(env, callback);
+    if (source->open(extractor->extractor) != AMEDIA_OK) {
+        JavaDataSource::destroy(env, source);
         throw_failed(env);
         return;
     }
-    free_source(env, extractor->source);
+    JavaDataSource::destroy(env, extractor->source);
     extractor->source = source;
 }
 

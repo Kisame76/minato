@@ -66,6 +66,8 @@ struct Reader {
     bool has_valid;  // the packet is its page's first: `valid` its page's samples
     int32_t valid;
     uint8_t *head;   // OpusHead's copy
+    uint8_t *comments;  // the comment header's copy, past its name
+    size_t comments_size;
     Format format;
     TocEntry *toc;
     size_t toc_count;
@@ -291,6 +293,18 @@ int64_t granule_time_us(const Reader *reader, uint64_t granule) {
     return static_cast<int64_t>(pcm * 1000000 / kRate);
 }
 
+// The packet's comments past the header's name of `name` bytes, kept for the file's tags.
+int keep_comments(Reader *reader, size_t name) {
+    free(reader->comments);
+    reader->comments_size = 0;
+    const size_t size = reader->size - name;
+    reader->comments = static_cast<uint8_t *>(malloc(size > 0 ? size : 1));
+    if (reader->comments == nullptr) return mp4::kNoMemory;
+    memcpy(reader->comments, reader->data + name, size);
+    reader->comments_size = size;
+    return 0;
+}
+
 // MyOpusExtractor::verifyOpusComments's checks of OpusTags: its vendor string and comments within the packet.
 bool opus_tags(const uint8_t *data, size_t size) {
     const int64_t comment_size = static_cast<int64_t>(size) + 1;  // with OggExtractor's framing bit
@@ -361,6 +375,8 @@ int init(Reader *reader) {
             reader->format.pre_roll_ns = kPreRollUs * 1000;
         } else if (!opus_tags(reader->data, reader->size)) {
             return mp4::kMalformed;
+        } else if (const int kept = keep_comments(reader, 8); kept != 0) {
+            return kept;
         }
     }
     reader->first_data_offset = reader->offset + reader->page_size;
@@ -440,7 +456,7 @@ int init_vorbis(Reader *reader) {
             reader->format.bit_rate = nominal;
             reader->format.vorbis = true;
         } else if (header == 1) {
-            if (!vorbis_comment(reader->data, reader->size)) answer = mp4::kMalformed;
+            answer = vorbis_comment(reader->data, reader->size) ? keep_comments(reader, 7) : mp4::kMalformed;
         } else {
             reader->setup = static_cast<uint8_t *>(malloc(reader->size));
             if (reader->setup == nullptr) {
@@ -522,11 +538,17 @@ void close(Reader *reader) {
     apk_vorbis_close(reader->vorbis);
     free(reader->setup);
     free(reader->head);
+    free(reader->comments);
     free(reader->toc);
     free(reader);
 }
 
 const Format &format(const Reader *reader) { return reader->format; }
+
+const uint8_t *comments(const Reader *reader, size_t *size) {
+    *size = reader->comments_size;
+    return reader->comments;
+}
 
 // MyOpusExtractor::readNextPacket.
 int next(Reader *reader, Packet *packet) {

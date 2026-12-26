@@ -277,6 +277,12 @@ if(APK_HOST_BUILD)
   add_test(NAME runtime.ogg_extractor COMMAND ogg_extractor_test)
   set_tests_properties(runtime.ogg_extractor PROPERTIES TIMEOUT 120)
 
+  # MediaMetadataRetriever's tag reader on the host, with ASan.
+  add_executable(media_tags_test tests/media_tags_test.cpp android/media_tags.cpp)
+  target_include_directories(media_tags_test PRIVATE android include)
+  target_link_libraries(media_tags_test PRIVATE apk_defaults apk_testing)
+  add_test(NAME runtime.media_tags COMMAND media_tags_test)
+
   # The guest's network interfaces and its NETLINK_ROUTE sockets (ADR-0054 step c): the names, the kernel's bytes.
   add_executable(netlink_test tests/netlink_test.cpp)
   target_include_directories(netlink_test PRIVATE src)

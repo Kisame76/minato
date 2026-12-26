@@ -55,6 +55,8 @@
 # media-codec-decoders-test (e2f.2): its MP3, FLAC and raw decoders; media-codec-opus-test (e2): its Opus decoder;
 # media-codec-encoder-test: its AAC encoder; media-codec-reset-test and media-codec-flush-test: a codec's states; and
 # media-extractor-ogg-test (e2): MediaExtractor on Ogg Opus.
+# media-retriever-test is one too: MediaMetadataRetriever's keys, tags and pictures of Minato's own files, through
+# a path, a file Uri, descriptors and a MediaDataSource in the app's sandbox.
 # webview-test (ADR-0056 c2) is one too: its WebView's pages on graphics/host's WKWebView, in the session's view below
 # the window's layer, which then is not opaque. So are the WebView app fixtures (the Mac's tools/webview-app-check.sh):
 # webview-localhost-test (pages the app serves itself over https), webview-prompt-bridge-test (an asset page that
@@ -222,6 +224,7 @@ APPS=("app-start-test io.github.kisame76.minato.test.appstart" "context-test io.
       "media-codec-reset-test io.github.kisame76.minato.test.mediacodecreset"
       "media-codec-flush-test io.github.kisame76.minato.test.mediacodecflush"
       "media-extractor-ogg-test io.github.kisame76.minato.test.mediaextractorogg"
+      "media-retriever-test io.github.kisame76.minato.test.mediaretriever"
       "webview-test io.github.kisame76.minato.test.webview"
       "webview-localhost-test io.github.kisame76.minato.test.webviewlocalhost"
       "webview-prompt-bridge-test io.github.kisame76.minato.test.webviewprompt"
@@ -4072,6 +4075,7 @@ run_one media-codec-encoder-test io.github.kisame76.minato.test.mediacodecencode
 run_one media-codec-reset-test io.github.kisame76.minato.test.mediacodecreset
 run_one media-codec-flush-test io.github.kisame76.minato.test.mediacodecflush
 run_one media-extractor-ogg-test io.github.kisame76.minato.test.mediaextractorogg
+run_one media-retriever-test io.github.kisame76.minato.test.mediaretriever
 # ADR-0056 c2: the WebView's page on graphics/host's WKWebView, which goes into the session's view below the window's
 # layer, and the layer lets it through.
 if wanted webview-test; then

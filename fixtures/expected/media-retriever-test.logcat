@@ -1,0 +1,145 @@
+I/media-retriever-test: keys: 45 up to 44
+I/media-retriever-test: artwork.png: 103 bytes, crc 9500bfee
+I/media-retriever-test: tagged.mp4 fd: CD_TRACK_NUMBER = 3/12
+I/media-retriever-test: tagged.mp4 fd: ALBUM = Gate of the Water
+I/media-retriever-test: tagged.mp4 fd: ARTIST = Minato Test Band
+I/media-retriever-test: tagged.mp4 fd: COMPOSER = Minato Composer
+I/media-retriever-test: tagged.mp4 fd: DATE = 20261223T205534.000Z
+I/media-retriever-test: tagged.mp4 fd: GENRE = Ambient
+I/media-retriever-test: tagged.mp4 fd: TITLE = Harbour Lights
+I/media-retriever-test: tagged.mp4 fd: YEAR = 2026
+I/media-retriever-test: tagged.mp4 fd: DURATION = 1068
+I/media-retriever-test: tagged.mp4 fd: NUM_TRACKS = 2
+I/media-retriever-test: tagged.mp4 fd: MIMETYPE = video/mp4
+I/media-retriever-test: tagged.mp4 fd: ALBUMARTIST = Minato Album Artist
+I/media-retriever-test: tagged.mp4 fd: DISC_NUMBER = 1/2
+I/media-retriever-test: tagged.mp4 fd: COMPILATION = 1
+I/media-retriever-test: tagged.mp4 fd: HAS_AUDIO = yes
+I/media-retriever-test: tagged.mp4 fd: HAS_VIDEO = yes
+I/media-retriever-test: tagged.mp4 fd: VIDEO_WIDTH = 320
+I/media-retriever-test: tagged.mp4 fd: VIDEO_HEIGHT = 180
+I/media-retriever-test: tagged.mp4 fd: BITRATE = 139572
+I/media-retriever-test: tagged.mp4 fd: LOCATION = +48.8584+002.2945/
+I/media-retriever-test: tagged.mp4 fd: VIDEO_ROTATION = 90
+I/media-retriever-test: tagged.mp4 fd: VIDEO_FRAME_COUNT = 30
+I/media-retriever-test: tagged.mp4 fd: SAMPLERATE = 44100
+I/media-retriever-test: tagged.mp4 fd: key 40 = video/avc
+I/media-retriever-test: tagged.mp4 fd: picture: 103 bytes, crc 9500bfee, the artwork
+I/media-retriever-test: tagged.mp4 path: same
+I/media-retriever-test: tagged.mp4 file Uri: same
+I/media-retriever-test: tagged.mp4 whole fd: same
+I/media-retriever-test: tagged.mp4 path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: tagged.mp4 data source: same
+I/media-retriever-test: tagged.3gp fd: ARTIST = Minato 3GP Performer
+I/media-retriever-test: tagged.3gp fd: DATE = 20261223T205534.000Z
+I/media-retriever-test: tagged.3gp fd: GENRE = Chiptune
+I/media-retriever-test: tagged.3gp fd: TITLE = Harbour Lights 3GP
+I/media-retriever-test: tagged.3gp fd: YEAR = 2025
+I/media-retriever-test: tagged.3gp fd: DURATION = 1068
+I/media-retriever-test: tagged.3gp fd: NUM_TRACKS = 2
+I/media-retriever-test: tagged.3gp fd: MIMETYPE = video/mp4
+I/media-retriever-test: tagged.3gp fd: HAS_AUDIO = yes
+I/media-retriever-test: tagged.3gp fd: HAS_VIDEO = yes
+I/media-retriever-test: tagged.3gp fd: VIDEO_WIDTH = 320
+I/media-retriever-test: tagged.3gp fd: VIDEO_HEIGHT = 180
+I/media-retriever-test: tagged.3gp fd: BITRATE = 135678
+I/media-retriever-test: tagged.3gp fd: VIDEO_ROTATION = 0
+I/media-retriever-test: tagged.3gp fd: VIDEO_FRAME_COUNT = 30
+I/media-retriever-test: tagged.3gp fd: SAMPLERATE = 44100
+I/media-retriever-test: tagged.3gp fd: key 40 = video/avc
+I/media-retriever-test: tagged.3gp fd: picture: null
+I/media-retriever-test: tagged.3gp path: same
+I/media-retriever-test: tagged.3gp file Uri: same
+I/media-retriever-test: tagged.3gp whole fd: same
+I/media-retriever-test: tagged.3gp path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: tagged.3gp data source: same
+I/media-retriever-test: plain.mp4 fd: DATE = 20261023T193040.000Z
+I/media-retriever-test: plain.mp4 fd: DURATION = 1000
+I/media-retriever-test: plain.mp4 fd: NUM_TRACKS = 1
+I/media-retriever-test: plain.mp4 fd: MIMETYPE = video/mp4
+I/media-retriever-test: plain.mp4 fd: HAS_VIDEO = yes
+I/media-retriever-test: plain.mp4 fd: VIDEO_WIDTH = 320
+I/media-retriever-test: plain.mp4 fd: VIDEO_HEIGHT = 180
+I/media-retriever-test: plain.mp4 fd: BITRATE = 81552
+I/media-retriever-test: plain.mp4 fd: VIDEO_ROTATION = 0
+I/media-retriever-test: plain.mp4 fd: VIDEO_FRAME_COUNT = 30
+I/media-retriever-test: plain.mp4 fd: key 40 = video/avc
+I/media-retriever-test: plain.mp4 fd: picture: null
+I/media-retriever-test: plain.mp4 path: same
+I/media-retriever-test: plain.mp4 file Uri: same
+I/media-retriever-test: plain.mp4 whole fd: same
+I/media-retriever-test: plain.mp4 path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: plain.mp4 data source: same
+I/media-retriever-test: tagged.ogg fd: CD_TRACK_NUMBER = 5
+I/media-retriever-test: tagged.ogg fd: ALBUM = Minato Ogg Album
+I/media-retriever-test: tagged.ogg fd: ARTIST = Minato Ogg Artist
+I/media-retriever-test: tagged.ogg fd: AUTHOR = Minato Ogg Author
+I/media-retriever-test: tagged.ogg fd: COMPOSER = Minato Ogg Composer
+I/media-retriever-test: tagged.ogg fd: DATE = 2024-05-06
+I/media-retriever-test: tagged.ogg fd: GENRE = Field Recording
+I/media-retriever-test: tagged.ogg fd: TITLE = Ogg Harbour
+I/media-retriever-test: tagged.ogg fd: YEAR = 2024
+I/media-retriever-test: tagged.ogg fd: DURATION = 900
+I/media-retriever-test: tagged.ogg fd: NUM_TRACKS = 1
+I/media-retriever-test: tagged.ogg fd: WRITER = Minato Ogg Lyricist
+I/media-retriever-test: tagged.ogg fd: MIMETYPE = audio/ogg
+I/media-retriever-test: tagged.ogg fd: ALBUMARTIST = Minato Ogg Album Artist
+I/media-retriever-test: tagged.ogg fd: DISC_NUMBER = 2
+I/media-retriever-test: tagged.ogg fd: COMPILATION = 1
+I/media-retriever-test: tagged.ogg fd: HAS_AUDIO = yes
+I/media-retriever-test: tagged.ogg fd: BITRATE = 40124
+I/media-retriever-test: tagged.ogg fd: SAMPLERATE = 48000
+I/media-retriever-test: tagged.ogg fd: picture: 103 bytes, crc 9500bfee, the artwork
+I/media-retriever-test: tagged.ogg path: same
+I/media-retriever-test: tagged.ogg file Uri: same
+I/media-retriever-test: tagged.ogg whole fd: same
+I/media-retriever-test: tagged.ogg path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: tagged.ogg data source: same
+I/media-retriever-test: long-cover.mp4 fd: CD_TRACK_NUMBER = 3/12
+I/media-retriever-test: long-cover.mp4 fd: ALBUM = Gate of the Water
+I/media-retriever-test: long-cover.mp4 fd: ARTIST = Minato Test Band
+I/media-retriever-test: long-cover.mp4 fd: COMPOSER = Minato Composer
+I/media-retriever-test: long-cover.mp4 fd: DATE = 20261223T205534.000Z
+I/media-retriever-test: long-cover.mp4 fd: GENRE = Ambient
+I/media-retriever-test: long-cover.mp4 fd: TITLE = Harbour Lights
+I/media-retriever-test: long-cover.mp4 fd: YEAR = 2026
+I/media-retriever-test: long-cover.mp4 fd: DURATION = 1068
+I/media-retriever-test: long-cover.mp4 fd: NUM_TRACKS = 2
+I/media-retriever-test: long-cover.mp4 fd: MIMETYPE = video/mp4
+I/media-retriever-test: long-cover.mp4 fd: ALBUMARTIST = Minato Album Artist
+I/media-retriever-test: long-cover.mp4 fd: DISC_NUMBER = 1/2
+I/media-retriever-test: long-cover.mp4 fd: COMPILATION = 1
+I/media-retriever-test: long-cover.mp4 fd: HAS_AUDIO = yes
+I/media-retriever-test: long-cover.mp4 fd: HAS_VIDEO = yes
+I/media-retriever-test: long-cover.mp4 fd: VIDEO_WIDTH = 320
+I/media-retriever-test: long-cover.mp4 fd: VIDEO_HEIGHT = 180
+I/media-retriever-test: long-cover.mp4 fd: BITRATE = 139572
+I/media-retriever-test: long-cover.mp4 fd: LOCATION = +48.8584+002.2945/
+I/media-retriever-test: long-cover.mp4 fd: VIDEO_ROTATION = 90
+I/media-retriever-test: long-cover.mp4 fd: VIDEO_FRAME_COUNT = 30
+I/media-retriever-test: long-cover.mp4 fd: SAMPLERATE = 44100
+I/media-retriever-test: long-cover.mp4 fd: key 40 = video/avc
+I/media-retriever-test: long-cover.mp4 fd: picture: 103 bytes, crc 9500bfee, the artwork
+I/media-retriever-test: long-cover.mp4 path: same
+I/media-retriever-test: long-cover.mp4 file Uri: same
+I/media-retriever-test: long-cover.mp4 whole fd: same
+I/media-retriever-test: long-cover.mp4 path and headers: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0xFFFFFFEA
+I/media-retriever-test: long-cover.mp4 data source: same
+I/media-retriever-test: no source: title null, picture null
+I/media-retriever-test: missing path: setDataSource: java.lang.IllegalArgumentException: /data/user/0/io.github.kisame76.minato.test.mediaretriever/cache/missing.mp4 does not exist
+I/media-retriever-test: not media: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0x80000000
+I/media-retriever-test: cut after 4096 bytes: picture: null
+I/media-retriever-test: cut before the last 400: picture: null
+I/media-retriever-test: null path: setDataSource: java.lang.IllegalArgumentException: null path
+I/media-retriever-test: http: setDataSource: java.lang.RuntimeException: setDataSource failed: status = 0x80000000
+I/media-retriever-test: failing data source: setDataSource: java.lang.RuntimeException: setDataSourceCallback failed: status = 0x80000000
+I/media-retriever-test: null data source: setDataSource: java.lang.IllegalArgumentException: null
+I/media-retriever-test: second source: taken, mime audio/ogg
+I/media-retriever-test: before release: data source closed false
+I/media-retriever-test: after release: data source closed true
+I/media-retriever-test: after release: title java.lang.IllegalStateException: No retriever available
+I/media-retriever-test: after release: picture java.lang.IllegalStateException: No retriever available
+I/media-retriever-test: after release: setDataSource java.lang.IllegalStateException: No retriever available
+I/media-retriever-test: after release: release again returned
+I/media-retriever-test: after release: close returned
+I/media-retriever-test: done
