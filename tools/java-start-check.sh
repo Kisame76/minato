@@ -281,6 +281,8 @@ JAVA_TEST=${JAVA_TEST:-}
 ONLY=${ONLY:-}
 [[ "$ON_DEVICE" == no ]] || JAVA_TEST=yes
 [[ " $ONLY " != *" java-test "* ]] || JAVA_TEST=yes
+# An ONLY that names a device-features app imports the round's apps in the Simulator, as DEVICE_FEATURES=yes does.
+[[ " $ONLY " != *" device-features-test"* ]] || DEVICE_FEATURES=yes
 # obb-test's OBB comes as a unit folder of its own, which this check makes in the Simulator only.
 APPS+=("obb-test io.github.kisame76.minato.test.obb")
 # packs-test comes as a bundletool .apks, which this check imports in the Simulator only, as it does obb-test's OBB.
@@ -362,12 +364,17 @@ APPS+=("bitmap-parcel-test io.github.kisame76.minato.test.bitmapparcel")
 [[ "$ON_DEVICE" == no ]] ||
   APPS+=("media-codec-encoder-background-test io.github.kisame76.minato.test.mediacodecencoderbackground")
 # The microphone, camera and location (run_device_features): on the iPhone, its own sensors; in the Simulator only
-# with DEVICE_FEATURES=yes (no camera there). CAMERA2=yes adds the twin that takes Camera2.
+# with DEVICE_FEATURES=yes (no camera there). CAMERA2=yes adds the twin that takes Camera2. Without its apps in the
+# list the round does not run: it would tap apps the library does not have.
+features_round=no
 if [[ "$ON_DEVICE" == yes || "${DEVICE_FEATURES:-}" == yes ]]; then
+  features_round=yes
   APPS+=("device-features-test io.github.kisame76.minato.test.devicefeatures"
          "device-features-test-denied io.github.kisame76.minato.test.devicefeaturesdenied")
   [[ "${CAMERA2:-}" != yes ]] ||
     APPS+=("device-features-test-camera2 io.github.kisame76.minato.test.devicefeaturescamera2")
+else
+  echo "skipped: device-features-test and -denied: in the Simulator only with DEVICE_FEATURES=yes"
 fi
 # MediaRecorder with the iPhone's own microphone and camera (run_granted).
 [[ "$ON_DEVICE" == no ]] ||
@@ -491,6 +498,8 @@ if [[ -n "${ONLY// /}" ]]; then
   for app in "${APPS[@]}"; do
     if wanted "${app%% *}"; then chosen+=("$app"); fi
   done
+  # Under set -u, bash 3.2 takes an empty array's "${chosen[@]}" for unbound: an ONLY that picks nothing ends here.
+  [[ ${#chosen[@]} -gt 0 ]] || { echo "ONLY picks no app of this check: $ONLY" >&2; exit 1; }
   APPS=("${chosen[@]}")
 fi
 last_line() {
@@ -4193,7 +4202,7 @@ fi
 [[ "$ON_DEVICE" == no ]] || run_one media-muxer-test io.github.kisame76.minato.test.mediamuxer
 [[ "$ON_DEVICE" == no ]] || ! wanted media-bench-test || run_media_bench
 [[ "$ON_DEVICE" == no ]] || ! wanted media-codec-encoder-background-test || run_encoder_background
-run_device_features
+[[ "$features_round" == no ]] || run_device_features
 # App $1 (package $2) on the iPhone, started with the grants of the groups after them, microphone and camera: the host's
 # record of the app has them, as the AVD's pm grant gives them. The record counts only while iOS gives them to Minato:
 # device-features-test asks iOS for both.
