@@ -3,13 +3,15 @@
 // float32, any channels and rate), which each open stream plays from its start and loops, resampled to the stream's
 // rate and channels by the nearest frame; without it the microphone hears silence. The hardware is 48 kHz with 10 ms
 // bursts, as the output's. Each open stream gets a thread that writes one burst every 10 ms with
-// apkrt_audio_input_write, as the App's engine tap does, and the close stops and joins it.
+// apkrt_audio_input_write, as the App's engine tap does, and the close stops and joins it. With
+// MINATO_AUDIO_INPUT_DELAY_MS its first burst comes so long after the open, as an iPhone's input takes its time.
 #pragma once
 
 #include "APKRuntime/apkrt.h"
 
 #include <mach/mach_time.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -116,6 +118,11 @@ inline std::map<std::uint64_t, std::unique_ptr<Capture>> &captures() {
     return *map;
 }
 
+inline std::chrono::milliseconds first_delay() {
+    const char *text = std::getenv("MINATO_AUDIO_INPUT_DELAY_MS");
+    return std::chrono::milliseconds(text != nullptr ? std::clamp(std::atoi(text), 0, 10'000) : 0);
+}
+
 inline void write_bursts(std::uint64_t stream, double rate, std::int32_t channels, const std::atomic<bool> *stop) {
     const auto frames = static_cast<std::int64_t>(std::max(1.0, std::floor(kBurstSeconds * rate + 0.5)));
     std::vector<float> buffer(static_cast<std::size_t>(frames) * static_cast<std::size_t>(channels));
@@ -123,6 +130,9 @@ inline void write_bursts(std::uint64_t stream, double rate, std::int32_t channel
     const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(kBurstSeconds));
     auto next = std::chrono::steady_clock::now();
+    for (const auto first = next + first_delay(); next < first && !stop->load(); next += period) {
+        std::this_thread::sleep_until(next + period);
+    }
     std::int64_t position = 0;  // the stream's frames so far
     while (!stop->load()) {
         for (std::int64_t frame = 0; frame < frames; ++frame, ++position) {

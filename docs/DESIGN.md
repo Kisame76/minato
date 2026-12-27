@@ -457,7 +457,9 @@ comes through `AudioRecord`, AAudio input streams and OpenSL ES recorders over o
 `RECORD_AUDIO` decided by iOS's prompt as for location. An input open without the stored grant answers `-EACCES`
 (`AudioRecord` stays uninitialized, an OpenSL ES recorder is `SL_RESULT_PERMISSION_DENIED`), and a revoked grant ends
 the open streams. `MediaRecorder` records from the same input path, through the AAC encoder into an MPEG-4 or 3GPP
-file. On the Mac, apk-run's microphone hears the WAV file named by `MINATO_AUDIO_INPUT_FILE`.
+file. An iPhone's input gives its first samples only some time after its start, so `MediaRecorder.start` returns when
+they are there, after 2 s at the latest: a recording has its sound from the start's return on. On the Mac, apk-run's
+microphone hears the WAV file named by `MINATO_AUDIO_INPUT_FILE`, from `MINATO_AUDIO_INPUT_DELAY_MS` after its open on.
 
 ### ADR-0065: Device profiles
 

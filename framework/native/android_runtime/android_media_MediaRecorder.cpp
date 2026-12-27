@@ -34,6 +34,7 @@ ANativeWindow *media_persistent_window(JNIEnv *env, jobject surface);
 namespace {
 
 constexpr int64_t kSlice = 20'000'000;  // ns: how long a read waits for the microphone before the thread looks again
+constexpr int64_t kFirstSound = 2'000'000'000;  // ns: how long a start waits for the microphone's first samples
 
 /// One recording's microphone and its MediaRecorder, which the recording has until its end (drop_microphone).
 struct Microphone {
@@ -64,6 +65,11 @@ int open_microphone(void *context, uint32_t rate, uint32_t channels) {
         return -EIO;
     }
     microphone.channels = channels;
+    // The stream counts as started once its first samples are there, which can take an iPhone more than half a second:
+    // a start that came back before would leave a short recording empty and a longer one without its beginning. During
+    // a phone call none come, and the start goes on without them.
+    aaudio_stream_state_t state = AAUDIO_STREAM_STATE_STARTING;
+    AAudioStream_waitForStateChange(microphone.stream, state, &state, kFirstSound);
     return 0;
 }
 

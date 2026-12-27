@@ -391,6 +391,8 @@ def compare_log(app, result, expected, marks, until=None, status=0, gaps=()):
     for line in got:
         if line not in wanted:
             print(f"  only ours:      {line}")
+    for line in device:
+        print(f"  device: {line}")
     print("stderr, last 40 lines:")
     print("\n".join(log[-40:]))
     sys.exit(1)

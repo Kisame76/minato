@@ -1,7 +1,10 @@
 package io.github.kisame76.minato.test.mediarecorder;
 
 import android.app.Application;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.SystemClock;
 import android.util.Log;
 import java.io.File;
 import java.io.FileInputStream;
@@ -13,8 +16,8 @@ import java.io.IOException;
  * throws, class and message. media-recorder-test has no RECORD_AUDIO grant, so setAudioSource fails and the recorder
  * stays in its error state; its twin media-recorder-test-granted, from these sources, gets the grant before its start
  * and records. Each logs under its label, on a thread of its own, and ends with "done"; tools/android-reference.sh
- * takes the logs from Android 15, and tools/media-recorder-check.sh compares Minato's. The file's size differs by
- * device and encoder, so it is only shown, under <label>-device.
+ * takes the logs from Android 15, and tools/media-recorder-check.sh compares Minato's. The file's size and how long the
+ * microphone takes to its first samples differ by device and encoder, so they are only shown, under <label>-device.
  */
 public class RecorderApplication extends Application {
     static String TAG = "media-recorder-test";
@@ -39,6 +42,7 @@ public class RecorderApplication extends Application {
         TAG = getApplicationInfo().loadLabel(getPackageManager()).toString();
         new Thread(() -> {
             record();
+            firstSamples();
             wrongOrders();
             wrongArguments();
             pauseAndAmplitude();
@@ -80,7 +84,9 @@ public class RecorderApplication extends Application {
             MediaRecorder r = configured(output);
             try {
                 r.prepare();
+                long before = SystemClock.elapsedRealtime();
                 r.start();
+                Log.i(TAG + "-device", "record: start took " + (SystemClock.elapsedRealtime() - before) + " ms");
                 Thread.sleep(1000);
                 r.stop();
             } finally {
@@ -109,6 +115,23 @@ public class RecorderApplication extends Application {
             }
             return "an MPEG-4 file " + isMpeg4(output);
         });
+    }
+
+    /** How long AudioRecord, which reads the same microphone, takes to its first samples; nothing without the grant. */
+    private void firstSamples() {
+        long made = SystemClock.elapsedRealtime();
+        AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.MIC, 44100, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, 44100);
+        try {
+            if (r.getState() != AudioRecord.STATE_INITIALIZED) return;
+            long started = SystemClock.elapsedRealtime();
+            r.startRecording();
+            int read = r.read(new short[441], 0, 441);
+            Log.i(TAG + "-device", "AudioRecord: made in " + (started - made) + " ms, the first " + read
+                    + " samples " + (SystemClock.elapsedRealtime() - started) + " ms after its start");
+        } finally {
+            r.release();
+        }
     }
 
     /** Each call out of its order once, on a recorder of its own. */

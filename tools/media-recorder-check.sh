@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the test of MediaRecorder's audio recording on the Mac (framework/tests/java_app_run.py): media-recorder-test,
 # whose app has no RECORD_AUDIO grant, and its twin media-recorder-test-granted, which the runtime holds a grant for
-# (MINATO_GRANT_MICROPHONE) and whose microphone hears a 440 Hz tone (MINATO_AUDIO_INPUT_FILE, a WAV file made here).
+# (MINATO_GRANT_MICROPHONE) and whose microphone hears a 440 Hz tone (MINATO_AUDIO_INPUT_FILE, a WAV file made here)
+# from 600 ms after its open on (MINATO_AUDIO_INPUT_DELAY_MS), as an iPhone's takes its time.
 # It builds apk-run and apk-convert for macOS into build/native/macos-app (or $NATIVE), and app_process with
 # libandroid_runtime.so, framework.jar and the two apps every time, then compares each log with Android 15's on
 # apk-runner-35 (fixtures/expected/media-recorder-test.logcat and media-recorder-test-granted.logcat, from
@@ -45,6 +46,6 @@ run() {  # run <app> <package> <expected>
 
 run media-recorder-test io.github.kisame76.minato.test.mediarecorder fixtures/expected/media-recorder-test.logcat
 MINATO_GRANT_MICROPHONE=granted MINATO_AUDIO_INPUT_FILE=build/media-recorder-check/tone.wav \
-  run media-recorder-test-granted io.github.kisame76.minato.test.mediarecordergranted \
+  MINATO_AUDIO_INPUT_DELAY_MS=600 run media-recorder-test-granted io.github.kisame76.minato.test.mediarecordergranted \
   fixtures/expected/media-recorder-test-granted.logcat
 echo "media-recorder-check ok"
