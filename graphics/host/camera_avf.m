@@ -37,9 +37,12 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
 
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "APKRuntime/apkrt.h"
@@ -279,6 +282,29 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
     frame->frame.focus_distance = description->autofocus ? (1.0f - device.lensPosition) * diopters : 0.0f;
 }
 
+/* With MINATO_CAMERA_LOG (tools/java-start-check.sh's camera-flash-zoom-test), a line for each photo and every
+   tenth frame: the zoom ratio its request asked for, the one the device has, and what iOS wrote of the zoom into the
+   picture's own EXIF data ("-" for nothing). A result carries the ratio asked for, so only this line tells the two
+   apart, and it needs nothing in front of the camera. */
+static BOOL logs_zoom(void) {
+    static dispatch_once_t once;
+    static BOOL asked;
+    dispatch_once(&once, ^{
+      asked = getenv("MINATO_CAMERA_LOG") != NULL;
+    });
+    return asked;
+}
+
+static void log_zoom(uint32_t index, const char *what, uint64_t number, float asked, NSDictionary *exif) {
+    const float wide = descriptions[index].wide_factor >= 1.0f ? descriptions[index].wide_factor : 1.0f;
+    const id focal = exif[(id)kCGImagePropertyExifFocalLenIn35mmFilm];
+    const id digital = exif[(id)kCGImagePropertyExifDigitalZoomRatio];
+    fprintf(stderr, "minato camera: %s %llu, zoom asked %.2f, the device's %.2f, EXIF 35 mm focal length %s, "
+            "digital zoom %s\n", what, (unsigned long long)number, (double)asked,
+            devices[index].videoZoomFactor / (double)wide, focal != nil ? [focal description].UTF8String : "-",
+            digital != nil ? [digital description].UTF8String : "-");
+}
+
 @implementation MinatoAVFCamera
 - (void)dealloc {
     for (NSValue *value in waiting.allValues) CVPixelBufferRelease((CVPixelBufferRef)value.pointerValue);
@@ -334,7 +360,12 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
         frame->single = single;
         [captured addObject:frame];
     }
+    const uint64_t number = frames;
     pthread_mutex_unlock(&lock);
+    if (logs_zoom() && number % 10 == 0) {
+        log_zoom(index, "frame", number, request.controls.zoom_ratio,
+                 (__bridge NSDictionary *)CMGetAttachment(sample, kCGImagePropertyExifDictionary, NULL));
+    }
 }
 
 - (void)captureOutput:(AVCapturePhotoOutput *)output
@@ -372,6 +403,10 @@ static void describe_frame(MinatoAVFCamera *camera, MinatoAVFFrame *frame, const
             frame->single = YES;
             make_room(self);
             [captured addObject:frame];
+            if (logs_zoom()) {
+                log_zoom(index, "photo", frames, request.controls.zoom_ratio,
+                         taken.metadata[(id)kCGImagePropertyExifDictionary]);
+            }
         }
     }
     pthread_mutex_unlock(&lock);

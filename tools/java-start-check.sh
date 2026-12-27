@@ -3003,15 +3003,16 @@ run_one() {
     sed "s/^\(I\/$1: greeting: hello from the \)English split$/\1base/" "$expected" > "$WORK/$1-expected.logcat"
     expected="$WORK/$1-expected.logcat"
   fi
-  python3 - "$1" "$WORK/$1-1.log" "$expected" <<'EOF' || failures=$((failures + 1))
+  # LOG_GAPS: the starts of lines that this run leaves out of both logs, separated by "|".
+  python3 - "$1" "$WORK/$1-1.log" "$expected" "${LOG_GAPS:-}" <<'EOF' || failures=$((failures + 1))
 import subprocess
 import sys
 sys.path.insert(0, "framework/tests")
 from java_app_run import compare_log
 
-app, log, expected = sys.argv[1:]
+app, log, expected, gaps = sys.argv[1:]
 compare_log(app, subprocess.CompletedProcess([], 0, "", open(log, encoding="utf-8", errors="replace").read()), expected,
-            {})
+            {}, gaps=[gap for gap in gaps.split("|") if gap])
 EOF
 }
 # ADR-0063 in the Simulator: iOS's location answer is granted beforehand (simctl privacy), and its position is the one
@@ -4217,6 +4218,79 @@ run_granted() {
   devicectl_copy to --source "$WORK/$app-data" --destination "$SUPPORT_REL/data/$package"
   run_one "$app" "$package"
 }
+# camera-flash-zoom-test's zoom and flash on an iPhone, whatever its camera sees: the host's line for each photo and
+# every tenth frame (MINATO_CAMERA_LOG) must name the device's own zoom as the one asked for, in both of the app's parts
+# (camera2, then the old Camera API); where iOS writes the zoom into the pictures' EXIF data, it must be there in both;
+# and the app's EXIF flash values must be odd (fired) for the photos with the flash on and even without.
+judge_flash_zoom() {
+  python3 - "$WORK/camera-flash-zoom-test-1.log" <<'EOF' || failures=$((failures + 1))
+import itertools
+import re
+import statistics
+import sys
+
+app = "camera-flash-zoom-test"
+number = r"([\d.]+|-)"
+picture = re.compile(r"minato camera: (frame|photo) \d+, zoom asked ([\d.]+), the device's ([\d.]+), "
+                     rf"EXIF 35 mm focal length {number}, digital zoom {number}")
+flash = re.compile(rf"/{app}-device: (camera2|Camera) photo: EXIF flash off (-?\d+), on (-?\d+)")
+pictures, flashes = [], {}
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    found = picture.search(line)
+    if found:
+        told = [None if text == "-" else float(text) for text in found.groups()[3:]]
+        pictures.append((found[1], float(found[2]), float(found[3]), *told))
+    found = flash.search(line)
+    if found:
+        flashes[found[1]] = (int(found[2]), int(found[3]))
+problems = []
+# The stretches of one zoom, in order: 1, 2 and 1 for camera2, then for the old API. A stretch's first frame may be from
+# before its zoom.
+stretches = [(asked, list(group)) for asked, group in itertools.groupby(pictures, key=lambda one: round(one[1]))]
+for n, (asked, group) in enumerate(stretches):
+    first = next((one for one in group if one[0] == "frame"), None)
+    stretches[n] = (asked, [one for one in group if one is not first])
+if [asked for asked, _ in stretches] != [1, 2, 1, 2, 1]:
+    problems.append(f"the zooms asked for were {[asked for asked, _ in stretches]}, not 1, 2, 1, 2, 1")
+else:
+    parts = {"camera2": stretches[1][1], "Camera": stretches[3][1]}
+    ones = [one for asked, group in stretches if asked == 1 for one in group]
+    for kind in ("frame", "photo"):
+        larger = {}  # how much larger the EXIF data say that zoom 2 shows things, by the focal length and the zoom
+        for part, group in parts.items():
+            mine, base = [one for one in group if one[0] == kind], [one for one in ones if one[0] == kind]
+            if not mine or not base:
+                problems.append(f"{part}: no {kind} at zoom 1 or 2")
+                continue
+            device, before = (sorted({one[2] for one in some}) for some in (mine, base))
+            if any(abs(one[2] - one[1]) > 0.02 for one in mine + base):
+                problems.append(f"{part}: the device's zoom for a {kind} was {device} at 2, {before} at 1")
+            says = []
+            for field in (3, 4):
+                two, single = ([one[field] for one in some if one[field]] for some in (mine, base))
+                says.append(statistics.median(two) / statistics.median(single) if two and single else None)
+            larger[part] = says
+            print(f"note  {app}: {part} {kind}s at zoom 2: {len(mine)}, the device's zoom {device}, by the EXIF focal "
+                  "length and digital zoom " + ", ".join("not told" if say is None else f"{say:.2f}" for say in says)
+                  + " times those at 1")
+        near = {part: any(say is not None and 1.9 <= say <= 2.1 for say in says) for part, says in larger.items()}
+        if any(near.values()) and not all(near.values()):
+            problems.append(f"the EXIF data name zoom 2 in the {kind}s of {[p for p in near if near[p]]} only")
+        elif near and not any(near.values()):
+            print(f"note  {app}: the EXIF data of iOS's {kind}s do not tell the zoom: the device's word alone")
+for part in ("camera2", "Camera"):
+    off, on = flashes.get(part, (-1, -1))
+    print(f"note  {app}: {part} photos' EXIF flash: off {off}, on {on}")
+    if off < 0 or off % 2 or on < 0 or not on % 2:
+        problems.append(f"{part}: the EXIF flash values must be even without the flash and odd with it")
+for problem in problems:
+    print(f"FAIL  {app}: {problem}")
+if problems:
+    sys.exit(1)
+print(f"ok    {app}: the device's zoom is the one asked for in the frames and photos of both APIs, and the flash fired "
+      "for the photos that ask for it only")
+EOF
+}
 if [[ "$ON_DEVICE" == yes ]]; then
   run_granted media-recorder-test-granted io.github.kisame76.minato.test.mediarecordergranted microphone
   run_granted media-recorder-video-test io.github.kisame76.minato.test.mediarecordervideo microphone
@@ -4229,20 +4303,20 @@ if [[ "$ON_DEVICE" == yes ]]; then
     echo "note  camera-view-test: the front camera's are as in a mirror; the name of each is below"
   fi
   run_granted camera-view-test io.github.kisame76.minato.test.cameraview camera
-  # The torch as such is in no log: a line can say that it is on while the light stays dark.
-  ! wanted camera2-controls-test || echo "note  watch the iPhone's light: camera2-controls-test lights it twice"
+  # Its "flash state fired" with the torch on is iOS's own word that the light is on (torchActive).
   run_granted camera2-controls-test io.github.kisame76.minato.test.camera2controls camera
   run_granted camera2-ndk-test-granted io.github.kisame76.minato.test.camera2ndkgranted camera
   run_granted camera2-sessions-test io.github.kisame76.minato.test.camera2sessions camera
-  ! wanted camera-preview-test || echo "note  watch the iPhone's light: camera-preview-test lights it once"
   run_granted camera-preview-test io.github.kisame76.minato.test.camerapreview camera
-  # What the flash and the zoom do to the pictures: its log has yes or no, its -device lines the numbers.
+  # Its comparison of the pictures needs a still scene with detail, which the emulator and the Mac's model camera have
+  # and an iPhone on a desk or in a hand has not: here those lines stay out and judge_flash_zoom judges.
   if wanted camera-flash-zoom-test; then
-    echo "note  camera-flash-zoom-test: keep the iPhone still, its back camera at something with detail 1 to 2 m away"
-    echo "note  watch the iPhone's light: camera-flash-zoom-test flashes for two photos, one for each camera API"
-    echo "note  camera-flash-zoom-test: its two EXIF flash lines need an odd number for on (9 or 25); 32 says nothing"
+    guest_env_write "MINATO_CAMERA_LOG=1 ${GUEST_ENV:-}"
+    LOG_GAPS="camera2 frame at zoom|camera2 photo at zoom|Camera frame at zoom|Camera photo at zoom" \
+      run_granted camera-flash-zoom-test io.github.kisame76.minato.test.cameraflashzoom camera
+    guest_env_write "${GUEST_ENV:-}"
+    judge_flash_zoom
   fi
-  run_granted camera-flash-zoom-test io.github.kisame76.minato.test.cameraflashzoom camera
   if listed camerax-test; then run_granted camerax-test io.github.kisame76.minato.test.camerax camera; fi
 fi
 [[ "$ON_DEVICE" == no ]] || run_one media-window-test io.github.kisame76.minato.test.mediawindow
