@@ -5,8 +5,9 @@
 #   elf/<test>/     the same as ELF files, which the app converts and signs itself with
 #                   -signOnDevice (M2b, ADR-0022), as it will do with the libraries of an APK
 #   system-lib64/   bionic's libraries, the guest's /system/lib64
-#   system/         the guest's /system for files: bionic's time zone file, and etc/hosts, which the runtime's
-#                   DNS proxy answers from first (ADR-0054 step b)
+#   system/         the guest's /system for files: all of build/bionic/system, as CTest mounts it on the Mac (the
+#                   time zone file, etc/hosts, which the runtime's DNS proxy answers from first (ADR-0054 step b),
+#                   and the fonts with etc/fonts.xml, which system-fonts-test reads)
 #   tests.txt       the test list, for the app's FixtureRunner
 #   iphone-only.txt the tests that run on the iPhone only (fixtures/iphone-only.txt): their programs only in a build
 #                   for the iPhone; a Simulator build gets the list alone, so that its FixtureRunner refuses them
@@ -53,10 +54,8 @@ contain() {
 for library in "$BIONIC"/lib/*.so; do
   contain "$library" "$OUT/system-lib64"
 done
-mkdir -p "$OUT/system/usr/share/zoneinfo"
-cp "$BIONIC/system/usr/share/zoneinfo/tzdata" "$OUT/system/usr/share/zoneinfo/"
-mkdir -p "$OUT/system/etc"
-cp "$BIONIC/system/etc/hosts" "$OUT/system/etc/"
+mkdir -p "$OUT/system"
+cp -R "$BIONIC/system/." "$OUT/system/"
 cp "$TESTS" "$OUT/tests.txt"
 cp "$IPHONE_ONLY" "$OUT/iphone-only.txt"
 
