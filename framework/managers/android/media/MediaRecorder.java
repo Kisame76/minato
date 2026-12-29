@@ -530,11 +530,15 @@ class MediaRecorder {
             mNativeCamera = nativeTakeCamera(mCamera, mVideoWidth, mVideoHeight, mVideoFrameRate, mPreviewDisplay);
             mCamera = null;
         }
-        int status = (camera && mNativeCamera == 0) || (mNative == 0 && !makeRecording()) ? -1
-                : nativeStart(mNative);
+        int status = (camera && mNativeCamera == 0) || (mNative == 0 && !makeRecording()) ? -1 : 0;
+        // The camera first: it can take more than a second to start, which would be sound without a picture in the
+        // file. The encoder leaves out the pictures from before nativeStart.
         if (status == 0 && camera && !nativeStartCamera(mNativeCamera, mNative)) {
             nativeRelease(mNative);
             status = -1;
+        }
+        if (status == 0) {
+            status = nativeStart(mNative);
         }
         if (status != 0) {
             // No grant, a rate or channels the encoder refuses, or no encoder: Android's start failure.
