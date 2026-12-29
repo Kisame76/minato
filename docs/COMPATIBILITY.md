@@ -212,7 +212,9 @@ The list below has 22 gaps that stop real apps. Recounted on 2026-11-12:
   speed other than 1. An `AudioTrack` plays at the speed, pitch and playback rate the app sets; its timestamps, markers
   and loops are not in. `MediaCodec` encodes AAC (AAC-LC, mono or stereo) and H.264 (from ByteBuffers, input images and
   an input surface); its other encoders are not in. VP9 and AV1 are decoded by iOS and are listed only where iOS
-  has a decoder for them (AV1 on the A17 Pro and later chips; VP9 needs iOS 26.2 at least); VP8 has no decoder. The
+  has a decoder for them (AV1 on the A17 Pro and later chips; VP9 needs iOS 26.2 at least); VP8 has no decoder. On the
+  iPhone `MediaPlayer` does not play an MP4 file with VP9 video (its `prepare` fails), and `MediaExtractor` leaves VP9
+  and AV1 tracks out; an app that reads the file itself, as ExoPlayer does, can decode both through `MediaCodec`. The
   video decoders follow a stream that changes its size at a key frame (adaptive playback); a VP9 stream that changes it
   elsewhere ends in a codec error, on which players fall back, and so may one of an odd width or height.
   `MediaRecorder` records the microphone (AAC) and, as H.264, the camera (`setCamera`, or Camera2 into the recorder's

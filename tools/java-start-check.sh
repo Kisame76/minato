@@ -4195,7 +4195,14 @@ EOF
 fi
 [[ "$ON_DEVICE" == no ]] || run_one media-codec-test io.github.kisame76.minato.test.mediacodec
 [[ "$ON_DEVICE" == no ]] || run_one media-codec-adaptive-test io.github.kisame76.minato.test.mediacodecadaptive
-[[ "$ON_DEVICE" == no ]] || run_one media-codec-vp9-av1-test io.github.kisame76.minato.test.mediacodecvp9av1
+# A named limit: on the iPhone MediaPlayer's prepare refuses an MP4 file with VP9 (docs/COMPATIBILITY.md), which the Mac
+# plays as Android 15 does. The limit's line is expected as it is: a file that plays, or another error, is red.
+if [[ "$ON_DEVICE" == yes ]] && wanted media-codec-vp9-av1-test; then
+  sed 's/: VP9 file: 320x180, 400 ms$/: VP9 file failed: java.io.IOException/' \
+    fixtures/expected/media-codec-vp9-av1-test.logcat > "$WORK/media-codec-vp9-av1-test-expected.logcat"
+  run_one media-codec-vp9-av1-test io.github.kisame76.minato.test.mediacodecvp9av1 \
+    "$WORK/media-codec-vp9-av1-test-expected.logcat"
+fi
 [[ "$ON_DEVICE" == no ]] ||
   run_one media-codec-video-encoder-test io.github.kisame76.minato.test.mediacodecvideoencoder
 [[ "$ON_DEVICE" == no ]] ||
