@@ -4226,7 +4226,6 @@ judge_flash_zoom() {
   python3 - "$WORK/camera-flash-zoom-test-1.log" <<'EOF' || failures=$((failures + 1))
 import itertools
 import re
-import statistics
 import sys
 
 app = "camera-flash-zoom-test"
@@ -4256,7 +4255,10 @@ else:
     parts = {"camera2": stretches[1][1], "Camera": stretches[3][1]}
     ones = [one for asked, group in stretches if asked == 1 for one in group]
     for kind in ("frame", "photo"):
-        larger = {}  # how much larger the EXIF data say that zoom 2 shows things, by the focal length and the zoom
+        # Whether the EXIF data tell zoom 2, by the focal length or the digital zoom: each value at zoom 2 is twice one
+        # at zoom 1. Not twice their median, since iOS changes a stream's framing by itself: an iPhone 15 Pro Max's
+        # frames said 21 mm, then 24 mm at zoom 1, and 42 mm or 48 mm at zoom 2.
+        near = {}
         for part, group in parts.items():
             mine, base = [one for one in group if one[0] == kind], [one for one in ones if one[0] == kind]
             if not mine or not base:
@@ -4265,15 +4267,12 @@ else:
             device, before = (sorted({one[2] for one in some}) for some in (mine, base))
             if any(abs(one[2] - one[1]) > 0.02 for one in mine + base):
                 problems.append(f"{part}: the device's zoom for a {kind} was {device} at 2, {before} at 1")
-            says = []
-            for field in (3, 4):
-                two, single = ([one[field] for one in some if one[field]] for some in (mine, base))
-                says.append(statistics.median(two) / statistics.median(single) if two and single else None)
-            larger[part] = says
-            print(f"note  {app}: {part} {kind}s at zoom 2: {len(mine)}, the device's zoom {device}, by the EXIF focal "
-                  "length and digital zoom " + ", ".join("not told" if say is None else f"{say:.2f}" for say in says)
-                  + " times those at 1")
-        near = {part: any(say is not None and 1.9 <= say <= 2.1 for say in says) for part, says in larger.items()}
+            told = [[sorted({one[field] for one in some if one[field]}) for some in (mine, base)] for field in (3, 4)]
+            near[part] = any(twos and all(any(1.9 <= two / one <= 2.1 for one in ones_told) for two in twos)
+                             for twos, ones_told in told)
+            print(f"note  {app}: {part} {kind}s at zoom 2: {len(mine)}, the device's zoom {device}, " + ", ".join(
+                f"EXIF {name} {twos} at 2, {ones_told} at 1"
+                for name, (twos, ones_told) in zip(("focal length", "digital zoom"), told)))
         if any(near.values()) and not all(near.values()):
             problems.append(f"the EXIF data name zoom 2 in the {kind}s of {[p for p in near if near[p]]} only")
         elif near and not any(near.values()):
