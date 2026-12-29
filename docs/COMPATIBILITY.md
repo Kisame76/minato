@@ -119,7 +119,11 @@ Only what the project has evidence for is stated as working; "untested" means th
   runs compiled after the first close. No whole libGDX game is part of the checks yet, and the iPhone is not confirmed.
 - **Cocos2d-x, axmol, Defold, GameMaker:** untested.
 - **Flutter:** the event loop primitives of its engine, timers and poll, are checked. No Flutter app is part of the
-  checks yet, and the iPhone is not confirmed. Release builds compile Dart ahead of time and need no JIT.
+  checks yet, and the iPhone is not confirmed. Release builds compile Dart ahead of time and need no JIT. Dart's
+  callbacks from native code (`Pointer.fromFunction`, `NativeCallable`) copy a piece of the app's own code for their
+  trampolines; Minato maps that copy as the signed code it came from, checked on the iPhone with a stand-in. A copy
+  that differs from the app's code, or of code Minato changed at the import, is still refused, since iOS allows no
+  new executable memory.
 - **React Native with Hermes:** untested. **With JavaScriptCore:** the loader starts JavaScriptCore on its interpreter
   (ADR-0071), checked with a stand-in library. No React Native app is part of the checks yet, and the iPhone is not
   confirmed.
