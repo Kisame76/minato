@@ -6,6 +6,8 @@ All notable changes to Minato are documented in this file. The format follows
 
 ## Unreleased
 
+## 1.0.0-beta.3 - 2026-12-29
+
 ### Added
 
 - Apps can use the camera through Android's Camera2 API, and native code through the NDK's camera functions: previews,
