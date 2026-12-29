@@ -2100,11 +2100,17 @@ static void chromium_error(NSError *error, int *code, NSString **description) {
     const BOOL attachment = type.length > 0 && [type rangeOfString:@"="].location == NSNotFound &&
                             [type caseInsensitiveCompare:@"inline"] != NSOrderedSame;
     if (!attachment && response.canShowMIMEType) return NO;
+    // The type as Chromium gives it: the Content-Type header's, without its parameters, in lower case. WebKit's own
+    // only without one: on iOS it renames a main frame's application/octet-stream by the file's name (minato.bin:
+    // application/macbinary).
+    NSString *mime = [[[http valueForHTTPHeaderField:@"Content-Type"] componentsSeparatedByString:@";"].firstObject
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
+    if (mime.length == 0 || [mime rangeOfString:@"/"].location == NSNotFound) mime = either(answer.MIMEType, @"");
     post(self.token, APKRT_WEBVIEW_REC_NAVIGATION, 0, @{
         @"phase" : @"download",
         @"url" : either(answer.URL.absoluteString, @""),
         @"disposition" : either(disposition, @""),
-        @"mimeType" : either(answer.MIMEType, @""),
+        @"mimeType" : mime,
         @"length" : @(answer.expectedContentLength)
     });
     return YES;
