@@ -6,6 +6,74 @@ All notable changes to Minato are documented in this file. The format follows
 
 ## Unreleased
 
+### Added
+
+- Apps can use the camera through Android's Camera2 API, and native code through the NDK's camera functions: previews,
+  analysis frames, photos, bursts, autofocus, exposure, zoom and the torch, as camera apps and scanners built on
+  CameraX do
+- Apps can record: sound from the microphone, video from the camera with sound, with photos taken meanwhile, and what
+  they draw themselves
+- Apps can encode sound to AAC and video to H.264 with MediaCodec, and write MP4 and 3GP files with MediaMuxer
+- Apps with a player of their own, such as ExoPlayer, can decode VP9 and AV1 video through MediaCodec on iPhones that
+  have a decoder for them
+- Apps that ask for photos or videos open the iPhone's photo picker. Minato needs no access to the photo library for it,
+  and the app gets the pictures without the place where they were taken, as on Android
+- Web pages inside apps ask the app before a link or a redirect opens, so a sign-in that ends with the app's own link
+  comes back to the app
+- Web pages inside apps can open a new window where the app allows it, and their downloads reach the app
+- Apps can show PDFs with Android's PdfRenderer
+- Players that open their music themselves can read MP3, FLAC and WAV files, and apps get the title, artist, album and
+  cover of MP4, 3GP, Ogg, MP3 and FLAC files
+- Apps can change the speed, pitch and playback rate of their sound while it plays through AudioTrack
+- Camera shutter and recording sounds, dial tones and the click sounds of buttons and keys play
+- Touching and holding opens an app's context menu at the finger, with submenus and back
+- A PlayStation controller's touchpad moves a pointer and clicks, as on Android
+- Apps with tabs that are screens of their own (TabActivity, ActivityGroup) start and behave as on Android
+- Apps can make thumbnails of their pictures and have their own media scanned
+- Apps can build and read NFC's NDEF messages; there is still no NFC itself
+- When an app ends soon after iOS refused it a second process, Minato names that as the likely reason, at the library's
+  next start and in Get Info
+- Minato says when an app probably quit because it needed more memory space than your copy of Minato gets
+
+### Changed
+
+- Every app is checked once more after this update, because Minato now reads one more library format
+- Health Connect and the Privacy Sandbox are reported as absent, as on a phone without them
+
+### Fixed
+
+- Apps with Java code ended at their start where Minato is installed without the increased memory limit, as with a free
+  account through SideStore
+- Apps whose libraries use Android's packed relocations import instead of being refused
+- Apps built with Flutter could crash at the start when they asked for the spell checkers
+- Flutter's Impeller lost what it had drawn before a filled path
+- Flutter apps in release builds could stop at their first callback from native code into Dart; such callbacks now run
+- Media3's ExoPlayer could end with an error on its playback thread
+- Players that seek with an asynchronous MediaCodec go on after the seek
+- Videos that change their resolution while they play, as adaptive streaming does, keep every frame and its size
+- Apps that use Android's older camera API no longer close when they turn the preview or release the camera, the picture
+  is upright, and flash, torch, zoom, exposure and tap to focus work
+- Pictures that an app opens with ImageDecoder from a file, a content link or a file descriptor decode, animated ones
+  too
+- Images can travel in a notification's or an intent's extras, and a tap on a notification keeps large extras after the
+  app has ended
+- Apps that draw with a hardware canvas (SurfaceView.lockHardwareCanvas) closed at the first frame
+- A web page inside an app opens unencrypted http pages only where the app's network security config allows it, as on
+  Android
+- Apps that load data with Cronet no longer end at the start of their first request
+- Drawing apps that use Android's stroke prediction no longer end when they ask for it
+- Apps that look for cast devices find the phone's own output instead of an error. Casting itself is not offered
+- Apps can put a change to their window into its next frame (SurfaceSyncGroup), and apps that prepare a content capture
+  context at their start find the class
+- Calls of the package manager, the activity manager, the audio service and windows that threw an error answer as on
+  Android 15
+- A keyboard's or controller's keys reach an app only while its window has the focus
+- Apps can read the info at the end of an OBB file (ObbScanner), also from native code. An app that asks Android to
+  mount an OBB image hears that it could not be mounted, which Minato cannot do
+- More of Android's system calls work for native code, such as timers, file locks, extended attributes and locked
+  memory; native code can also list the system's fonts and find the public methods of Android's Context and
+  PackageManager
+
 ## 1.0.0-beta.2 - 2026-12-20
 
 ### Added
