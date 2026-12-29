@@ -16,6 +16,7 @@
 #include "environment.h"
 #include "gaps.h"
 #include "guest_call.h"
+#include "heap_window_hold.h"
 #include "install_sources.h"
 #include "loader.h"
 #include "proc.h"
@@ -209,6 +210,8 @@ extern "C" int apkrt_start_program(const char *container_path, const char *const
     }
     apkrt::process::program_starts();  // the measures' start (apkrt_report_exit_measures)
     apkrt::stall::start_thread();      // the stall watchdog's daemon: no first frame / stopped presenting -> dump
+    // Before the guest's libc fills the address space: ART's heap window keeps its place (heap_window_hold.h).
+    apkrt::sys::heap_window_hold::reserve(container_path);
     try {
         launch(container_path, argv, envp);
         return 0;

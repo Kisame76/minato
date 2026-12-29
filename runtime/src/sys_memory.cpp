@@ -2,6 +2,7 @@
 // madvise with Linux flags on Darwin's virtual memory. Executable memory is never handed out; a copy of signed guest
 // code made executable becomes the signed pages it copies (ADR-0080).
 #include "descriptors.h"
+#include "heap_window_hold.h"
 #include "islands.h"
 #include "memfd.h"
 #include "proc.h"
@@ -12,6 +13,7 @@
 
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -29,6 +31,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace apkrt::sys {
@@ -329,10 +332,122 @@ std::vector<memory::CodeObject> code_objects() {
     return objects;
 }
 
+// The heap window's place while the runtime holds it (heap_window_hold.h): written before the program starts, then
+// only on the thread whose 8 GiB call began the handover; window_held goes false once ART has the place.
+std::atomic<bool> window_held{false};
+std::atomic<std::uintptr_t> handover_thread{0u};
+heap_window_hold::Handover handover;
+
+std::uintptr_t host_map(std::uintptr_t hint, std::size_t length) {
+    void *const piece =
+        ::mmap(reinterpret_cast<void *>(hint), length, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    return piece == MAP_FAILED ? 0u : reinterpret_cast<std::uintptr_t>(piece);
+}
+
+void host_unmap(std::uintptr_t begin, std::size_t length) {
+    ::munmap(reinterpret_cast<void *>(begin), length);
+}
+
+// Where no upper half can be guarded at the program's start: this process's free pieces of 16 MiB or more, the first
+// 16 by address, on stderr, before ART ends with "Could not reserve the heap window".
+void log_free_pieces() {
+    char line[1024];
+    int used = std::snprintf(line, sizeof line, "W/apkrt: no guardable place for ART's heap window at the start; "
+                                                "free pieces of 16 MiB or more:");
+    vm_address_t address = 0;
+    vm_address_t free_from = 0;
+    int listed = 0;
+    for (;;) {
+        vm_size_t size = 0;
+        vm_region_basic_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        const bool found = ::vm_region_64(::mach_task_self(), &address, &size, VM_REGION_BASIC_INFO_64,
+                                          reinterpret_cast<vm_region_info_t>(&info), &count, &object) == KERN_SUCCESS;
+        const vm_address_t free_to = found ? address : free_from;
+        if (found && free_from != 0 && free_to - free_from >= (vm_size_t{16} << 20) && listed < 16 && used > 0 &&
+            static_cast<std::size_t>(used) < sizeof line) {
+            used += std::snprintf(line + used, sizeof line - static_cast<std::size_t>(used), " %#lx+%lu MiB",
+                                  static_cast<unsigned long>(free_from),
+                                  static_cast<unsigned long>((free_to - free_from) >> 20));
+            ++listed;
+        }
+        if (!found) break;
+        free_from = address + size;
+        address = free_from;
+    }
+    // Above the last mapping, where the largest piece lies in S2's shape: free up to the top the process has.
+    if (free_from != 0 && listed < 16 && used > 0 && static_cast<std::size_t>(used) < sizeof line) {
+        used += std::snprintf(line + used, sizeof line - static_cast<std::size_t>(used), " %#lx up to the top",
+                              static_cast<unsigned long>(free_from));
+    }
+    if (used <= 0) return;
+    // A line cut at the buffer's end still goes out, with its end of line.
+    std::size_t length = std::min(static_cast<std::size_t>(used), sizeof line - 2);
+    line[length++] = '\n';
+    static_cast<void>(::write(STDERR_FILENO, line, length));
+}
+
 }  // namespace
+
+namespace heap_window_hold {
+
+void reserve(const char *program) {
+    if (program == nullptr) return;
+    const char *const slash = std::strrchr(program, '/');
+    const std::string_view name = slash != nullptr ? slash + 1 : program;
+    if (name.find("dalvikvm") == std::string_view::npos && name.find("app_process") == std::string_view::npos &&
+        name.find("dex2oat") == std::string_view::npos) {
+        return;
+    }
+    const art::HeapWindowPlace place = Hold(host_map, host_unmap, vm_page_size);
+    if (place.base == 0u) {
+        // Nothing held: room for 8 GiB (ART takes all 4 GiB itself), or no guardable upper half at all.
+        if (const std::uintptr_t room = host_map(0u, 2 * art::kHeapWindowReach); room != 0u) {
+            host_unmap(room, 2 * art::kHeapWindowReach);
+        } else {
+            log_free_pieces();
+        }
+        return;
+    }
+    handover = Handover{place, vm_page_size, Handover::Stage::held};
+    window_held.store(true, std::memory_order_release);
+}
+
+bool answer_map(std::uint64_t address, std::uint64_t length, int protection, int flags, long *result) {
+    if (!window_held.load(std::memory_order_acquire)) return false;
+    // ART's calls in ReserveHeapWindow: mmap(hint, length, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE).
+    if (protection != PROT_NONE || (flags & linux_map::type_mask) != linux_map::private_ ||
+        !(flags & linux_map::anonymous) || !(flags & linux_map::noreserve) ||
+        (flags & (linux_map::fixed | linux_map::fixed_noreplace))) {
+        return false;
+    }
+    const auto self = reinterpret_cast<std::uintptr_t>(::pthread_self());
+    if (address == 0u && length == 2 * art::kHeapWindowReach) {
+        std::uintptr_t none = 0u;
+        handover_thread.compare_exchange_strong(none, self);
+    }
+    if (handover_thread.load() != self) return false;
+    std::uintptr_t at = 0u;
+    if (!handover.map(address, length, &at)) return false;
+    if (handover.stage == Handover::Stage::idle) window_held.store(false);  // ART has the place
+    // As sys_mmap notes a reservation refused or made (the stop reason address-space, process_exit.h).
+    process::note_anonymous_reservation(length, at == 0u);
+    *result = at != 0u ? static_cast<long>(at) : -linux_errno::enomem;
+    return true;
+}
+
+bool answer_unmap(std::uint64_t address, std::uint64_t length) {
+    if (!window_held.load(std::memory_order_acquire)) return false;
+    if (handover_thread.load() != reinterpret_cast<std::uintptr_t>(::pthread_self())) return false;
+    return handover.unmap(address, length);
+}
+
+}  // namespace heap_window_hold
 
 long sys_mmap(std::uint64_t address, std::uint64_t length, int protection, int flags, int fd, std::uint64_t offset) {
     if (auto error = check_protection(protection)) return *error;
+    if (long answer = 0; heap_window_hold::answer_map(address, length, protection, flags, &answer)) return answer;
     const int type = flags & linux_map::type_mask;
     const int known = linux_map::type_mask | linux_map::fixed | linux_map::anonymous | linux_map::noreserve |
                       linux_map::fixed_noreplace | linux_map::hints;
@@ -439,6 +554,7 @@ long sys_mmap(std::uint64_t address, std::uint64_t length, int protection, int f
 }
 
 long sys_munmap(const apkrt_syscall_frame &frame, std::uint64_t address, std::uint64_t length) {
+    if (heap_window_hold::answer_unmap(address, length)) return 0;  // ART's probe of the held window: it stays
     const std::lock_guard lock(memory_lock);
     // bionic's detached threads unmap their own stack and exit right after (_exit_with_stack_teardown).
     // The syscall layer runs on that stack, from here up to the guest's stack pointer at the svc.

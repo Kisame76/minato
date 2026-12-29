@@ -7,10 +7,13 @@
 // the largest 6.00 GiB), only the upper 2 GiB of an aligned 4, the lowest in the largest piece, found to the page.
 #include "heap_window_ranges.h"
 
+#include "../src/heap_window_hold.h"
+
 #include "check.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -275,6 +278,115 @@ TEST(without_either_nothing_is_reserved_and_every_probe_goes_back) {
     const auto place = reserve(space);
     CHECK(place.base == 0 && place.begin == 0 && place.end == 0);
     CHECK(space.mapped.empty());
+}
+
+art::HeapWindowPlace hold(AddressSpace &space) {
+    return apkrt::sys::heap_window_hold::Hold(
+        [&](std::uintptr_t hint, std::size_t length) { return space.map(hint, length); },
+        [&](std::uintptr_t begin, std::size_t length) { space.unmap(begin, length); }, page);
+}
+
+// How ART's own search finds the held place: answered by the handover (heap_window_hold.h), or, as the hold's first
+// form did, after the place was given back at ART's first call. `foreign`, when set, runs between ART's first two
+// probes, as another thread's mapping can.
+enum class Way { handed_over, given_back };
+art::HeapWindowPlace art_search(AddressSpace &space, const art::HeapWindowPlace &held, Way way,
+                                const std::function<void()> &foreign = {}) {
+    apkrt::sys::heap_window_hold::Handover handover{held, page,
+                                                    apkrt::sys::heap_window_hold::Handover::Stage::held};
+    int calls = 0;
+    return art::ReserveHeapWindow(
+        [&](std::uintptr_t hint, std::size_t length) {
+            if (++calls == 3 && foreign) foreign();
+            if (way == Way::given_back && calls == 1) {
+                space.unmap(held.base, page);
+                space.unmap(held.begin, held.end - held.begin);
+            }
+            std::uintptr_t answer = 0;
+            if (way == Way::handed_over && handover.map(hint, length, &answer)) return answer;
+            return space.map(hint, length);
+        },
+        [&](std::uintptr_t begin, std::size_t length) {
+            if (way != Way::handed_over || !handover.unmap(begin, length)) space.unmap(begin, length);
+        },
+        page);
+}
+
+// S2's shape as the iPhone has it without the entitlement: the small pieces low and the 6 GiB piece highest, from an
+// aligned address (ART's window there: base 0x7000000000, top 0x7180000000), so the base is the piece's first page.
+AddressSpace s2_on_the_iphone() {
+    return AddressSpace({{17 * gib / 4, gib / 2}, {5 * gib, gib / 2}, {23 * gib / 4, 832 * mib}, {28 * gib, 6 * gib}});
+}
+
+// The guest's libc before ART starts: 26 of scudo's size-class regions of 128 MiB, each mapped first-fit at its first
+// use; 14 fill the small pieces, the other 12 go to the largest from its first free page. Smaller first mappings fill
+// the 64 MiB the regions leave in the 832 MiB piece, so the small pieces are full.
+void libc_regions(AddressSpace &space) {
+    for (int region = 0; region < 26; ++region) CHECK(space.map(0, 128 * mib) != 0);
+    CHECK(space.map(0, 64 * mib) == 23 * gib / 4 + 768 * mib);
+}
+
+TEST(without_a_held_place_the_libc_takes_the_largest_piece_s_first_page_and_art_finds_no_guardable_base) {
+    AddressSpace space = s2_on_the_iphone();
+    libc_regions(space);
+    CHECK(space.mapped.count(28 * gib) == 1);  // the 4 GiB block's null page, the only base the piece offers
+    const auto place = reserve(space);
+    CHECK(place.base == 0 && place.begin == 0 && place.end == 0);
+}
+
+TEST(in_s2_s_shape_with_the_piece_s_first_page_mapped_the_held_place_is_where_art_reserves_its_window) {
+    AddressSpace space = s2_on_the_iphone();
+    const auto held = hold(space);
+    CHECK(upper_half_at(space, held, 28 * gib));
+    libc_regions(space);
+    // The regions begin right above the held guard page (adjacent mappings show as one range here).
+    CHECK(space.mapped.count(28 * gib) == 1 && space.mapped.at(28 * gib) == 28 * gib + page + 12 * 128 * mib);
+    // ART's own search, answered from the hold: the held place, with nothing unmapped or mapped on the way.
+    const auto mapped = space.mapped;
+    const auto place = art_search(space, held, Way::handed_over);
+    CHECK(place.base == 28 * gib && place.begin == 30 * gib && place.end == 32 * gib && place.guard);
+    CHECK(space.mapped == mapped);
+}
+
+TEST(given_back_at_art_s_first_call_a_foreign_page_between_two_probes_takes_the_guard_and_art_finds_no_base) {
+    // The hold's first form: the small pieces are full, so another thread's first-fit page lands on the guard page.
+    AddressSpace space = s2_on_the_iphone();
+    const auto held = hold(space);
+    libc_regions(space);
+    std::uintptr_t foreign_page = 0;
+    const auto place = art_search(space, held, Way::given_back, [&] { foreign_page = space.map(0, page); });
+    CHECK(foreign_page == 28 * gib);
+    CHECK(place.base == 0 && place.begin == 0 && place.end == 0);
+}
+
+TEST(handed_over_art_gets_the_held_place_with_a_foreign_page_between_two_probes) {
+    AddressSpace space = s2_on_the_iphone();
+    const auto held = hold(space);
+    libc_regions(space);
+    std::uintptr_t foreign_page = 0;
+    const auto place = art_search(space, held, Way::handed_over, [&] { foreign_page = space.map(0, page); });
+    CHECK(foreign_page == 28 * gib + page + 12 * 128 * mib);  // right above the regions, beside nothing of ART's
+    CHECK(place.base == 28 * gib && place.begin == 30 * gib && place.end == 32 * gib && place.guard);
+    CHECK(space.mapped.count(30 * gib) == 1 && space.mapped.at(30 * gib) == 32 * gib);
+}
+
+TEST(with_room_for_8_gib_nothing_is_held_and_every_probe_goes_back) {
+    // As with increased-memory-limit or on the Mac: ART cuts all 4 GiB out of 8 itself, unchanged.
+    AddressSpace space({{9 * gib / 2, 64 * gib}});
+    const auto held = hold(space);
+    CHECK(held.base == 0 && held.begin == 0 && held.end == 0);
+    CHECK(space.mapped.empty());
+    const auto place = reserve(space);
+    CHECK(place.base == 8 * gib && place.begin == 8 * gib && place.end == 12 * gib);
+}
+
+TEST(a_held_place_with_its_guard_below_the_piece_is_handed_over_whole) {
+    // The guard reserved on its own by a hint 2 GiB below the piece: ART gets both parts, nothing else is mapped.
+    AddressSpace space({{6 * gib, 6 * gib}});
+    const auto held = hold(space);
+    CHECK(upper_half_at(space, held, 4 * gib));
+    const auto place = art_search(space, held, Way::handed_over);
+    CHECK(upper_half_at(space, place, 4 * gib));
 }
 
 }  // namespace
